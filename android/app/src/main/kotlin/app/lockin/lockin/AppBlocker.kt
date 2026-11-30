@@ -60,6 +60,7 @@ object AppBlocker {
         private set
     private const val PERIODS = "blocked_periods"
     private const val KEEP_MS = 3 * 86_400_000L
+    private const val NOTE_LEADS_MS = 2_000L
     private val protectedPackages = setOf(
         "com.android.settings", "com.android.systemui", "com.android.permissioncontroller",
         "com.google.android.permissioncontroller", "com.android.packageinstaller",
@@ -142,10 +143,15 @@ object AppBlocker {
             // Older history must not undo a newer instant blocking note.
             if (event.timeStamp >= notedAt) changed = event.timeStamp
         }
-        if (changed > 0L) {
+        // A window note leads only until usage history catches up. Some
+        // phones note the Recents screen closing after the app it opened, and
+        // that note must not hide the app for good.
+        if (changed > 0L || (notedAt > 0L && now - notedAt > NOTE_LEADS_MS)) {
             foreground = resumed.values.lastOrNull()
             // The app whose block screen closed is in front again.
-            closed?.let { (pkg, at) -> if (pkg == foreground && changed > at) closed = null }
+            closed?.let { (pkg, at) ->
+                if (pkg == foreground && maxOf(changed, now - NOTE_LEADS_MS) > at) closed = null
+            }
         }
         scannedUntil = now
     }
