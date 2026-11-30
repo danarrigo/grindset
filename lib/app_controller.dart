@@ -346,6 +346,11 @@ class AppController extends ChangeNotifier {
       source: at.add(Duration(minutes: minutes)),
     });
     await _savePasses();
+    unawaited(
+      completionAlerts
+          ?.showPass(name, minutes, passes[source]!)
+          .catchError((_) {}),
+    );
     if (blockedSource != null && restrictionForSource(blockedSource!) == null) {
       dismissBlock();
     }
@@ -1643,6 +1648,15 @@ class AppController extends ChangeNotifier {
       'blocked': blocked,
       // The blocked page can then ask an AI for a few minutes.
       'askAi': askAi != null,
+      // Sites an AI opened, so the toolbar icon can count down.
+      'passes': [
+        for (final pass in passes.entries)
+          if (pass.key.startsWith('web:') && now.isBefore(pass.value))
+            {
+              'domain': pass.key.substring(4),
+              'until': pass.value.toIso8601String(),
+            },
+      ],
     };
   }
 

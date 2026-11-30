@@ -15,6 +15,7 @@ class UnlockPauseDialog extends StatefulWidget {
     required this.because,
     this.action = 'Continue',
     this.judge,
+    this.opened,
   });
 
   /// What is being unlocked, as in "end this focus session early".
@@ -34,6 +35,11 @@ class UnlockPauseDialog extends StatefulWidget {
   )?
   judge;
 
+  /// When the AI agrees: what is open, for how long, and the button that
+  /// goes there, from the minutes it gave.
+  final ({String title, String detail, String action}) Function(int minutes)?
+  opened;
+
   @override
   State<UnlockPauseDialog> createState() => _UnlockPauseDialogState();
 }
@@ -47,6 +53,9 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
 
   /// The AI's answer or why there is none, shown under the reason.
   String? _verdict;
+
+  /// The AI agreed: its minutes and what it said.
+  ({int minutes, String message})? _granted;
 
   @override
   void initState() {
@@ -93,7 +102,16 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
     try {
       final verdict = await judge(reason);
       if (!mounted) return;
-      if (verdict.allow) return Navigator.pop(context, reason);
+      if (verdict.allow) {
+        if (widget.opened == null) return Navigator.pop(context, reason);
+        _timer?.cancel();
+        return setState(
+          () => _granted = (
+            minutes: verdict.minutes ?? 0,
+            message: verdict.message,
+          ),
+        );
+      }
       // A no means waiting again before the next try.
       setState(() {
         _verdict = verdict.message.isEmpty ? 'Not this time.' : verdict.message;
@@ -112,6 +130,46 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final granted = _granted;
+    if (granted != null) {
+      final opened = widget.opened!(granted.minutes);
+      return AlertDialog(
+        key: const ValueKey('unlock-granted'),
+        scrollable: true,
+        title: Text(opened.title),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                opened.detail,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (granted.message.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  granted.message,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            key: const ValueKey('unlock-open'),
+            onPressed: () => Navigator.pop(context, _reason.text.trim()),
+            child: Text(opened.action),
+          ),
+        ],
+      );
+    }
     final ready = _left <= 0 && _reason.text.trim().isNotEmpty && !_checking;
     return AlertDialog(
       scrollable: true,

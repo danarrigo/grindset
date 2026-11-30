@@ -89,6 +89,35 @@ class CompletionAlerts {
     return null;
   }
 
+  /// An AI gave [minutes] in [name], until [until]. Android counts down to
+  /// it and clears the notification then; Windows says how long.
+  Future<void> showPass(String name, int minutes, DateTime until) async {
+    await _initialize();
+    final left = until.difference(_clock());
+    if (left <= Duration.zero) return;
+    await _plugin.show(
+      id: 4306,
+      title: '$name is open',
+      body: 'For $minutes min. Then it is blocked again.',
+      notificationDetails: NotificationDetails(
+        android: AndroidNotificationDetails(
+          'lockin_pass',
+          'Time from AI',
+          channelDescription: 'How long an app the AI opened stays open before it is blocked again.',
+          importance: Importance.low,
+          priority: Priority.low,
+          onlyAlertOnce: true,
+          showWhen: true,
+          when: until.millisecondsSinceEpoch,
+          usesChronometer: true,
+          chronometerCountDown: true,
+          timeoutAfter: left.inMilliseconds,
+        ),
+        windows: const WindowsNotificationDetails(),
+      ),
+    );
+  }
+
   /// Windows: tracking stopped working, so rules may not apply.
   Future<void> showTrackingProblem(String error) async {
     await _initialize();

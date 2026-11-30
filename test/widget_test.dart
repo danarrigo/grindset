@@ -144,10 +144,12 @@ void main() {
       asked,
       'open Discord for a few minutes during Focus hours: Team call starts now',
     );
-    expect(
-      find.text('Discord is open for 5 min. Switch back to it.'),
-      findsOneWidget,
-    );
+    // It says how long, with the AI's words, before going back.
+    expect(find.text('Discord is open'), findsOneWidget);
+    expect(find.text('For 5 min, until 10:05 AM.'), findsOneWidget);
+    expect(find.text('Okay.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('unlock-open')));
+    await tester.pumpAndSettle();
     expect(find.text('Not now,\nDiscord.'), findsNothing);
     expect(controller.restrictionForSource('windows:discord.exe'), isNull);
     // Ends the pass's timer, which would otherwise outlive the test.

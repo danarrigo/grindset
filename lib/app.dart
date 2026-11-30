@@ -198,7 +198,6 @@ class _HomeState extends State<_Home> {
   /// [theme] keeps the dialog dark over the dark block screen.
   Future<void> _askForPass(String source, {ThemeData? theme}) async {
     final name = displayName(c, source);
-    var minutes = 0;
     final reason = await showDialog<String>(
       context: context,
       barrierDismissible: false,
@@ -209,27 +208,23 @@ class _HomeState extends State<_Home> {
           // The AI is the check here; no wait on top of it.
           seconds: 0,
           because: c.blockedBecause(source),
-          judge: (reason) async {
-            final verdict = await c.requestPass(
-              source,
-              name: name,
-              reason: reason,
+          judge: (reason) => c.requestPass(source, name: name, reason: reason),
+          opened: (minutes) {
+            final until = c.passUntil(source);
+            return (
+              title: '$name is open',
+              detail:
+                  'For $minutes min'
+                  '${until == null ? '' : ', until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(until, c.location)).format(context)}'}.',
+              action: c.tracker.isAndroid && source.startsWith('android:')
+                  ? 'Open $name'
+                  : 'Done',
             );
-            if (verdict.allow) minutes = verdict.minutes!;
-            return verdict;
           },
         ),
       ),
     );
     if (reason == null || !mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          '$name is open for $minutes min.'
-          '${c.tracker.isWindows ? ' Switch back to it.' : ''}',
-        ),
-      ),
-    );
     if (c.tracker.isAndroid && source.startsWith('android:')) {
       try {
         await c.tracker.openAndroidApp(source);

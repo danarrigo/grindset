@@ -4,9 +4,18 @@ import 'package:lockin/app_controller.dart';
 import 'package:lockin/core/activity.dart';
 import 'package:lockin/core/focus_session.dart';
 import 'package:lockin/data/local_store.dart';
+import 'package:lockin/platform/completion_alerts.dart';
 import 'package:lockin/platform/native_tracker.dart';
 import 'package:lockin/ui/unlock_pause_dialog.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+
+class _Alerts extends CompletionAlerts {
+  _Alerts() : super(android: false);
+  final shown = <String>[];
+  @override
+  Future<void> showPass(String name, int minutes, DateTime until) async =>
+      shown.add('$name $minutes ${until.toIso8601String()}');
+}
 
 void main() {
   setUpAll(tzdata.initializeTimeZones);
@@ -123,6 +132,33 @@ void main() {
     await controller.recordUnlock('take a break', 'Call', takeBreak: true);
     await controller.setStrictMode(true);
     expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+  });
+
+  test('time from the AI is announced and counted down', () async {
+    final alerts = _Alerts();
+    final phone = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+      completionAlerts: alerts,
+    );
+    addTearDown(phone.dispose);
+    await phone.initialize(poll: false);
+    phone.askAi = ({
+      required what,
+      required because,
+      required reason,
+      required localTime,
+      required unlocksToday,
+    }) async => (allow: true, message: 'Okay.', minutes: 10);
+    await phone.requestPass('web:game.test', name: 'game.test', reason: 'Raid');
+    expect(alerts.shown, ['game.test 10 2026-11-10T10:10:00.000Z']);
+    // The extension's icon counts down the site's minutes.
+    expect(phone.websiteRestrictions()['passes'], [
+      {'domain': 'game.test', 'until': '2026-11-10T10:10:00.000Z'},
+    ]);
+    now = now.add(const Duration(minutes: 11));
+    expect(phone.websiteRestrictions()['passes'], isEmpty);
   });
 
   test(

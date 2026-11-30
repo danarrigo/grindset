@@ -21,7 +21,22 @@ $("ask").addEventListener("submit", async event => {
   try {
     const result = await chrome.runtime.sendMessage({type: "pass", domain: entry.domain, reason: $("why").value.trim()});
     if (!result.ok) throw new Error(result.error);
-    if (result.verdict.allow) { location.replace(back); return; }
+    if (result.verdict.allow) {
+      // Say how long before going there.
+      const minutes = result.verdict.minutes;
+      const until = new Date(Date.now() + minutes * 60000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+      $("ask").hidden = true;
+      $("need").hidden = true;
+      $("title").textContent = `Open for\n${minutes} min.`;
+      $("reason").hidden = false;
+      $("span").hidden = true;
+      $("reason").textContent = `Until ${until}. ${result.verdict.message ?? ""}`.trim();
+      $("back").textContent = "Opening…";
+      $("back").disabled = true;
+      clearInterval(refreshing);
+      setTimeout(() => location.replace(back), 2500);
+      return;
+    }
     $("verdict").textContent = result.verdict.message || "Not this time.";
   } catch (error) { $("verdict").textContent = error.message; }
   finally { asking = false; update(); }
@@ -67,6 +82,6 @@ async function refresh() {
   $("back").textContent = ended ? "Open the site" : "Back to work";
   draw();
 }
-setInterval(() => refresh().catch(() => {}), 2000);
+const refreshing = setInterval(() => refresh().catch(() => {}), 2000);
 draw();
 refresh().catch(() => {});
