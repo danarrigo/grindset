@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.22",
-  "notes": "A clearer Settings page, tracking problems on Windows as one notification instead of a notice on every page, and logos for more sites."
+  "version": "1.6.23",
+  "notes": "When the AI opens an app or site, Grindset says for how long and counts down. Apps opened from Recents are now blocked on every phone."
 }
