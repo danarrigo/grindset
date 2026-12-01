@@ -137,7 +137,7 @@ void main() {
       endMinute: 17 * 60,
     );
     await controller.setFocusHours([weekdays]);
-    expect(controller.strictLock, 'during Focus hours');
+    expect(controller.strictLock, 'during Lock hours');
     final weekend = ScheduleWindow(
       weekdays: [6, 7],
       startMinute: 9 * 60,

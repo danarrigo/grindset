@@ -128,7 +128,7 @@ void main() {
           return (allow: true, message: 'Okay.', minutes: 5);
         };
     controller.blockedSource = 'windows:discord.exe';
-    controller.blockMessage = 'Focus hours';
+    controller.blockMessage = 'Lock hours';
     await tester.pumpWidget(LockinApp(controller: controller));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Need it? Ask AI for a few minutes'));
@@ -142,7 +142,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       asked,
-      'open Discord for a few minutes during Focus hours: Team call starts now',
+      'open Discord for a few minutes during Lock hours: Team call starts now',
     );
     // It says how long, with the AI's words, before going back.
     expect(find.text('Discord is open'), findsOneWidget);
@@ -190,7 +190,7 @@ void main() {
       ),
     ]);
     controller.blockedSource = 'windows:discord.exe';
-    controller.blockMessage = 'Focus hours';
+    controller.blockMessage = 'Lock hours';
     await tester.pumpWidget(LockinApp(controller: controller));
     await tester.pumpAndSettle();
     // An hour of focus earned 12 minutes; there is no AI here.
@@ -1399,7 +1399,7 @@ void main() {
   });
 
   testWidgets(
-    'the Focus page shows Focus hours and warnings that lead to fixes',
+    'the Focus page shows Lock hours and warnings that lead to fixes',
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 7);
       final (controller, store) = await open(clock: () => now);
@@ -1432,33 +1432,29 @@ void main() {
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(LockinApp(controller: controller));
       await tester.pumpAndSettle();
-      expect(find.text('Focus hours start at 9:00 AM'), findsOneWidget);
+      expect(find.text('Lock hours start at 9:00 AM'), findsOneWidget);
       expect(find.text('YouTube: 4 min left today'), findsOneWidget);
 
       now = DateTime.utc(2026, 11, 10, 10);
       await controller.refresh();
       await tester.pumpAndSettle();
-      expect(find.text('Focus hours'), findsOneWidget);
-      expect(find.text('7:00:00'), findsOneWidget);
-      expect(find.text('until 5:00 PM'), findsOneWidget);
+      // Lock hours lock apps, but focus is still a timer you start.
+      expect(find.text('Lock hours until 5:00 PM'), findsOneWidget);
+      expect(find.text('1 rule is locked now'), findsOneWidget);
       expect(find.text('1 app or site shut'), findsOneWidget);
-      expect(find.text('Lock in'), findsNothing);
-      now = DateTime.utc(2026, 11, 10, 10, 0, 1);
-      await controller.refresh();
-      await tester.pumpAndSettle();
-      expect(find.text('6:59:59'), findsOneWidget);
+      expect(find.text('Lock in'), findsOneWidget);
 
       // A break stops blocking here, so the status says so instead.
       await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
       await tester.pumpAndSettle();
-      expect(find.text('on a break'), findsOneWidget);
+      expect(find.text('On a break'), findsOneWidget);
       await controller.endBreak();
       await tester.pumpAndSettle();
-      expect(find.text('until 5:00 PM'), findsOneWidget);
+      expect(find.text('1 rule is locked now'), findsOneWidget);
 
       await tester.tap(find.text('YouTube: 4 min left today'));
       await tester.pumpAndSettle();
-      expect(find.text('Focus hours: on'), findsOneWidget);
+      expect(find.text('Lock hours: on'), findsOneWidget);
     },
   );
 
@@ -1696,7 +1692,7 @@ void main() {
     expect(find.textContaining('WhatsApp'), findsNothing);
   });
 
-  testWidgets('turning Focus hours off and on again keeps the saved times', (
+  testWidgets('turning Lock hours off and on again keeps the saved times', (
     tester,
   ) async {
     final (controller, _) = await open();
@@ -1711,17 +1707,17 @@ void main() {
     await tester.pumpAndSettle();
     await navigate(tester, 2);
 
-    await tester.tap(find.text('Focus hours: on'));
+    await tester.tap(find.text('Lock hours: on'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use Focus hours'));
+    await tester.tap(find.text('Use Lock hours'));
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(controller.focusHours, isEmpty);
-    expect(find.text('Focus hours'), findsOneWidget);
+    expect(find.text('Lock hours'), findsOneWidget);
 
-    await tester.tap(find.text('Focus hours'));
+    await tester.tap(find.text('Lock hours'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use Focus hours'));
+    await tester.tap(find.text('Use Lock hours'));
     await tester.pumpAndSettle();
     expect(find.text('1:00 PM'), findsOneWidget);
     await tester.tap(find.text('Save'));

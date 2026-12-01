@@ -16,7 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 String conflictTitle(SharedChange change) => change.kind == 'setting'
     ? switch (change.id) {
         'timezone' => 'Account timezone',
-        'focus_hours' => 'Focus hours',
+        'focus_hours' => 'Lock hours',
         'strict_mode' => 'Strict mode',
         _ => 'A setting',
       }
@@ -141,7 +141,7 @@ class _CloudPanelState extends State<CloudPanel> {
     }
     if (kind == 'setting' && value['schedules'] is List) {
       final hours = decodeFocusHours(jsonEncode(value['schedules']));
-      return 'Focus hours: ${hours.isEmpty ? 'Off' : '\n${windows(hours)}'}';
+      return 'Lock hours: ${hours.isEmpty ? 'Off' : '\n${windows(hours)}'}';
     }
     if (kind == 'setting') return 'Timezone: ${value['timezone']}';
     final rule = ActivityRule.fromJson({...value, 'focus_block': false});

@@ -372,7 +372,7 @@ class SharedState {
         await store.saveSetting('strict_mode', '${value['enabled']}');
       case 'setting' when id == 'focus_hours':
         if (value == null || value['schedules'] is! List) {
-          throw const FormatException('Invalid Focus hours.');
+          throw const FormatException('Invalid Lock hours.');
         }
         final encoded = jsonEncode(value['schedules']);
         decodeFocusHours(encoded); // Rejects invalid windows before saving.

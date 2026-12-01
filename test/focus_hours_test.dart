@@ -49,7 +49,7 @@ void main() {
   test('during Focus hours, rules that block while focusing are on', () async {
     expect(controller.restrictionForSource('web:game.test'), isNull);
     await controller.setFocusHours([weekdays]);
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
     expect(controller.focusHoursEnd, 17 * 60);
     // A rule that does not block while focusing is untouched.
     expect(controller.restrictionForSource('web:news.test'), isNull);
@@ -153,7 +153,7 @@ void main() {
       },
     });
     await controller.reloadSharedState();
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
     await expectLater(
       shared.receive({
         'kind': 'setting',
@@ -202,7 +202,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Blocks Games and Social media.'), findsOneWidget);
     expect(find.text('Add more times'), findsNothing);
-    await tester.tap(find.text('Use Focus hours'));
+    await tester.tap(find.text('Use Lock hours'));
     await tester.pumpAndSettle();
     expect(find.text('Times use Asia/Jakarta.'), findsOneWidget);
     await tester.tap(find.text('Save'));

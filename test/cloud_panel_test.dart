@@ -37,7 +37,7 @@ void main() {
           baseRevision: 1,
           value: v,
         );
-    expect(conflictTitle(change('setting', 'focus_hours')), 'Focus hours');
+    expect(conflictTitle(change('setting', 'focus_hours')), 'Lock hours');
     expect(conflictTitle(change('setting', 'timezone')), 'Account timezone');
     expect(conflictTitle(change('setting', 'strict_mode')), 'Strict mode');
     expect(conflictTitle(change('rule', 'r', {'name': 'Games'})), 'Games');

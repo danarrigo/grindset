@@ -441,7 +441,7 @@ class _OnboardingState extends State<Onboarding> {
         if (widget.onFocusHours != null)
           _Row(
             done: hours,
-            title: 'Focus hours',
+            title: 'Lock hours',
             body: hours
                 ? 'On. Distractions are blocked at your set times.'
                 : 'Block distractions automatically at set times.',

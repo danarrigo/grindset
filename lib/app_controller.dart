@@ -119,7 +119,7 @@ class AppController extends ChangeNotifier {
   /// or null when nothing blocks. A break does not count.
   String? get blockingNow {
     if (session?.focusing(now) ?? false) return 'during your focus session';
-    if (inFocusHours) return 'during Focus hours';
+    if (inFocusHours) return 'during Lock hours';
     for (final rule in rules) {
       final reason = blockingReason(
         rule: rule,
@@ -274,10 +274,10 @@ class AppController extends ChangeNotifier {
           from: current.start,
           until: current.end,
         );
-      case 'Focus hours':
+      case 'Lock hours':
         final span = latest(focusHours);
         if (span == null) return null;
-        return (label: 'Focus hours', from: span.$1, until: span.$2);
+        return (label: 'Lock hours', from: span.$1, until: span.$2);
       case 'Scheduled restriction':
         final span = latest([
           for (final rule in rules)
@@ -300,7 +300,7 @@ class AppController extends ChangeNotifier {
   /// Why [source] is blocked, as in "during Focus hours".
   String blockedBecause(String source) =>
       switch (restrictionForSource(source)) {
-        'Focus hours' => 'during Focus hours',
+        'Lock hours' => 'during Lock hours',
         'Focus session in progress' => 'during your focus session',
         'Daily budget reached' => 'because its daily limit is reached',
         'Scheduled restriction' => 'during a scheduled block',
@@ -1329,7 +1329,7 @@ class AppController extends ChangeNotifier {
     if (_resetting) throw StateError('Device reset is in progress.');
     if (windows.length > 64) throw ArgumentError('Choose up to 64 times.');
     if (!coversWindows(windows, focusHours)) {
-      requireUnlocked('shorten or turn off Focus hours');
+      requireUnlocked('shorten or turn off Lock hours');
     }
     // Turning them off keeps the times, to restore when turned back on.
     final saved = windows.isNotEmpty

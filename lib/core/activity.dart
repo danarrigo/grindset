@@ -304,7 +304,7 @@ String? blockingReason({
     }
   }
   if (focusing && rule.focusBlock) return 'Focus session in progress';
-  if (focusHours && rule.focusBlock) return 'Focus hours';
+  if (focusHours && rule.focusBlock) return 'Lock hours';
   return null;
 }
 

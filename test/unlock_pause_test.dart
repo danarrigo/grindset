@@ -64,7 +64,7 @@ void main() {
           isA<UnlockPauseNeeded>().having(
             (e) => e.what,
             'what',
-            'shorten or turn off Focus hours',
+            'shorten or turn off Lock hours',
           ),
         ),
       );
@@ -107,7 +107,7 @@ void main() {
 
   test('a break stops blocking here for 15 minutes', () async {
     await controller.setUnlockPause(30);
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
     await controller.recordUnlock(
       'take a 15-minute break',
       'Lunch video',
@@ -121,17 +121,17 @@ void main() {
 
     now = now.add(const Duration(minutes: 15));
     expect(controller.onBreak, isFalse);
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
 
     now = now.add(const Duration(minutes: 1));
     await controller.recordUnlock('take a break', 'Call', takeBreak: true);
     await controller.endBreak();
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
 
     // Strict mode turned on mid-break ends it.
     await controller.recordUnlock('take a break', 'Call', takeBreak: true);
     await controller.setStrictMode(true);
-    expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
   });
 
   test('time from the AI is announced and counted down', () async {
@@ -196,7 +196,7 @@ void main() {
       throwsA(isA<StateError>()),
     );
     now = now.add(const Duration(minutes: 4));
-    expect(phone.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(phone.restrictionForSource('web:game.test'), 'Lock hours');
     expect(
       () => phone.spendEarned('web:game.test', name: 'game.test', minutes: 3),
       throwsArgumentError,
@@ -257,23 +257,20 @@ void main() {
           };
       verdict = await ask('Bored');
       expect(verdict.message, 'That can wait.');
-      expect(
-        controller.restrictionForSource('web:linkedin.com'),
-        'Focus hours',
-      );
+      expect(controller.restrictionForSource('web:linkedin.com'), 'Lock hours');
 
       answer = (allow: true, message: 'Okay.', minutes: 90);
       verdict = await ask('A recruiter messaged me');
       expect(asked.last, contains('open linkedin.com for a few minutes'));
-      expect(asked.last, contains('during Focus hours'));
+      expect(asked.last, contains('during Lock hours'));
       expect(asked.last, contains('Tue 10:00'));
       // Never longer than 30 minutes, whatever the AI says.
       expect(verdict.minutes, 30);
       expect(controller.restrictionForSource('web:linkedin.com'), isNull);
       expect(controller.restrictionForSource('web:www.linkedin.com'), isNull);
       // Only that site: the rest of the rule, and other rules, stay blocked.
-      expect(controller.restrictionForSource('web:youtube.com'), 'Focus hours');
-      expect(controller.restrictionForSource('web:game.test'), 'Focus hours');
+      expect(controller.restrictionForSource('web:youtube.com'), 'Lock hours');
+      expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
       controller.trackingEnabled = true;
       expect(
         (controller.websiteRestrictions()['blocked'] as List).map(
@@ -296,10 +293,7 @@ void main() {
       expect(reopened.restrictionForSource('web:linkedin.com'), isNull);
       reopened.dispose();
       now = now.add(const Duration(minutes: 30));
-      expect(
-        controller.restrictionForSource('web:linkedin.com'),
-        'Focus hours',
-      );
+      expect(controller.restrictionForSource('web:linkedin.com'), 'Lock hours');
 
       // Nothing to ask for once nothing blocks it.
       now = DateTime.utc(2026, 11, 10, 18);
@@ -310,7 +304,7 @@ void main() {
   test('the block screen knows what blocks it and until when', () async {
     // Focus hours 9:00-17:00 (UTC here), and it is 10:00.
     final hoursSpan = controller.blockSpan('web:game.test')!;
-    expect(hoursSpan.label, 'Focus hours');
+    expect(hoursSpan.label, 'Lock hours');
     expect(hoursSpan.from, DateTime.utc(2026, 11, 10, 9));
     expect(hoursSpan.until, DateTime.utc(2026, 11, 10, 17));
 

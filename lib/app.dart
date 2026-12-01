@@ -1017,22 +1017,21 @@ class _HomeState extends State<_Home> {
     final focusBlocks = c.rules.where((r) => r.focusBlock).length;
     final hoursEnd = c.focusHoursEnd;
     final hoursStart = c.focusHoursNextStart;
-    // During Focus hours the page counts down to their end: already focusing.
-    final hoursMode = !running && hoursEnd != null;
-    final focusHours = hoursMode
-        ? null
-        : hoursEnd != null
+    // Lock hours lock apps on a schedule; focus is still a timer you start.
+    final focusHours = hoursEnd != null
         ? FocusHoursBanner(
             active: true,
-            title: 'Focus hours until ${clock(hoursEnd)}',
+            title: 'Lock hours until ${clock(hoursEnd)}',
             detail: focusBlocks == 0
-                ? 'No rules block during Focus hours yet'
-                : '$focusBlocks ${focusBlocks == 1 ? 'rule is' : 'rules are'} blocked now',
+                ? 'No rules lock during Lock hours yet'
+                : c.onBreak && !c.strictMode
+                ? 'On a break'
+                : '$focusBlocks ${focusBlocks == 1 ? 'rule is' : 'rules are'} locked now',
           )
         : hoursStart != null
         ? FocusHoursBanner(
             active: false,
-            title: 'Focus hours start at ${clock(hoursStart)}',
+            title: 'Lock hours start at ${clock(hoursStart)}',
           )
         : null;
     if (_breathingSince != null && !running) {
@@ -1048,9 +1047,6 @@ class _HomeState extends State<_Home> {
     String at(DateTime time) =>
         TimeOfDay.fromDateTime(tz.TZDateTime.from(time, c.location))
             .format(context);
-    final hoursSpan = hoursMode
-        ? c.focusHours.map((w) => w.span(now, c.location)).nonNulls.firstOrNull
-        : null;
     double part(DateTime from, DateTime until) =>
         now.difference(from).inSeconds / until.difference(from).inSeconds;
     final shut = shutWhileFocusing(c);
@@ -1067,9 +1063,7 @@ class _HomeState extends State<_Home> {
     return FocusScreen(
       showBrand: !_desktopLayout,
       menuButtonKey: _focusMenuKey,
-      remaining: hoursMode
-          ? c.focusHoursLeft!
-          : completed
+      remaining: completed
           ? Duration(minutes: _minutes)
           : running
           ? active!.remaining(now)
@@ -1082,12 +1076,11 @@ class _HomeState extends State<_Home> {
           : phase == SessionPhase.focus
           ? 'Lock in'
           : 'Start break',
-      showAction: !hoursMode,
-      minutes: running || hoursMode ? null : _minutes,
+      minutes: running ? null : _minutes,
       durations: phase == SessionPhase.focus
           ? const [15, 25, 50, 90]
           : const [5, 10, 15, 30],
-      onDuration: running || hoursMode || _busy
+      onDuration: running || _busy
           ? null
           : (minutes) => _run(() async {
               await c.setPreferredMinutes(_phase, minutes);
@@ -1104,16 +1097,8 @@ class _HomeState extends State<_Home> {
               label: phase == SessionPhase.rest ? 'Break' : 'Focus session',
               detail: 'ends ${at(active.end)}',
             )
-          : hoursSpan != null
-          ? FocusProgress(
-              part: part(hoursSpan.$1, hoursSpan.$2),
-              label: 'Focus hours',
-              detail: c.onBreak && !c.strictMode
-                  ? 'on a break'
-                  : 'until ${at(hoursSpan.$2)}',
-            )
           : null,
-      shut: phase == SessionPhase.rest && !hoursMode
+      shut: phase == SessionPhase.rest
           ? null
           : shut.isEmpty
           ? TextButton(
@@ -1133,7 +1118,8 @@ class _HomeState extends State<_Home> {
           : ShutPile(
               controller: c,
               items: shut,
-              locked: hoursMode || (running && phase == SessionPhase.focus),
+              locked:
+                  hoursEnd != null || (running && phase == SessionPhase.focus),
             ),
       today: focused == Duration.zero
           ? 'No focus yet'
@@ -1655,7 +1641,7 @@ class _HomeState extends State<_Home> {
               onPressed: _editFocusHours,
               icon: const Icon(Icons.schedule_rounded, size: 18),
               label: Text(
-                c.focusHours.isEmpty ? 'Focus hours' : 'Focus hours: on',
+                c.focusHours.isEmpty ? 'Lock hours' : 'Lock hours: on',
               ),
             ),
             OutlinedButton.icon(
@@ -2032,7 +2018,7 @@ class _HomeState extends State<_Home> {
                 'Strict mode',
                 c.strictLock != null
                     ? 'Locked ${c.strictLock}. Until then rules can only get stricter, and Grindset keeps running.'
-                    : 'While you focus, during Focus hours, or once a limit is reached: no ending early, loosening rules, or stopping Grindset. On all your devices.',
+                    : 'While you focus, during Lock hours, or once a limit is reached: no ending early, loosening rules, or stopping Grindset. On all your devices.',
                 value: c.strictMode,
                 onChanged: _busy || c.strictLock != null
                     ? null

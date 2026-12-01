@@ -53,7 +53,7 @@ class _FocusHoursDialogState extends State<FocusHoursDialog> {
     final theme = Theme.of(context);
     final rules = widget.focusRules;
     final blocks = rules.isEmpty
-        ? 'No rule blocks while you focus yet. Turn on "While I\'m focusing" in a rule to use Focus hours.'
+        ? 'No rule blocks while you focus yet. Turn on "While I\'m focusing" in a rule to use Lock hours.'
         : rules.length <= 3
         ? 'Blocks ${_list(rules)}.'
         : 'Blocks ${rules.take(2).join(', ')} and ${rules.length - 2} more rules.';
@@ -67,16 +67,16 @@ class _FocusHoursDialogState extends State<FocusHoursDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Focus hours', style: theme.textTheme.headlineSmall),
+              Text('Lock hours', style: theme.textTheme.headlineSmall),
               const SizedBox(height: 8),
               Text(
-                'At these times your rules block as if a focus session were running. No timer needed. Applies on all your devices.',
+                'At these times the apps you lock while focusing are locked too, with no timer. It isn\'t a focus session and doesn\'t earn time. Applies on all your devices.',
                 style: theme.textTheme.bodyMedium,
               ),
               const SizedBox(height: 8),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Use Focus hours'),
+                title: const Text('Use Lock hours'),
                 value: _on,
                 onChanged: (value) => setState(() {
                   _on = value;
