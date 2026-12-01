@@ -57,15 +57,21 @@ class _EarnedTimeDialogState extends State<EarnedTimeDialog> {
                 ),
             ],
           ),
+          if (widget.canAskAi) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(48, 48),
+                alignment: Alignment.centerLeft,
+              ),
+              onPressed: () => Navigator.pop(context, 0),
+              child: const Text('Ask AI instead'),
+            ),
+          ],
         ],
       ),
-      actionsOverflowButtonSpacing: 4,
       actions: [
-        if (widget.canAskAi)
-          TextButton(
-            onPressed: () => Navigator.pop(context, 0),
-            child: const Text('Ask AI instead'),
-          ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
