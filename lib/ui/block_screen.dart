@@ -13,15 +13,20 @@ class BlockScreen extends StatelessWidget {
     required this.controller,
     required this.source,
     required this.onBack,
-    this.onAskAi,
+    this.onNeedTime,
+    this.earned = 0,
   });
 
   final AppController controller;
   final String source;
   final VoidCallback onBack;
 
-  /// Asks an AI for a few minutes; null when that isn't possible.
-  final VoidCallback? onAskAi;
+  /// Gets a few minutes, earned by focusing or from an AI; null when
+  /// neither is possible.
+  final VoidCallback? onNeedTime;
+
+  /// Minutes focus earned that can open it.
+  final int earned;
 
   @override
   Widget build(BuildContext context) {
@@ -129,7 +134,7 @@ class BlockScreen extends StatelessWidget {
                   const SizedBox(height: 6),
                   SizedBox(
                     height: 48,
-                    child: onAskAi == null
+                    child: onNeedTime == null
                         ? null
                         : TextButton(
                             style: TextButton.styleFrom(
@@ -139,9 +144,11 @@ class BlockScreen extends StatelessWidget {
                                 fontSize: 14,
                               ),
                             ),
-                            onPressed: onAskAi,
-                            child: const Text(
-                              'Need it? Ask AI for a few minutes',
+                            onPressed: onNeedTime,
+                            child: Text(
+                              earned > 0
+                                  ? 'Use earned time · $earned min'
+                                  : 'Need it? Ask AI for a few minutes',
                             ),
                           ),
                   ),

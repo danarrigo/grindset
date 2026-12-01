@@ -117,6 +117,8 @@ void main() {
       restrictions: controller.websiteRestrictions,
       askForPass: (host, reason) =>
           controller.requestPass('web:$host', name: host, reason: reason),
+      spendEarned: (host, minutes) =>
+          controller.spendEarned('web:$host', name: host, minutes: minutes),
     );
     await bridge.start(port: 0);
     controller.browserBridge = bridge;
@@ -210,6 +212,67 @@ void main() {
     expect(reasons, ['fail', 'Lecture for class']);
     expect((await request('/v1/rules')).$2['blocked'], isEmpty);
     now = now.add(const Duration(minutes: 20));
+    expect((await request('/v1/rules')).$2['blocked'], hasLength(1));
+  });
+
+  test('the blocked page spends time focus earned on that site', () async {
+    await pair();
+    final start = now;
+    await controller.startSession(
+      const Duration(minutes: 50),
+      SessionPhase.focus,
+    );
+    now = start.add(const Duration(minutes: 50));
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: ['web:youtube.com'],
+        schedules: [
+          ScheduleWindow(
+            weekdays: [1, 2, 3, 4, 5, 6, 7],
+            startMinute: 0,
+            endMinute: 23 * 60 + 59,
+          ),
+        ],
+      ),
+    );
+    var rules = (await request('/v1/rules')).$2;
+    expect(rules['earned'], 10);
+    expect(
+      (await request(
+        '/v1/spend',
+        body: {'domain': 'youtube.com', 'minutes': '5'},
+      )).$1,
+      400,
+    );
+    expect(
+      (await request(
+        '/v1/spend',
+        body: {'domain': 'youtube.com', 'minutes': 5},
+        authorized: false,
+      )).$1,
+      401,
+    );
+    // More than was earned is refused with a reason for people.
+    expect(
+      (await request(
+        '/v1/spend',
+        body: {'domain': 'youtube.com', 'minutes': 11},
+      )).$2,
+      {'ok': false, 'message': 'Choose up to 10 min.'},
+    );
+    expect(
+      (await request(
+        '/v1/spend',
+        body: {'domain': 'youtube.com', 'minutes': 4},
+      )).$2,
+      {'ok': true, 'minutes': 4},
+    );
+    rules = (await request('/v1/rules')).$2;
+    expect(rules['blocked'], isEmpty);
+    expect(rules['earned'], 6);
+    now = now.add(const Duration(minutes: 4));
     expect((await request('/v1/rules')).$2['blocked'], hasLength(1));
   });
 

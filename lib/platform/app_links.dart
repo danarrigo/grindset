@@ -1,14 +1,10 @@
 /// Public distribution only. Never put GitHub or Supabase admin tokens here.
 abstract final class AppLinks {
-  static final confirmation = Uri.parse(
-    'https://grindset.now/confirmed/',
-  );
+  static final confirmation = Uri.parse('https://grindset.now/confirmed/');
   static final resetPassword = Uri.parse(
     'https://grindset.now/reset-password/',
   );
-  static final updateFeed = Uri.parse(
-    'https://grindset.now/latest.json',
-  );
+  static final updateFeed = Uri.parse('https://grindset.now/latest.json');
   static final releases = Uri.parse(
     'https://github.com/danarrigo/grindset-releases/releases',
   );

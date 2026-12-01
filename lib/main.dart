@@ -159,6 +159,8 @@ Future<void> main(List<String> args) async {
         restrictions: controller.websiteRestrictions,
         askForPass: (host, reason) =>
             controller.requestPass('web:$host', name: host, reason: reason),
+        spendEarned: (host, minutes) =>
+            controller.spendEarned('web:$host', name: host, minutes: minutes),
       );
       try {
         await bridge.start();

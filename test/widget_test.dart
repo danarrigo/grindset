@@ -157,6 +157,57 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('a blocked Windows app opens for time focus earned', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1280, 900));
+    final store = LocalStore.memory();
+    var now = DateTime.utc(2026, 11, 10, 9);
+    final controller = AppController(
+      store: store,
+      tracker: _WindowsTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    await controller.saveRule(
+      ActivityRule(id: 'chat', name: 'Chat', sources: ['windows:discord.exe']),
+    );
+    await controller.startSession(
+      const Duration(minutes: 60),
+      SessionPhase.focus,
+    );
+    now = DateTime.utc(2026, 11, 10, 10);
+    await controller.setFocusHours([
+      ScheduleWindow(
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        startMinute: 0,
+        endMinute: 23 * 60 + 59,
+      ),
+    ]);
+    controller.blockedSource = 'windows:discord.exe';
+    controller.blockMessage = 'Focus hours';
+    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpAndSettle();
+    // An hour of focus earned 12 minutes; there is no AI here.
+    await tester.tap(find.text('Use earned time · 12 min'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ask AI instead'), findsNothing);
+    await tester.tap(find.text('10 min'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('earned-open')));
+    await tester.pumpAndSettle();
+    expect(find.text('Not now,\nDiscord.'), findsNothing);
+    expect(controller.restrictionForSource('windows:discord.exe'), isNull);
+    expect(controller.earnedLeft, 2);
+    await tester.pumpWidget(const SizedBox());
+    controller.dispose();
+  });
+
   Future<(AppController, LocalStore)> open({DateTime Function()? clock}) async {
     final store = LocalStore.memory();
     final controller = AppController(

@@ -161,6 +161,60 @@ void main() {
     expect(phone.websiteRestrictions()['passes'], isEmpty);
   });
 
+  test('focus earns time that opens a blocked site, until midnight', () async {
+    final alerts = _Alerts();
+    final phone = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+      completionAlerts: alerts,
+    );
+    addTearDown(phone.dispose);
+    await phone.initialize(poll: false);
+    expect(phone.earnedLeft, 0);
+    expect(phone.canSpendEarned('web:game.test'), isFalse);
+
+    // 25 focused minutes earn 5; while focusing, they wait.
+    await phone.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    now = now.add(const Duration(minutes: 12));
+    expect(phone.earnedToday, 2);
+    expect(phone.canSpendEarned('web:game.test'), isFalse);
+    expect(phone.websiteRestrictions()['earned'], 0);
+    now = now.add(const Duration(minutes: 13));
+    expect(phone.earnedLeft, 5);
+    expect(phone.websiteRestrictions()['earned'], 5);
+    expect(phone.canSpendEarned('web:game.test'), isTrue);
+
+    await phone.spendEarned('web:game.test', name: 'game.test', minutes: 3);
+    expect(phone.restrictionForSource('web:game.test'), isNull);
+    expect(phone.earnedLeft, 2);
+    expect(alerts.shown, ['game.test 3 2026-11-10T10:28:00.000Z']);
+    // Earned time isn't an unlock the AI weighs.
+    expect(phone.unlocksToday, isEmpty);
+    expect(
+      () => phone.spendEarned('web:game.test', name: 'game.test', minutes: 3),
+      throwsA(isA<StateError>()),
+    );
+    now = now.add(const Duration(minutes: 4));
+    expect(phone.restrictionForSource('web:game.test'), 'Focus hours');
+    expect(
+      () => phone.spendEarned('web:game.test', name: 'game.test', minutes: 3),
+      throwsArgumentError,
+    );
+
+    // What is spent survives a restart; a new day starts from nothing.
+    final again = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(again.dispose);
+    await again.initialize(poll: false);
+    expect(again.earnedLeft, 2);
+    now = now.add(const Duration(days: 1));
+    expect(again.earnedLeft, 0);
+  });
+
   test(
     'an AI can open one blocked site for a few minutes, even in strict mode',
     () async {

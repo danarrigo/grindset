@@ -25,6 +25,7 @@ class BrowserBridge {
     required this.trackingEnabled,
     required this.restrictions,
     this.askForPass,
+    this.spendEarned,
   });
   final LocalStore store;
   final DateTime Function() now;
@@ -37,6 +38,10 @@ class BrowserBridge {
     String reason,
   )?
   askForPass;
+
+  /// Opens a blocked site for minutes focus earned. Throws, with a message
+  /// for people, when it can't.
+  final Future<void> Function(String host, int minutes)? spendEarned;
   HttpServer? _server;
   final _requests = <Future<void>>{};
   final _random = Random.secure();
@@ -273,6 +278,33 @@ class BrowserBridge {
         } on Exception catch (error) {
           // The AI check's own errors are written for people.
           _reply(request, 200, {'allow': false, 'message': '$error'});
+        }
+      } else if (request.uri.path == '/v1/spend' &&
+          request.method == 'POST' &&
+          spendEarned != null) {
+        final body = await _body(request);
+        final domain = body['domain'];
+        final minutes = body['minutes'];
+        if (body.keys.any((key) => key != 'domain' && key != 'minutes') ||
+            domain is! String ||
+            websiteHost(domain) == null ||
+            minutes is! int ||
+            minutes < 1 ||
+            minutes > 1440) {
+          throw const FormatException('Invalid request.');
+        }
+        try {
+          await spendEarned!(websiteHost(domain)!, minutes);
+          _reply(request, 200, {'ok': true, 'minutes': minutes});
+        } on Error catch (error) {
+          _reply(request, 200, {
+            'ok': false,
+            'message': switch (error) {
+              StateError(:final message) => message,
+              ArgumentError(:final message) => '$message',
+              _ => 'Earned time can\'t be used right now.',
+            },
+          });
         }
       } else {
         _reply(request, 404, {'error': 'Unknown browser request.'});

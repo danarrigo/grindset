@@ -338,8 +338,14 @@ class AppController extends ChangeNotifier {
     );
     if (!verdict.allow) return verdict;
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
+    await _logUnlock(now, 'open $name for $minutes min', trimmed);
+    await _grantPass(source, name, minutes);
+    return (allow: true, message: verdict.message, minutes: minutes);
+  }
+
+  /// Opens [source] for [minutes]: a pass that lifts its rules until then.
+  Future<void> _grantPass(String source, String name, int minutes) async {
     final at = now;
-    await _logUnlock(at, 'open $name for $minutes min', trimmed);
     passes = Map.unmodifiable({
       for (final pass in passes.entries)
         if (at.isBefore(pass.value) && pass.key != source) pass.key: pass.value,
@@ -356,7 +362,82 @@ class AppController extends ChangeNotifier {
     }
     _changed();
     requestForegroundCheck();
-    return (allow: true, message: verdict.message, minutes: minutes);
+  }
+
+  /// Focused minutes that earn one minute in a blocked app.
+  static const focusPerEarnedMinute = 5;
+
+  /// Minutes spent from what focus earned, by account day. This device only.
+  ({DateTime day, int minutes}) _earnedSpent = (
+    day: DateTime.utc(0),
+    minutes: 0,
+  );
+
+  /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
+  /// focused, counting only time already focused.
+  int get earnedToday {
+    final (start, end) = accountDay(now, location);
+    final until = now.isBefore(end) ? now : end;
+    var focused = Duration.zero;
+    for (final s in history) {
+      if (s.phase != SessionPhase.focus) continue;
+      final from = s.start.isAfter(start) ? s.start : start;
+      final to = s.end.isBefore(until) ? s.end : until;
+      if (to.isAfter(from)) focused += to.difference(from);
+    }
+    return focused.inMinutes ~/ focusPerEarnedMinute;
+  }
+
+  /// Earned minutes still to spend today.
+  int get earnedLeft {
+    final spent = _earnedSpent.day == accountDay(now, location).$1
+        ? _earnedSpent.minutes
+        : 0;
+    return (earnedToday - spent).clamp(0, 24 * 60);
+  }
+
+  /// Whether earned time can open [source] now: it is blocked by a rule,
+  /// not by strict mode's own lock, outside a focus session, and there is
+  /// time to spend.
+  bool canSpendEarned(String source) {
+    if (earnedLeft <= 0 || (session?.focusing(now) ?? false)) return false;
+    final reason = restrictionForSource(source);
+    return reason != null && !reason.startsWith('Strict mode');
+  }
+
+  /// Opens [source], called [name] for people, for [minutes] of the time
+  /// focus earned today.
+  Future<void> spendEarned(
+    String source, {
+    required String name,
+    required int minutes,
+  }) async {
+    if (!canSpendEarned(source)) {
+      throw StateError(
+        session?.focusing(now) ?? false
+            ? 'Earned time can be used after this focus session.'
+            : earnedLeft <= 0
+            ? 'No earned time left today. Focus to earn more.'
+            : '$name isn\'t blocked by a rule right now.',
+      );
+    }
+    if (minutes < 1 || minutes > earnedLeft) {
+      throw ArgumentError('Choose up to $earnedLeft min.');
+    }
+    final day = accountDay(now, location).$1;
+    _earnedSpent = (
+      day: day,
+      minutes: (_earnedSpent.day == day ? _earnedSpent.minutes : 0) + minutes,
+    );
+    await store.saveSetting(
+      'earned_spent',
+      jsonEncode({
+        'day': day.toIso8601String(),
+        'minutes': _earnedSpent.minutes,
+      }),
+    );
+    // Not an unlock: the time was earned, so the AI doesn't weigh it.
+    await _grantPass(source, name, minutes);
   }
 
   Future<void> _savePasses() async {
@@ -493,6 +574,16 @@ class AppController extends ChangeNotifier {
       });
     } on Object {
       passes = const {};
+    }
+    try {
+      final spent =
+          jsonDecode(await store.setting('earned_spent') ?? '{}') as Map;
+      _earnedSpent = (
+        day: DateTime.parse(spent['day'] as String),
+        minutes: spent['minutes'] as int,
+      );
+    } on Object {
+      _earnedSpent = (day: DateTime.utc(0), minutes: 0);
     }
     _schedulePassEnd();
   }
@@ -739,7 +830,9 @@ class AppController extends ChangeNotifier {
         onStopped: () => disableTracking(notifyNative: false),
         onForegroundChanged: requestForegroundCheck,
         onPassRequested: (source) {
-          if (canAskForPass(source)) requestPassFor(source);
+          if (canAskForPass(source) || canSpendEarned(source)) {
+            requestPassFor(source);
+          }
         },
       );
       try {
@@ -757,6 +850,7 @@ class AppController extends ChangeNotifier {
             source,
             blockMessage ?? 'An activity rule is active.',
             askAi: canAskForPass(source),
+            earned: canSpendEarned(source) ? earnedLeft : 0,
             name: appDetails[source]?.label ?? sourceName(source),
             label: span?.label,
             from: span?.from,
@@ -1648,6 +1742,9 @@ class AppController extends ChangeNotifier {
       'blocked': blocked,
       // The blocked page can then ask an AI for a few minutes.
       'askAi': askAi != null,
+      // Minutes focus earned that the blocked page can spend; none while
+      // focusing.
+      'earned': session?.focusing(now) ?? false ? 0 : earnedLeft,
       // Sites an AI opened, so the toolbar icon can count down.
       'passes': [
         for (final pass in passes.entries)

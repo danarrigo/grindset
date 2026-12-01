@@ -16,6 +16,7 @@ import 'ui/appearance.dart';
 import 'ui/block_screen.dart';
 import 'ui/cloud_panel.dart';
 import 'ui/duration_dialog.dart';
+import 'ui/earned_time_dialog.dart';
 import 'ui/desktop_shell.dart';
 import 'ui/breathing_screen.dart';
 import 'ui/focus_screen.dart';
@@ -194,8 +195,52 @@ class _HomeState extends State<_Home> {
     return true;
   }
 
+  /// Time in the blocked [source]: from what focus earned when there is
+  /// some, otherwise from the AI. [theme] keeps dialogs dark over the dark
+  /// block screen.
+  Future<void> _needTime(String source, {ThemeData? theme}) async {
+    if (!c.canSpendEarned(source)) return _askForPass(source, theme: theme);
+    final name = displayName(c, source);
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (_) => Theme(
+        data: theme ?? Theme.of(context),
+        child: EarnedTimeDialog(
+          name: name,
+          left: c.earnedLeft,
+          canAskAi: c.canAskForPass(source),
+        ),
+      ),
+    );
+    if (minutes == null || !mounted) return;
+    if (minutes == 0) return _askForPass(source, theme: theme);
+    try {
+      await c.spendEarned(source, name: name, minutes: minutes);
+    } on Error catch (error) {
+      // The time ran out or the block ended while choosing.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(switch (error) {
+              StateError(:final message) => message,
+              ArgumentError(:final message) => '$message',
+              _ => '$error',
+            }),
+          ),
+        );
+      }
+      return;
+    }
+    if (c.tracker.isAndroid && source.startsWith('android:')) {
+      try {
+        await c.tracker.openAndroidApp(source);
+      } catch (_) {
+        // It stays open for the time; the person can open it themselves.
+      }
+    }
+  }
+
   /// Asks an AI for a few minutes in the blocked [source].
-  /// [theme] keeps the dialog dark over the dark block screen.
   Future<void> _askForPass(String source, {ThemeData? theme}) async {
     final name = displayName(c, source);
     final reason = await showDialog<String>(
@@ -610,7 +655,7 @@ class _HomeState extends State<_Home> {
       final asked = c.takePassRequest();
       if (asked != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _askForPass(asked);
+          if (mounted) _needTime(asked);
         });
       }
       if (c.tracker.isWindows && c.blockedSource != null) {
@@ -1093,7 +1138,8 @@ class _HomeState extends State<_Home> {
       today: focused == Duration.zero
           ? 'No focus yet'
           : '${durationLabel(focused)} focused · $sessionsToday '
-                '${sessionsToday == 1 ? 'session' : 'sessions'}',
+                '${sessionsToday == 1 ? 'session' : 'sessions'}'
+                '${c.earnedToday > 0 ? ' · ${c.earnedLeft} min earned' : ''}',
       status: finished
           ? (active.phase == SessionPhase.focus ? 'Focus done' : 'Break over')
           : null,
@@ -2273,8 +2319,9 @@ class _HomeState extends State<_Home> {
       controller: c,
       source: source,
       onBack: c.dismissBlock,
-      onAskAi: c.canAskForPass(source)
-          ? () => _askForPass(source, theme: Theme.of(context))
+      earned: c.canSpendEarned(source) ? c.earnedLeft : 0,
+      onNeedTime: c.canAskForPass(source) || c.canSpendEarned(source)
+          ? () => _needTime(source, theme: Theme.of(context))
           : null,
     );
   }

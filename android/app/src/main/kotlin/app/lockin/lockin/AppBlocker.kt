@@ -218,10 +218,11 @@ object AppBlocker {
      * Covers [target] with the block screen: "Not now, [name].", how far
      * through the block it is ([label], from [from] until [until], epoch
      * milliseconds; [from] is -1 for a daily limit, which ends at midnight),
-     * and the way back. Without a span, [message] says why instead.
+     * and the way back. Without a span, [message] says why instead. With
+     * [earned] minutes from focus or [askAi], it also offers a few minutes.
      */
     fun showBlock(
-        context: Context, target: String, message: String, askAi: Boolean = false,
+        context: Context, target: String, message: String, askAi: Boolean = false, earned: Int = 0,
         name: String? = null, label: String? = null, from: Long = -1L, until: Long = -1L,
     ) {
         require(target.startsWith("android:")) { "Only Android apps can be blocked here." }
@@ -346,8 +347,9 @@ object AppBlocker {
             TrackingRuntime.dismissRequested()
             app.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
-        column.addView(if (askAi) action("Need it? Ask AI for a few minutes", false) {
-            // Grindset asks for the reason; opening it hides this screen.
+        val need = if (earned > 0) "Use earned time · $earned min" else "Need it? Ask AI for a few minutes"
+        column.addView(if (earned > 0 || askAi) action(need, false) {
+            // Grindset asks how long, or the reason; opening it hides this screen.
             TrackingRuntime.passRequested(target)
             app.packageManager.getLaunchIntentForPackage(app.packageName)?.let {
                 app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
