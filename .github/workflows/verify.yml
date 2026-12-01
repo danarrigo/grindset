@@ -88,10 +88,10 @@ jobs:
         with:
           path: |
             .dart_tool/hooks_runner/shared/sqlite3
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-android-downloads-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
-          restore-keys: ${{ runner.os }}-android-downloads-
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper/dists
+          key: ${{ runner.os }}-android-downloads-v2-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-android-downloads-v2-
       - run: flutter pub get
       - name: Prepare public client configuration
         run: python3 tool/client_config.py "$RUNNER_TEMP/lockin-client-config.json"
