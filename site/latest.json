@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.23",
-  "notes": "When the AI opens an app or site, Grindset says for how long and counts down. Apps opened from Recents are now blocked on every phone."
+  "version": "1.6.24",
+  "notes": "Focus earns time: every 5 minutes you focus opens a blocked app or site for 1 minute, from its block screen. Grindset is now at grindset.now."
 }
