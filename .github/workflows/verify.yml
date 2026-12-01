@@ -81,6 +81,17 @@ jobs:
           cache: true
       - name: Use JDK 21
         run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Cache downloaded native libraries and Gradle dependencies
+        # Downloads from GitHub and Maven Central fail now and then (rate
+        # limits, expired download links); a cache spares most of them.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            .dart_tool/hooks_runner/shared/sqlite3
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-android-downloads-${{ hashFiles('pubspec.lock', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: ${{ runner.os }}-android-downloads-
       - run: flutter pub get
       - name: Prepare public client configuration
         run: python3 tool/client_config.py "$RUNNER_TEMP/lockin-client-config.json"
@@ -122,6 +133,15 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      - name: Cache downloaded native libraries
+        # The SQLite library's download from GitHub fails now and then; a
+        # cache spares most of them.
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            .dart_tool/hooks_runner/shared/sqlite3
+          key: ${{ runner.os }}-windows-downloads-${{ hashFiles('pubspec.lock') }}
+          restore-keys: ${{ runner.os }}-windows-downloads-
       - run: flutter pub get
       - name: Prepare public client configuration
         shell: pwsh
