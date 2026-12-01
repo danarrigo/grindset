@@ -3,8 +3,8 @@
 Public release files and the small Grindset confirmation/download website. The app source remains private.
 
 - [Downloads](https://github.com/danarrigo/grindset-releases/releases/latest)
-- [Website](https://danarrigo.github.io/grindset-releases/)
-- [Email confirmation destination](https://danarrigo.github.io/grindset-releases/confirmed/)
+- [Website](https://grindset.now/)
+- [Email confirmation destination](https://grindset.now/confirmed/)
 
 Install release updates over the existing release to retain data. Do not uninstall a personal Android installation to bypass a signing mismatch without exporting first. Windows installers are unsigned; never disable security protections to install them.
 
