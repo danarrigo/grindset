@@ -42,12 +42,5 @@ body.wall { padding: 0; }
 .wall button.link:hover { color: var(--ink); }
 .wall form { margin: 12px 0 0; }
 .wall label { font-size: 14px; color: var(--secondary); }
-.wall #spend { margin: 12px 0 0; }
-.wall .hint { margin: 0 0 10px; font-size: 14px; color: var(--secondary); }
-.wall .choices { display: flex; gap: 8px; }
-.wall .choices button { margin: 0; background: #1c1c1e; color: var(--ink); }
-.wall .choices button:hover { background: #2c2c2e; }
-.wall #spent { color: #ff9f0a; margin: 12px 0 0; }
-.wall #spent:empty { display: none; }
 .wall #send { margin-top: 10px; background: #1c1c1e; color: var(--ink); }
 .wall .setup { align-self: center; margin-top: 18px; font-size: 13px; color: var(--secondary); text-underline-offset: 3px; }

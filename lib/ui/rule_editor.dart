@@ -487,7 +487,8 @@ class _RuleEditorState extends State<RuleEditor> {
         ? parts.single
         : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
     return (
-      '$name ${_name.text.trim().isEmpty ? 'are' : 'is'} blocked $joined.',
+      '$name ${_name.text.trim().isEmpty ? 'are' : 'is'} blocked $joined. '
+          'It opens only on time you earned by focusing.',
       false,
     );
   }

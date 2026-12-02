@@ -30,7 +30,7 @@ $("ask").addEventListener("submit", async event => {
 // Says how long before going there.
 function opened(minutes, message) {
   const until = new Date(Date.now() + minutes * 60000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
-  for (const id of ["ask", "need", "earned", "spend", "span"]) $(id).hidden = true;
+  for (const id of ["ask", "need", "span"]) $(id).hidden = true;
   $("title").textContent = `Open for\n${minutes} min.`;
   $("reason").hidden = false;
   $("reason").textContent = `Until ${until}. ${message ?? ""}`.trim();
@@ -38,37 +38,6 @@ function opened(minutes, message) {
   $("back").disabled = true;
   clearInterval(refreshing);
   setTimeout(() => location.replace(back), 2500);
-}
-
-// Time focus earned: pick how long, and the site opens for it.
-let earned = 0;
-let spending = false;
-$("earned").addEventListener("click", () => {
-  $("earned").hidden = true;
-  $("spend").hidden = false;
-  $("spend-hint").textContent = `You earned ${earned} min today by focusing. Open it for:`;
-  const left = earned;
-  $("choices").replaceChildren(...[...[5, 10, 15, 30].filter(m => m < left), Math.min(left, 30)].map(minutes => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = `${minutes} min`;
-    button.addEventListener("click", () => spend(minutes));
-    return button;
-  }));
-  $("choices").firstChild?.focus();
-});
-
-async function spend(minutes) {
-  if (spending) return;
-  spending = true; $("spent").textContent = "";
-  for (const button of $("choices").children) button.disabled = true;
-  try {
-    const result = await chrome.runtime.sendMessage({type: "spend", domain: entry.domain, minutes});
-    if (!result.ok) throw new Error(result.error);
-    if (result.result.ok) return opened(minutes, "Earned by focusing.");
-    $("spent").textContent = result.result.message;
-  } catch (error) { $("spent").textContent = error.message; }
-  finally { spending = false; for (const button of $("choices").children) button.disabled = false; }
 }
 
 function minutesLeft(until) {
@@ -104,10 +73,6 @@ async function refresh() {
   if (!result.ok) { $("status").textContent = result.error; return; }
   $("status").textContent = "";
   entry = restrictionForHost(result.config, domain);
-  earned = entry ? result.config.earned ?? 0 : 0;
-  $("earned").textContent = `Use earned time · ${earned} min`;
-  if (!earned) { $("earned").hidden = true; $("spend").hidden = true; }
-  else if ($("spend").hidden) $("earned").hidden = false;
   const canAsk = Boolean(entry && result.config.askAi);
   if (!canAsk) { $("need").hidden = true; $("ask").hidden = true; }
   else if ($("ask").hidden) $("need").hidden = false;

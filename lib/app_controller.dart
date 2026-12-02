@@ -304,6 +304,7 @@ class AppController extends ChangeNotifier {
         'Focus session in progress' => 'during your focus session',
         'Daily budget reached' => 'because its daily limit is reached',
         'Scheduled restriction' => 'during a scheduled block',
+        noEarnedTime => 'because no earned time is left',
         _ => 'right now',
       };
 
@@ -367,12 +368,6 @@ class AppController extends ChangeNotifier {
   /// Focused minutes that earn one minute in a blocked app.
   static const focusPerEarnedMinute = 5;
 
-  /// Minutes spent from what focus earned, by account day. This device only.
-  ({DateTime day, int minutes}) _earnedSpent = (
-    day: DateTime.utc(0),
-    minutes: 0,
-  );
-
   /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
   /// focused, counting only time already focused.
   int get earnedToday {
@@ -388,56 +383,62 @@ class AppController extends ChangeNotifier {
     return focused.inMinutes ~/ focusPerEarnedMinute;
   }
 
-  /// Earned minutes still to spend today.
+  /// Rules that block something. A rule that only tracks stays open without
+  /// earned time.
+  Iterable<ActivityRule> get _gatingRules => rules.where(
+    (r) => r.focusBlock || r.dailyMinutes != null || r.schedules.isNotEmpty,
+  );
+
+  ({
+    DateTime at,
+    Object rules,
+    Object usage,
+    Object history,
+    int usageCount,
+    int left,
+  })?
+  _earnedLeftCache;
+
+  /// Earned minutes still to use today: what focus earned, less the time
+  /// spent in the apps and sites of blocking rules on any device, overlapping
+  /// time counted once. An AI pass or a break that opened such an app at 0
+  /// is paid back the same way, from minutes earned later.
   int get earnedLeft {
-    final spent = _earnedSpent.day == accountDay(now, location).$1
-        ? _earnedSpent.minutes
-        : 0;
-    return (earnedToday - spent).clamp(0, 24 * 60);
-  }
-
-  /// Whether earned time can open [source] now: it is blocked by a rule,
-  /// not by strict mode's own lock, outside a focus session, and there is
-  /// time to spend.
-  bool canSpendEarned(String source) {
-    if (earnedLeft <= 0 || (session?.focusing(now) ?? false)) return false;
-    final reason = restrictionForSource(source);
-    return reason != null && !reason.startsWith('Strict mode');
-  }
-
-  /// Opens [source], called [name] for people, for [minutes] of the time
-  /// focus earned today.
-  Future<void> spendEarned(
-    String source, {
-    required String name,
-    required int minutes,
-  }) async {
-    if (!canSpendEarned(source)) {
-      throw StateError(
-        session?.focusing(now) ?? false
-            ? 'Earned time can be used after this focus session.'
-            : earnedLeft <= 0
-            ? 'No earned time left today. Focus to earn more.'
-            : '$name isn\'t blocked by a rule right now.',
+    final cached = _earnedLeftCache;
+    final at = now;
+    if (cached != null &&
+        cached.at == at &&
+        identical(cached.rules, rules) &&
+        identical(cached.usage, usage) &&
+        identical(cached.history, history) &&
+        cached.usageCount == usage.length) {
+      return cached.left;
+    }
+    final gating = _gatingRules.toList();
+    var used = Duration.zero;
+    if (gating.isNotEmpty) {
+      final (start, end) = accountDay(at, location);
+      final covered = <String, bool>{};
+      used = combinedUsage(
+        usage.where(
+          (i) => covered[i.source] ??= gating.any(
+            (r) => r.sources.any((s) => matchesSource(s, i.source)),
+          ),
+        ),
+        from: start,
+        until: at.isBefore(end) ? at : end,
       );
     }
-    if (minutes < 1 || minutes > earnedLeft) {
-      throw ArgumentError('Choose up to $earnedLeft min.');
-    }
-    final day = accountDay(now, location).$1;
-    _earnedSpent = (
-      day: day,
-      minutes: (_earnedSpent.day == day ? _earnedSpent.minutes : 0) + minutes,
+    final left = (earnedToday - used.inMinutes).clamp(0, 24 * 60);
+    _earnedLeftCache = (
+      at: at,
+      rules: rules,
+      usage: usage,
+      history: history,
+      usageCount: usage.length,
+      left: left,
     );
-    await store.saveSetting(
-      'earned_spent',
-      jsonEncode({
-        'day': day.toIso8601String(),
-        'minutes': _earnedSpent.minutes,
-      }),
-    );
-    // Not an unlock: the time was earned, so the AI doesn't weigh it.
-    await _grantPass(source, name, minutes);
+    return left;
   }
 
   Future<void> _savePasses() async {
@@ -574,16 +575,6 @@ class AppController extends ChangeNotifier {
       });
     } on Object {
       passes = const {};
-    }
-    try {
-      final spent =
-          jsonDecode(await store.setting('earned_spent') ?? '{}') as Map;
-      _earnedSpent = (
-        day: DateTime.parse(spent['day'] as String),
-        minutes: spent['minutes'] as int,
-      );
-    } on Object {
-      _earnedSpent = (day: DateTime.utc(0), minutes: 0);
     }
     _schedulePassEnd();
   }
@@ -830,7 +821,7 @@ class AppController extends ChangeNotifier {
         onStopped: () => disableTracking(notifyNative: false),
         onForegroundChanged: requestForegroundCheck,
         onPassRequested: (source) {
-          if (canAskForPass(source) || canSpendEarned(source)) {
+          if (canAskForPass(source)) {
             requestPassFor(source);
           }
         },
@@ -850,7 +841,6 @@ class AppController extends ChangeNotifier {
             source,
             blockMessage ?? 'An activity rule is active.',
             askAi: canAskForPass(source),
-            earned: canSpendEarned(source) ? earnedLeft : 0,
             name: appDetails[source]?.label ?? sourceName(source),
             label: span?.label,
             from: span?.from,
@@ -1742,9 +1732,6 @@ class AppController extends ChangeNotifier {
       'blocked': blocked,
       // The blocked page can then ask an AI for a few minutes.
       'askAi': askAi != null,
-      // Minutes focus earned that the blocked page can spend; none while
-      // focusing.
-      'earned': session?.focusing(now) ?? false ? 0 : earnedLeft,
       // Sites an AI opened, so the toolbar icon can count down.
       'passes': [
         for (final pass in passes.entries)
@@ -1798,8 +1785,20 @@ class AppController extends ChangeNotifier {
           : reasons[rule] = decide();
       if (reason != null) break;
     }
+    // The rule is the ceiling; earned time is a second budget under it.
+    if (reason == null &&
+        _gatingRules.any(
+          (r) => r.sources.any((c) => matchesSource(c, source)),
+        ) &&
+        ((session?.focusing(now) ?? false) || earnedLeft <= 0)) {
+      return noEarnedTime;
+    }
     return reason;
   }
+
+  /// Why a blocking rule's app is shut while the rule itself allows it.
+  static const noEarnedTime =
+      'No earned time left. Every 5 focused minutes earn 1.';
 
   void _checkBlock(String source, {bool entered = false}) {
     final reason = restrictionForSource(source);

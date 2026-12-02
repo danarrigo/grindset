@@ -111,6 +111,15 @@ void main() {
       );
       await controller.initialize(poll: false);
       controller.restrictWindowsApp = (_) async => true;
+      // An hour of focus earlier today: 12 earned minutes.
+      controller.history = [
+        FocusSession(
+          id: 'earlier',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 9),
+        ),
+      ];
       await controller.saveRule(
         ActivityRule(id: 'video', name: 'Video', sources: ['web:youtube.com']),
       );
