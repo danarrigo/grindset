@@ -280,7 +280,6 @@ object TrackingRuntime {
                         context, checkNotNull(call.argument<String>("source")),
                         call.argument<String>("message") ?: "An activity rule is active.",
                         askAi = call.argument<Boolean>("askAi") == true,
-                        earned = call.argument<Number>("earned")?.toInt() ?: 0,
                         name = call.argument<String>("name"),
                         label = call.argument<String>("label"),
                         from = call.argument<Number>("from")?.toLong() ?: -1L,

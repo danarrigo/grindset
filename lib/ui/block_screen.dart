@@ -14,19 +14,14 @@ class BlockScreen extends StatelessWidget {
     required this.source,
     required this.onBack,
     this.onNeedTime,
-    this.earned = 0,
   });
 
   final AppController controller;
   final String source;
   final VoidCallback onBack;
 
-  /// Gets a few minutes, earned by focusing or from an AI; null when
-  /// neither is possible.
+  /// Gets a few minutes from an AI; null when that isn't possible.
   final VoidCallback? onNeedTime;
-
-  /// Minutes focus earned that can open it.
-  final int earned;
 
   @override
   Widget build(BuildContext context) {
@@ -145,10 +140,8 @@ class BlockScreen extends StatelessWidget {
                               ),
                             ),
                             onPressed: onNeedTime,
-                            child: Text(
-                              earned > 0
-                                  ? 'Use earned time · $earned min'
-                                  : 'Need it? Ask AI for a few minutes',
+                            child: const Text(
+                              'Need it? Ask AI for a few minutes',
                             ),
                           ),
                   ),

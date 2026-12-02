@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lockin/app_controller.dart';
 import 'package:lockin/core/activity.dart';
+import 'package:lockin/core/focus_session.dart';
 import 'package:lockin/data/local_store.dart';
 import 'package:lockin/data/shared_state.dart';
 import 'package:lockin/platform/native_tracker.dart';
@@ -29,6 +30,15 @@ void main() {
       clock: () => now,
     );
     await controller.initialize(poll: false);
+    // An hour of focus earlier today: 12 earned minutes.
+    controller.history = [
+      FocusSession(
+        id: 'earlier',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 10, 8),
+        end: DateTime.utc(2026, 11, 10, 9),
+      ),
+    ];
     await controller.saveRule(
       ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
     );
@@ -57,6 +67,16 @@ void main() {
     now = DateTime.utc(2026, 11, 10, 18);
     expect(controller.restrictionForSource('web:game.test'), isNull);
     now = DateTime.utc(2026, 11, 14, 10); // Saturday
+    // Earned minutes reset each day; focus on Saturday too.
+    controller.history = [
+      ...controller.history,
+      FocusSession(
+        id: 'saturday',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 14, 8),
+        end: DateTime.utc(2026, 11, 14, 9),
+      ),
+    ];
     expect(controller.restrictionForSource('web:game.test'), isNull);
   });
 

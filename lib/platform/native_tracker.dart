@@ -282,12 +282,11 @@ class NativeTracker {
       .timeout(const Duration(seconds: 20));
 
   /// [label], [from] and [until] say what blocks it over which span; [from]
-  /// is null for a daily limit. [earned] minutes from focus can open it.
+  /// is null for a daily limit.
   Future<void> showAndroidBlock(
     String source,
     String message, {
     bool askAi = false,
-    int earned = 0,
     String? name,
     String? label,
     DateTime? from,
@@ -296,7 +295,6 @@ class NativeTracker {
     'source': source,
     'message': message,
     'askAi': askAi,
-    'earned': earned,
     'name': ?name,
     'label': ?label,
     'from': ?from?.millisecondsSinceEpoch,

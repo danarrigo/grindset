@@ -94,14 +94,6 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       }
       return {ok: true, verdict};
     }
-    if (sender.url?.startsWith(chrome.runtime.getURL("blocked.html")) && message.type === "spend") {
-      const result = await request("/spend", {domain: message.domain, minutes: message.minutes}, true);
-      if (result.ok) {
-        await syncing?.catch(() => {});
-        await refresh();
-      }
-      return {ok: true, result};
-    }
     throw new Error("Unsupported Grindset request.");
   })().then(reply, error => reply({ok: false, error: error.message}));
   return true;
