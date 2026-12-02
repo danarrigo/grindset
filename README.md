@@ -17,7 +17,7 @@ Grindset is personal-use software, not a tamper-proof lock or physical-device-ce
 
 If Android blocks installation, keep Play Protect enabled and report the exact warning and download source. A successful build or valid signature is not Play Protect approval; see [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance). Earlier Android builds were blocked with "This app can request access to sensitive data" because they declared an Accessibility service; current builds do not declare one.
 
-Cloud sign-in is optional. Local timers, rules and recorded usage work without an account. Signing in synchronizes shared rules, daily budgets, schedules, timezone, the active timer and confirmed usage. Manual-focus selections, profiles, overrides and notification preferences remain device-local.
+Cloud sign-in is optional. Local timers, rules and recorded usage work without an account. Signing in synchronizes shared rules, daily budgets, schedules, timezone, the active timer, confirmed usage and when each AI pass ran. Manual-focus selections, profiles, overrides and notification preferences remain device-local.
 
 ## Features
 
@@ -41,7 +41,7 @@ Windows uses a desktop-sized workspace, persistent sidebar, Ctrl+1-5 navigation 
 - **Windows apps:** restricted foreground apps are minimized and a borderless explanation covers their monitor. Returning through Alt-Tab reapplies enforcement. Allowed apps restore the ordinary workspace; Windows recovery controls and deliberate quitting remain available. This does not kill or suspend app processes.
 - **Websites:** the paired Chrome/Edge extension enforces host-based rules. Shared-host/PWA clients may need website rules instead of an executable rule.
 - **Android:** opt-in background tracking uses a visible foreground service; optional blocking reads the foreground package from Usage Access, not screen contents, and covers restricted apps using Display over other apps. A blocked app can be visible for about a second before the screen appears.
-- **Earned time:** every app or site in a rule that blocks something opens only while you have earned minutes (5 focused minutes earn 1, reset at midnight), even when the rule's own allowance has time left. Time in those apps, on any device, counts the earned minutes down, and the rule stays the ceiling. Tracking-only rules stay open. An AI pass or a break still opens them at 0, and the minutes used are paid back from later earned time.
+- **Earned time:** every app or site in a rule that blocks something opens only while you have earned minutes (5 focused minutes earn 1, reset at midnight), even when the rule's own allowance has time left. Time in those apps, on any device, counts the earned minutes down, and the rule stays the ceiling. Tracking-only rules stay open. A 15-minute break lifts limits, schedules and Lock hours, but those apps open only while earned minutes last. An AI pass opens its app or site even at 0, and that time is never counted against earned minutes, on any device of the account, though it still counts toward the rule's daily limit.
 - A source-specific five-minute override leaves other restrictions in place. Offline devices can consume shared budgets before their confirmed records synchronize.
 
 For existing activities created before Windows coverage was added, **Add desktop coverage** opens a reviewable edit. Sources, budgets and schedules are never silently broadened.

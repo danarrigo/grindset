@@ -22,6 +22,7 @@ class _CloudServer {
   late final HttpServer server;
   final rows = <Map<String, dynamic>>[];
   final uploaded = <Map<String, dynamic>>[];
+  final passes = <Map<String, dynamic>>[];
   final sharedRows = <Map<String, dynamic>>[];
   final sharedUploads = <Map<String, dynamic>>[];
   final receipts = <String, Map<String, dynamic>>{};
@@ -131,6 +132,18 @@ class _CloudServer {
         response = ordered
             .take(int.parse(request.uri.queryParameters['limit'] ?? '500'))
             .toList();
+      } else if (path == '/rest/v1/ai_passes' && request.method == 'POST') {
+        // ON CONFLICT DO NOTHING, as the app asks for.
+        expect(request.headers.value('prefer'), contains('ignore-duplicates'));
+        for (final row in jsonDecode(body) as List) {
+          if (!passes.any((p) => p['id'] == (row as Map)['id'])) {
+            passes.add(Map<String, dynamic>.from(row as Map));
+          }
+        }
+      } else if (path == '/rest/v1/ai_passes') {
+        final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
+        final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
+        response = passes.skip(offset).take(limit).toList();
       } else if (path == '/rest/v1/usage_intervals' &&
           request.method == 'POST') {
         uploads++;
@@ -291,6 +304,100 @@ void main() {
       (await store.usage()).map((i) => i.source),
       contains('windows:grindset-setup.tmp'),
     );
+  });
+
+  // Source: "if AI pass, then like it shouldnt be like owed", on any device:
+  // pass time leaves earned minutes unchanged on a second one.
+  test('time under an AI pass is not counted on another device', () async {
+    final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    addTearDown(
+      () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+    );
+    final now = DateTime.utc(2026, 11, 10, 10);
+    const video = 'android:com.google.android.youtube';
+    final otherStore = LocalStore.memory();
+    final otherSync = CloudSync(client: client, store: otherStore);
+    final phone = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    final desktop = AppController(
+      store: otherStore,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(() async {
+      phone.dispose();
+      desktop.dispose();
+      await otherSync.close();
+      await otherStore.close();
+    });
+    await phone.initialize(poll: false);
+    await desktop.initialize(poll: false);
+    await phone.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: [video],
+        focusBlock: false,
+        dailyMinutes: 60,
+      ),
+    );
+    phone.askAi = ({
+      required what,
+      required because,
+      required reason,
+      required localTime,
+      required unlocksToday,
+    }) async => (allow: true, message: 'Okay.', minutes: 10);
+    await phone.requestPass(video, name: 'YouTube', reason: 'Class');
+    await store.putUsage(
+      UsageInterval(
+        id: 'under-pass',
+        deviceId: phone.deviceId,
+        source: video,
+        start: now,
+        end: now.add(const Duration(minutes: 8)),
+      ),
+    );
+    await sync.synchronize(
+      deviceId: phone.deviceId,
+      platform: 'Android',
+      since: since,
+    );
+    expect(server.passes.single, containsPair('source', video));
+    expect(server.passes.single, containsPair('user_id', _owner));
+    expect(await store.aiPasses(pendingOnly: true), isEmpty);
+    // The server hands the phone's usage to the account's other devices.
+    server.rows.addAll(server.uploaded);
+
+    await otherSync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    await desktop.reloadSharedState();
+    // 25 focused minutes on the account earn 5, read 10 minutes later.
+    final later = AppController(
+      store: otherStore,
+      tracker: NativeTracker(),
+      clock: () => now.add(const Duration(minutes: 10)),
+    );
+    addTearDown(later.dispose);
+    await later.initialize(poll: false);
+    later.history = [
+      FocusSession(
+        id: 'focus',
+        phase: SessionPhase.focus,
+        start: now.subtract(const Duration(hours: 1)),
+        end: now.subtract(const Duration(minutes: 35)),
+      ),
+    ];
+    expect(later.usage.map((i) => i.id), contains('under-pass'));
+    expect(later.earnedLeft, 5);
+    expect(later.ruleUsage(later.rules.single), const Duration(minutes: 8));
   });
 
   test(

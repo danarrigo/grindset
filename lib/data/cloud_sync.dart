@@ -208,6 +208,9 @@ class CloudSync extends ChangeNotifier {
           await store.markUploaded(interval);
         }
       }
+      // Passes go up before the usage they cover, and are read after the usage
+      // here, so a device that sees that usage has its pass in the same sync.
+      await _uploadPasses(user.id);
       for (var start = 0; start < pending.length; start += 100) {
         _checkActive(user.id);
         final batch = pending.skip(start).take(100).toList();
@@ -242,6 +245,7 @@ class CloudSync extends ChangeNotifier {
         });
         if (rows.length < 500) break;
       }
+      await _downloadPasses(user.id, usageSince);
       final confirmedDevices = await client
           .from('devices')
           .select()
@@ -260,6 +264,47 @@ class CloudSync extends ChangeNotifier {
     } finally {
       _busy = false;
       _changed();
+    }
+  }
+
+  Future<void> _uploadPasses(String owner) async {
+    final pending = <AiPass>[];
+    final local = <AiPass>[];
+    for (final pass in await store.aiPasses(pendingOnly: true)) {
+      (syncableSource(pass.source) ? pending : local).add(pass);
+    }
+    await store.putAiPasses(local, pending: false);
+    for (var start = 0; start < pending.length; start += 100) {
+      _checkActive(owner);
+      final batch = pending.skip(start).take(100).toList();
+      // A pass never changes, so a retried upload keeps the stored one.
+      await client
+          .from('ai_passes')
+          .upsert(
+            batch.map((p) => {...p.toJson(), 'user_id': owner}).toList(),
+            onConflict: 'user_id,id',
+            ignoreDuplicates: true,
+          )
+          .timeout(_requestTimeout);
+      _checkActive(owner);
+      await store.putAiPasses(batch, pending: false);
+    }
+  }
+
+  Future<void> _downloadPasses(String owner, DateTime since) async {
+    for (var offset = 0; ; offset += 500) {
+      _checkActive(owner);
+      final rows = await client
+          .from('ai_passes')
+          .select()
+          .eq('user_id', owner)
+          .gt('ended_at', since.toIso8601String())
+          .order('id')
+          .range(offset, offset + 499)
+          .timeout(_requestTimeout);
+      _checkActive(owner);
+      await store.putAiPasses(rows.map(AiPass.fromJson), pending: false);
+      if (rows.length < 500) break;
     }
   }
 

@@ -106,6 +106,74 @@ class UsageInterval {
   );
 }
 
+/// Time an AI allowed in one app or site, on the device that granted it.
+class AiPass {
+  AiPass({
+    required this.id,
+    required this.deviceId,
+    required this.source,
+    required DateTime start,
+    required DateTime end,
+  }) : start = start.toUtc(),
+       end = end.toUtc() {
+    if (!this.end.isAfter(this.start)) {
+      throw ArgumentError('An AI pass must have positive duration.');
+    }
+  }
+
+  final String id;
+  final String deviceId;
+  final String source;
+  final DateTime start;
+  final DateTime end;
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'device_id': deviceId,
+    'source': source,
+    'started_at': start.toIso8601String(),
+    'ended_at': end.toIso8601String(),
+  };
+
+  factory AiPass.fromJson(Map<String, dynamic> json) => AiPass(
+    id: json['id'] as String,
+    deviceId: json['device_id'] as String,
+    source: json['source'] as String,
+    start: DateTime.parse(json['started_at'] as String),
+    end: DateTime.parse(json['ended_at'] as String),
+  );
+}
+
+/// [intervals] without the time their own device had an AI pass for that app
+/// or site. A pass opens nothing on other devices, so their use still shows.
+Iterable<UsageInterval> outsidePasses(
+  Iterable<UsageInterval> intervals,
+  Iterable<AiPass> passes,
+) sync* {
+  final ordered = passes.toList()..sort((a, b) => a.start.compareTo(b.start));
+  for (final interval in intervals) {
+    UsageInterval part(DateTime from, DateTime until) => UsageInterval(
+      id: interval.id,
+      deviceId: interval.deviceId,
+      source: interval.source,
+      start: from,
+      end: until,
+    );
+    var from = interval.start;
+    for (final pass in ordered) {
+      if (pass.deviceId != interval.deviceId ||
+          !pass.end.isAfter(from) ||
+          !pass.start.isBefore(interval.end) ||
+          !matchesSource(pass.source, interval.source)) {
+        continue;
+      }
+      if (pass.start.isAfter(from)) yield part(from, pass.start);
+      from = pass.end;
+    }
+    if (interval.end.isAfter(from)) yield part(from, interval.end);
+  }
+}
+
 /// Elapsed usage, not the sum of overlapping device durations.
 Duration combinedUsage(
   Iterable<UsageInterval> intervals, {

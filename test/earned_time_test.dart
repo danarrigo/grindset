@@ -160,20 +160,54 @@ void main() {
     expect(c.restrictionForSource('web:docs.test'), isNull);
   });
 
+  void allowPasses(int minutes) => c.askAi =
+      ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) async {
+        expect(because, 'because no earned time is left');
+        return (allow: true, message: 'Okay.', minutes: minutes);
+      };
+
+  // Source: "if AI pass, then like it shouldnt be like owed in my opinion as
+  // if its allowed by AI probably good reason".
+  test('time under an AI pass is never taken from earned minutes', () async {
+    allowPasses(10);
+    // Granted at 10:00 with nothing earned.
+    await c.requestPass(
+      'web:youtube.com',
+      name: 'youtube.com',
+      reason: 'Class',
+    );
+    focused(50);
+    await use('web:youtube.com', 8 * 60, 4);
+    expect(c.earnedLeft, 6);
+    now = DateTime.utc(2026, 11, 10, 10, 20);
+    await use('web:m.youtube.com', 9 * 60 + 58, 10, device: c.deviceId);
+    // Used from 9:58 to 10:08: only the 2 minutes before the pass count.
+    expect(c.earnedLeft, 4);
+    // The pass opened nothing on another device, nor another app here.
+    await use('web:youtube.com', 10 * 60, 1, device: 'other');
+    expect(c.earnedLeft, 3);
+    await use(
+      'android:com.google.android.youtube',
+      10 * 60 + 2,
+      1,
+      device: c.deviceId,
+    );
+    expect(c.earnedLeft, 2);
+    // After the pass ends at 10:10, the same site counts again.
+    await use('web:youtube.com', 10 * 60 + 12, 1, device: c.deviceId);
+    expect(c.earnedLeft, 1);
+  });
+
   test(
-    'an AI pass or a break opens it at 0 and is paid back from later focus',
+    'an AI pass opens at 0, owes nothing, and fills the daily limit',
     () async {
-      c.askAi =
-          ({
-            required what,
-            required because,
-            required reason,
-            required localTime,
-            required unlocksToday,
-          }) async {
-            expect(because, 'because no earned time is left');
-            return (allow: true, message: 'Okay.', minutes: 10);
-          };
+      allowPasses(30);
       expect(c.canAskForPass('web:youtube.com'), isTrue);
       await c.requestPass(
         'web:youtube.com',
@@ -181,11 +215,74 @@ void main() {
         reason: 'Class',
       );
       expect(c.restrictionForSource('web:youtube.com'), isNull);
-      await use('web:youtube.com', 9 * 60 + 55, 5);
-      expect(c.earnedLeft, 0);
-      // 50 focused minutes earn 10; 5 of them pay for the pass.
-      focused(50);
-      expect(c.earnedLeft, 5);
+      await use('web:youtube.com', 9 * 60, 30);
+      await use('web:youtube.com', 10 * 60, 30, device: c.deviceId);
+      now = DateTime.utc(2026, 11, 10, 11);
+      // The first focus after it is all spendable: nothing to pay back.
+      focused(150);
+      expect(c.earnedLeft, 0, reason: 'the 30 unpassed minutes used them');
+      focused(5);
+      expect(c.earnedLeft, 1);
+      // 30 minutes under the pass and 30 outside it reach the 60 minute limit.
+      expect(c.restrictionForSource('web:youtube.com'), 'Daily budget reached');
     },
   );
+
+  // Source: "using app more than earned in break shouldnt be possible".
+  test('a break opens a rule app only while earned minutes last', () async {
+    await c.recordUnlock('take a break', 'Rest', takeBreak: true);
+    expect(c.onBreak, isTrue);
+    expect(
+      c.restrictionForSource('web:youtube.com'),
+      AppController.noEarnedTime,
+    );
+    focused(5);
+    expect(c.restrictionForSource('web:youtube.com'), isNull);
+    await use('web:youtube.com', 9 * 60, 1);
+    expect(
+      c.restrictionForSource('web:youtube.com'),
+      AppController.noEarnedTime,
+    );
+  });
+
+  test('with earned minutes a break still lifts limits, schedules and Lock '
+      'hours', () async {
+    final allDay = ScheduleWindow(
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      startMinute: 0,
+      endMinute: 1439,
+    );
+    await c.saveRule(
+      ActivityRule(
+        id: 'feed',
+        name: 'Feed',
+        sources: ['web:feed.test'],
+        focusBlock: false,
+        schedules: [allDay],
+      ),
+    );
+    await c.saveRule(
+      ActivityRule(
+        id: 'chat',
+        name: 'Chat',
+        sources: ['web:chat.test'],
+        focusBlock: true,
+      ),
+    );
+    await c.setFocusHours([allDay]);
+    focused(500);
+    await use('web:youtube.com', 8 * 60, 60);
+    const shut = {
+      'web:youtube.com': 'Daily budget reached',
+      'web:feed.test': 'Scheduled restriction',
+      'web:chat.test': 'Lock hours',
+    };
+    for (final entry in shut.entries) {
+      expect(c.restrictionForSource(entry.key), entry.value);
+    }
+    await c.recordUnlock('take a break', 'Rest', takeBreak: true);
+    for (final source in shut.keys) {
+      expect(c.restrictionForSource(source), isNull, reason: source);
+    }
+  });
 }

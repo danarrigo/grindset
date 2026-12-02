@@ -87,3 +87,7 @@ Applied through the Supabase MCP migration tool after confirming that all five p
 ## Strict mode (2026-11-20)
 
 `202611200002_strict_mode.sql` lets the shared setting `strict_mode` (`{"enabled": bool}`) through `validate_shared_value`; `test/sql/strict_mode.sql` covers it. Applied through the Supabase MCP migration tool after CI passed on `6144d8e`. Live checks afterwards: the validator contains `strict_mode`; `authenticated` and `anon` cannot execute `validate_shared_value`; `authenticated` can still execute `apply_shared_changes`. Clients before v1.6.9 reject an incoming `strict_mode` setting, so a device must update before another turns strict mode on.
+
+## AI passes (2026-12-02)
+
+`202612020001_ai_passes.sql` adds the add-only `ai_passes` table; `test/sql/ai_passes.sql` covers it. Applied through the Supabase Management API as hosted migration `20261202105237` (`ai_passes`), ahead of this change's merge, because a client with the change cannot sync usage without the table. Live checks afterwards: row security is on, the only policies are `owner_read` and `owner_add` for `authenticated`, and `authenticated` holds only SELECT and INSERT. No test accounts or rows were created, and a pass has not yet been exercised end to end against the hosted project. Released clients never query the table.
