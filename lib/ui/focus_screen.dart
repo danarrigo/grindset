@@ -115,6 +115,7 @@ class FocusScreen extends StatelessWidget {
     this.progress,
     this.shut,
     this.today,
+    this.earned,
   });
 
   final Duration remaining;
@@ -147,6 +148,9 @@ class FocusScreen extends StatelessWidget {
 
   /// Today's focus so far, as in "1 hr 25 min focused · 3 sessions".
   final String? today;
+
+  /// The earned minutes, as in "12 min left · 16 earned today".
+  final String? earned;
 
   String get _clock {
     final seconds = (remaining.inMicroseconds / Duration.microsecondsPerSecond)
@@ -328,24 +332,19 @@ class FocusScreen extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (earned != null) ...[
+                                _Fact(
+                                  heading: 'Earned',
+                                  text: earned!,
+                                  palette: p,
+                                ),
+                                SizedBox(height: today != null ? 8 : 14),
+                              ],
                               if (today != null) ...[
-                                Text.rich(
-                                  TextSpan(
-                                    children: [
-                                      TextSpan(
-                                        text: 'Today  ',
-                                        style: TextStyle(
-                                          color: p.ink,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      TextSpan(text: today),
-                                    ],
-                                  ),
-                                  style: TextStyle(
-                                    color: p.muted,
-                                    fontSize: 15,
-                                  ),
+                                _Fact(
+                                  heading: 'Today',
+                                  text: today!,
+                                  palette: p,
                                 ),
                                 const SizedBox(height: 14),
                               ],
@@ -435,6 +434,32 @@ class FocusScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A line above the action: a heading, then what it says.
+class _Fact extends StatelessWidget {
+  const _Fact({
+    required this.heading,
+    required this.text,
+    required this.palette,
+  });
+  final String heading;
+  final String text;
+  final FocusPalette palette;
+
+  @override
+  Widget build(BuildContext context) => Text.rich(
+    TextSpan(
+      children: [
+        TextSpan(
+          text: '$heading  ',
+          style: TextStyle(color: palette.ink, fontWeight: FontWeight.w600),
+        ),
+        TextSpan(text: text),
+      ],
+    ),
+    style: TextStyle(color: palette.muted, fontSize: 15),
+  );
 }
 
 class _DurationChip extends StatelessWidget {

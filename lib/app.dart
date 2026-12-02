@@ -656,6 +656,7 @@ class _HomeState extends State<_Home> {
               (label: _pages[i], icon: _icons[i]),
           ],
           attention: setupSteps(c).any((s) => s.broken) ? 4 : null,
+          earned: c.earnedBalance?.short,
           child: workspace,
         ),
       );
@@ -1078,8 +1079,8 @@ class _HomeState extends State<_Home> {
       today: focused == Duration.zero
           ? 'No focus yet'
           : '${durationLabel(focused)} focused · $sessionsToday '
-                '${sessionsToday == 1 ? 'session' : 'sessions'}'
-                '${c.earnedToday > 0 ? ' · ${c.earnedLeft} min earned' : ''}',
+                '${sessionsToday == 1 ? 'session' : 'sessions'}',
+      earned: c.earnedBalance?.line,
       status: finished
           ? (active.phase == SessionPhase.focus ? 'Focus done' : 'Break over')
           : null,

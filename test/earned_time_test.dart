@@ -86,7 +86,8 @@ void main() {
         c.restrictionForSource('android:com.google.android.youtube'),
         AppController.noEarnedTime,
       );
-      // The same words reach the browser page, which has no earned field now.
+      // The same words reach the browser page. It gets no `earned` field, which
+      // extensions before 1.6.26 offer to spend on the site.
       c.trackingEnabled = true;
       final blocked = c.websiteRestrictions();
       expect(blocked.containsKey('earned'), isFalse);
@@ -284,5 +285,37 @@ void main() {
     for (final source in shut.keys) {
       expect(c.restrictionForSource(source), isNull, reason: source);
     }
+  });
+
+  // Source: "there should be like something showing how much earned minutes
+  // already".
+  test('the balance says what is left and what was earned today', () async {
+    focused(83);
+    await use('web:youtube.com', 8 * 60, 4);
+    final balance = c.earnedBalance!;
+    expect(balance.line, '12 min left · 16 earned today');
+    expect(balance.short, '12 min left');
+    expect(balance.title, '12 min of earned time left');
+    expect(balance.tooltip, 'Grindset - 12 min of earned time left');
+  });
+
+  // Source: the same ask; the approved plan shows 0 with the way to the next
+  // minute.
+  test('at 0 the balance says how much focus earns the next minute', () async {
+    final none = c.earnedBalance!;
+    expect(none.line, '0 min · focus 5 more min to earn 1');
+    expect(none.title, 'No earned time left');
+    expect(none.tooltip, 'Grindset - no earned time left');
+    focused(7);
+    await use('web:youtube.com', 8 * 60, 1);
+    expect(c.earnedBalance!.line, '0 min · focus 3 more min to earn 1');
+  });
+
+  // Source: the same ask; the approved plan has it grow during a session.
+  test('the balance grows while a focus session runs', () async {
+    await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    expect(c.earnedBalance!.left, 0);
+    now = now.add(const Duration(minutes: 10));
+    expect(c.earnedBalance!.left, 2);
   });
 }

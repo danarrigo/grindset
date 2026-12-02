@@ -612,6 +612,77 @@ void main() {
     expect(controller.session, isNull);
   });
 
+  // Source: "there should be like something showing how much earned minutes
+  // already ... own line above today", and the Windows sidebar among the places
+  // the captain chose.
+  testWidgets('the balance shows only while a rule blocks something', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1120, 720));
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _WindowsTracker(),
+      clock: () => DateTime.utc(2026, 11, 10, 10),
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    controller.history = [
+      FocusSession(
+        id: 'morning',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 10, 8),
+        end: DateTime.utc(2026, 11, 10, 9),
+      ),
+    ];
+    await controller.saveRule(
+      ActivityRule(
+        id: 'watch',
+        name: 'Watch',
+        sources: ['web:tracked.test'],
+        focusBlock: false,
+      ),
+    );
+    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpAndSettle();
+    final today = find.textContaining('Today  ', findRichText: true);
+    final earned = find.textContaining('Earned  ', findRichText: true);
+    final foot = find.byKey(const ValueKey('sidebar-earned'));
+    expect(earned, findsNothing);
+    expect(foot, findsNothing);
+
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: ['web:youtube.com'],
+        focusBlock: false,
+        dailyMinutes: 60,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.getBottomLeft(earned).dy,
+      lessThan(tester.getTopLeft(today).dy),
+    );
+    expect(
+      tester.widget<RichText>(today).text.toPlainText(),
+      endsWith('1 session'),
+    );
+    expect(
+      find.descendant(of: foot, matching: find.text('12 min left')),
+      findsOneWidget,
+    );
+    // The foot stays on the other pages.
+    await navigate(tester, 2);
+    expect(foot, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('all mobile pages fit at 320 pixels with enlarged text', (
     tester,
   ) async {

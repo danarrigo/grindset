@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lockin/app_controller.dart';
 import 'package:lockin/core/activity.dart';
+import 'package:lockin/core/focus_session.dart';
 import 'package:lockin/data/local_store.dart';
 import 'package:lockin/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -73,6 +74,7 @@ void main() {
             case 'showBlock':
             case 'hideBlock':
             case 'setStrictLock':
+            case 'setEarnedTitle':
             case 'requestUsageAccess':
               return null;
             default:
@@ -293,4 +295,41 @@ void main() {
       expect(calls.where((c) => c.method == 'setTrackingEnabled'), isEmpty);
     },
   );
+
+  // Source: "there should be like something showing how much earned minutes
+  // already"; the captain chose the tracking notification's title among its
+  // places.
+  test('the tracking notification is told the balance as it changes', () async {
+    List<Object?> titles() => [
+      for (final c in calls)
+        if (c.method == 'setEarnedTitle') (c.arguments as Map)['title'],
+    ];
+    await controller.refresh();
+    expect(titles(), isEmpty);
+    await controller.saveRule(
+      ActivityRule(
+        id: 'activity',
+        name: 'Distractions',
+        dailyMinutes: 60,
+        sources: ['android:example.app'],
+      ),
+    );
+    await controller.refresh();
+    await controller.refresh();
+    expect(titles(), ['No earned time left']);
+    controller.history = [
+      FocusSession(
+        id: 'morning',
+        phase: SessionPhase.focus,
+        start: now.subtract(const Duration(hours: 2)),
+        end: now.subtract(const Duration(hours: 1)),
+      ),
+    ];
+    await controller.refresh();
+    expect(titles(), ['No earned time left', '12 min of earned time left']);
+    await controller.deleteRule('activity');
+    await controller.refresh();
+    expect(titles().last, isNull);
+    expect(titles(), hasLength(3));
+  });
 }

@@ -102,7 +102,7 @@ object TrackingRuntime {
         prefs.edit().remove("enabled_since").putString("error", error)
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
         AppBlocker.hideBlock(context)
-        context.stopService(Intent(context, TrackingService::class.java))
+        TrackingService.halt(context)
     }
 
     private fun requestNotifications(context: Context, reviewSettings: Boolean) {
@@ -153,7 +153,7 @@ object TrackingRuntime {
         prefs.edit().putBoolean("enabled", false).remove("error").remove("enabled_since")
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
         AppBlocker.hideBlock(context)
-        context.stopService(Intent(context, TrackingService::class.java))
+        TrackingService.halt(context)
         channel?.invokeMethod("trackingStopped", null)
     }
 
@@ -240,6 +240,10 @@ object TrackingRuntime {
                     host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
                         data = android.net.Uri.parse("package:${context.packageName}")
                     })
+                    result.success(null)
+                }
+                "setEarnedTitle" -> {
+                    TrackingService.showEarned(call.argument<String>("title"))
                     result.success(null)
                 }
                 "setStrictLock" -> {

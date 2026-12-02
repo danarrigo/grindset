@@ -34,6 +34,7 @@ class TrackingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        if (foreground === this) foreground = null
         handler.removeCallbacks(permissionCheck)
         super.onDestroy()
     }
@@ -56,18 +57,7 @@ class TrackingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val stop = PendingIntent.getService(this, 1, Intent(this, TrackingService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
-        val notification = builder.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
-            .setContentTitle("Grindset activity tracking")
-            .setContentText("Foreground app time is saved on this device.")
-            .setContentIntent(open).setOngoing(true).setShowWhen(false)
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop tracking", stop).build())
-            .build()
+        val notification = notification()
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -77,6 +67,7 @@ class TrackingService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        foreground = this
         TrackingRuntime.beginCollection(this)
         handler.removeCallbacks(permissionCheck)
         handler.postDelayed(permissionCheck, 1_000L)
@@ -85,10 +76,48 @@ class TrackingService : Service() {
         return START_STICKY
     }
 
+    private fun notification(): Notification {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1, Intent(this, TrackingService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        return builder.setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .setContentTitle(earnedTitle ?: "Grindset activity tracking")
+            .setContentText(
+                if (earnedTitle == null) "Foreground app time is saved on this device."
+                else "Grindset is tracking foreground app time on this device.",
+            )
+            .setContentIntent(open).setOngoing(true).setShowWhen(false)
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop tracking", stop).build())
+            .build()
+    }
+
     companion object {
         const val CHANNEL = "lockin_tracking"
         private const val NOTIFICATION_ID = 4301
         private const val STOP = "app.lockin.STOP_TRACKING"
+
+        // Main thread only, like the service's callbacks and the method channel.
+        private var earnedTitle: String? = null
+        private var foreground: TrackingService? = null
+
+        fun halt(context: Context) {
+            // Android removes the notification before onDestroy runs; a title
+            // sent in between would post it again with no service behind it.
+            foreground = null
+            context.stopService(Intent(context, TrackingService::class.java))
+        }
+
+        /** The earned minutes as the notification's title; null for its own. */
+        fun showEarned(title: String?) {
+            earnedTitle = title
+            // Only a running service has a notification to change.
+            val service = foreground ?: return
+            (service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIFICATION_ID, service.notification())
+        }
     }
 }
 

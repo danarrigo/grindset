@@ -38,7 +38,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
       );
     }
     await trayManager.setIcon('assets/tray.ico');
-    await trayManager.setToolTip('Grindset - foreground activity and focus');
+    await trayManager.setToolTip(_toolTip);
     await trayManager.setContextMenu(_menu());
     trayManager.addListener(this);
     windowManager.addListener(this);
@@ -60,6 +60,17 @@ class DesktopLifecycle with WindowListener, TrayListener {
       await show();
     }
     visible.value = !background;
+  }
+
+  static const _plainToolTip = 'Grindset - foreground activity and focus';
+  String _toolTip = _plainToolTip;
+
+  /// Sets the tray icon's hover text; null gives it its own again.
+  Future<void> setTrayHover(String? text) async {
+    final toolTip = text ?? _plainToolTip;
+    if (toolTip == _toolTip) return;
+    await trayManager.setToolTip(toolTip);
+    _toolTip = toolTip;
   }
 
   /// Whether Grindset starts when the user signs in to Windows, including
