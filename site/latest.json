@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.25",
-  "notes": "Focus hours are now Lock hours. During them the Focus page keeps its timer, so you can still focus and earn time."
+  "version": "1.6.26",
+  "notes": "Blocked apps now open only on earned time: every 5 minutes you focus earns 1, and time in those apps counts it down."
 }
