@@ -947,7 +947,7 @@ class _HomeState extends State<_Home> {
     final notices = [
       if (c.onBreak)
         FocusNotice(
-          'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. Tap to block again.',
+          'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. Rule apps open only while earned time lasts. Tap to block again.',
           onTap: () => _run(c.endBreak),
           warning: false,
         ),

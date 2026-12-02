@@ -347,6 +347,18 @@ class AppController extends ChangeNotifier {
   /// Opens [source] for [minutes]: a pass that lifts its rules until then.
   Future<void> _grantPass(String source, String name, int minutes) async {
     final at = now;
+    // Recorded for the account first: every device leaves this time uncounted.
+    await store.putAiPasses([
+      AiPass(
+        id: _uuid.v4(),
+        deviceId: deviceId,
+        source: source,
+        start: at,
+        end: at.add(Duration(minutes: minutes)),
+      ),
+    ]);
+    aiPasses = await store.aiPasses();
+    onSharedChange?.call();
     passes = Map.unmodifiable({
       for (final pass in passes.entries)
         if (at.isBefore(pass.value) && pass.key != source) pass.key: pass.value,
@@ -394,15 +406,19 @@ class AppController extends ChangeNotifier {
     Object rules,
     Object usage,
     Object history,
+    Object aiPasses,
     int usageCount,
     int left,
   })?
   _earnedLeftCache;
 
+  /// Recent AI passes across the account, whose time earned minutes skip.
+  List<AiPass> aiPasses = const [];
+
   /// Earned minutes still to use today: what focus earned, less the time
   /// spent in the apps and sites of blocking rules on any device, overlapping
-  /// time counted once. An AI pass or a break that opened such an app at 0
-  /// is paid back the same way, from minutes earned later.
+  /// time counted once. Time under an AI pass is not counted: the AI allowed
+  /// it, so nothing is owed for it.
   int get earnedLeft {
     final cached = _earnedLeftCache;
     final at = now;
@@ -411,6 +427,7 @@ class AppController extends ChangeNotifier {
         identical(cached.rules, rules) &&
         identical(cached.usage, usage) &&
         identical(cached.history, history) &&
+        identical(cached.aiPasses, aiPasses) &&
         cached.usageCount == usage.length) {
       return cached.left;
     }
@@ -420,10 +437,13 @@ class AppController extends ChangeNotifier {
       final (start, end) = accountDay(at, location);
       final covered = <String, bool>{};
       used = combinedUsage(
-        usage.where(
-          (i) => covered[i.source] ??= gating.any(
-            (r) => r.sources.any((s) => matchesSource(s, i.source)),
+        outsidePasses(
+          usage.where(
+            (i) => covered[i.source] ??= gating.any(
+              (r) => r.sources.any((s) => matchesSource(s, i.source)),
+            ),
           ),
+          aiPasses,
         ),
         from: start,
         until: at.isBefore(end) ? at : end,
@@ -435,6 +455,7 @@ class AppController extends ChangeNotifier {
       rules: rules,
       usage: usage,
       history: history,
+      aiPasses: aiPasses,
       usageCount: usage.length,
       left: left,
     );
@@ -468,7 +489,8 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// A break: blocking is off on this device until then.
+  /// A break: until then rules are off on this device, though their apps and
+  /// sites still open only while earned minutes last.
   DateTime? breakUntil;
   static const breakLength = Duration(minutes: 15);
 
@@ -888,7 +910,9 @@ class AppController extends ChangeNotifier {
 
   Future<void> reloadUsage() async {
     final (start, _) = accountDay(now, location);
-    usage = await store.usage(from: start);
+    final recorded = await store.usage(from: start);
+    aiPasses = await store.aiPasses();
+    usage = recorded;
     _changed();
   }
 
@@ -1764,11 +1788,14 @@ class AppController extends ChangeNotifier {
     }
     // Time an AI allowed for this one app or site, even in strict mode.
     if (passUntil(source) != null) return null;
-    // A break turns rules off here; strict mode never allows one.
-    if (onBreak && !strictMode) return null;
+    // A break turns rules off here, but not the earned minutes they need;
+    // strict mode never allows one.
+    final breaking = onBreak && !strictMode;
     String? reason;
     for (final rule in rules.where(
-      (r) => r.sources.any((candidate) => matchesSource(candidate, source)),
+      (r) =>
+          !breaking &&
+          r.sources.any((candidate) => matchesSource(candidate, source)),
     )) {
       String? decide() => blockingReason(
         rule: rule,
@@ -1790,7 +1817,7 @@ class AppController extends ChangeNotifier {
         _gatingRules.any(
           (r) => r.sources.any((c) => matchesSource(c, source)),
         ) &&
-        ((session?.focusing(now) ?? false) || earnedLeft <= 0)) {
+        ((!breaking && (session?.focusing(now) ?? false)) || earnedLeft <= 0)) {
       return noEarnedTime;
     }
     return reason;

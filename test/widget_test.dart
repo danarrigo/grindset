@@ -1738,14 +1738,13 @@ void main() {
     await tester.pump(const Duration(seconds: 30));
     await tester.tap(find.text('Start break'));
     await tester.pumpAndSettle();
+    // The 5 minutes focused above earned the minute the break opens it on.
     expect(controller.restrictionForSource('web:game.test'), isNull);
-    expect(
-      find.text('On a break until 10:20 AM. Tap to block again.'),
-      findsOneWidget,
-    );
-    await tester.tap(
-      find.text('On a break until 10:20 AM. Tap to block again.'),
-    );
+    const notice =
+        'On a break until 10:20 AM. Rule apps open only while earned time '
+        'lasts. Tap to block again.';
+    expect(find.text(notice), findsOneWidget);
+    await tester.tap(find.text(notice));
     await tester.pumpAndSettle();
     expect(
       controller.restrictionForSource('web:game.test'),

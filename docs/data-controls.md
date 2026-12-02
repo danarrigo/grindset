@@ -4,7 +4,7 @@
 
 Settings > **Export data** creates a private JSON archive. Windows uses a save-file dialog; Android uses the system document picker, without broad storage permissions. Cancelling the picker changes no app data.
 
-The archive is a consistent SQLite snapshot, then streamed off-thread in batches of at most 500 rows. It includes settings from an explicit allowlist, all confirmed/pending intervals, timer history, canonical shared state, pending offline edits and saved conflicts. The live database is not held open while the user chooses a destination. Private temporary snapshot/output directories are removed afterward.
+The archive is a consistent SQLite snapshot, then streamed off-thread in batches of at most 500 rows. It includes settings from an explicit allowlist, all confirmed/pending intervals, AI pass times, timer history, canonical shared state, pending offline edits and saved conflicts. The live database is not held open while the user chooses a destination. Private temporary snapshot/output directories are removed afterward.
 
 Suggested filenames use `grindset-export-*.json`; the legacy format identifier is deliberately preserved. Format `lockin-export`, version `1`, records the UTC export time and SQLite schema version. Table rows retain their stored fields; interval timestamps are UTC epoch milliseconds. JSON-valued table fields/settings remain JSON strings. Auth credentials, browser pairing tokens and unknown future settings are excluded. Device/account identifiers and activity timestamps are personal data: the archive is not anonymous and should be stored securely. There is no automatic archive-import feature.
 
