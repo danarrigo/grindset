@@ -160,13 +160,17 @@ void main() {
     expect(c.restrictionForSource('web:docs.test'), isNull);
   });
 
-  void allowPasses(int minutes) => c.askAi = ({
-    required what,
-    required because,
-    required reason,
-    required localTime,
-    required unlocksToday,
-  }) async => (allow: true, message: 'Okay.', minutes: minutes);
+  void allowPasses(int minutes) => c.askAi =
+      ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) async {
+        expect(because, 'because no earned time is left');
+        return (allow: true, message: 'Okay.', minutes: minutes);
+      };
 
   // Source: "if AI pass, then like it shouldnt be like owed in my opinion as
   // if its allowed by AI probably good reason".

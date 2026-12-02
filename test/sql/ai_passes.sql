@@ -1,5 +1,5 @@
--- Source: GRIN-7 piece 2, "each AI pass's app or site, start and end reach the
--- account's other devices through a new kind of shared record".
+-- Source: the ask that time an AI allowed is never owed, on any device, so each
+-- AI pass's app or site, start and end must reach the account's other devices.
 do $$ begin
   if has_table_privilege('anon','public.ai_passes','SELECT')
      or has_table_privilege('authenticated','public.ai_passes','UPDATE')

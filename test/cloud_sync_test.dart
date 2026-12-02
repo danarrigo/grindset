@@ -306,8 +306,8 @@ void main() {
     );
   });
 
-  // Source: "if AI pass, then like it shouldnt be like owed", and GRIN-7 piece
-  // 2: pass time leaves earned minutes unchanged on a second device.
+  // Source: "if AI pass, then like it shouldnt be like owed", on any device:
+  // pass time leaves earned minutes unchanged on a second one.
   test('time under an AI pass is not counted on another device', () async {
     final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
