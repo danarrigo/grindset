@@ -1,3 +1,7 @@
+// tray_manager's 0.5 API, which its newer releases keep as a deprecated bridge
+// to the native one.
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:io';
 
@@ -6,7 +10,7 @@ import 'package:flutter/widgets.dart';
 import 'native_tracker.dart';
 
 import 'package:launch_at_startup/launch_at_startup.dart';
-import 'package:tray_manager/tray_manager.dart';
+import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// Keep a user-session tray app, not a Windows service in the wrong desktop.
@@ -15,10 +19,13 @@ class DesktopLifecycle with WindowListener, TrayListener {
     required this.quit,
     this.manageStartup = true,
     LaunchAtStartup? startup,
-  }) : _startup = startup ?? launchAtStartup;
+    TrayManager? tray,
+  }) : _startup = startup ?? launchAtStartup,
+       _tray = tray ?? trayManager;
   final Future<void> Function() quit;
   final bool manageStartup;
   final LaunchAtStartup _startup;
+  final TrayManager _tray;
   Future<void> _restrictionWork = Future.value();
   int _restrictionEpoch = 0;
   bool _restrictionRequested = false;
@@ -37,10 +44,10 @@ class DesktopLifecycle with WindowListener, TrayListener {
         args: ['--background'],
       );
     }
-    await trayManager.setIcon('assets/tray.ico');
-    await trayManager.setToolTip(_toolTip);
-    await trayManager.setContextMenu(_menu());
-    trayManager.addListener(this);
+    await _tray.setIcon('assets/tray.ico');
+    await _tray.setToolTip(_toolTip);
+    await _tray.setContextMenu(_menu());
+    _tray.addListener(this);
     windowManager.addListener(this);
     await windowManager.setPreventClose(true);
     await windowManager.waitUntilReadyToShow(
@@ -69,7 +76,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
   Future<void> setTrayHover(String? text) async {
     final toolTip = text ?? _plainToolTip;
     if (toolTip == _toolTip) return;
-    await trayManager.setToolTip(toolTip);
+    await _tray.setToolTip(toolTip);
     _toolTip = toolTip;
   }
 
@@ -132,7 +139,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
   /// While strict mode is locked, Windows reopens Grindset in the background
   /// every minute if it was ended, and Quit is unavailable.
   Future<void> keepRunning(bool locked) async {
-    await trayManager.setContextMenu(_menu(quitLocked: locked));
+    await _tray.setContextMenu(_menu(quitLocked: locked));
     final result = await Process.run('schtasks.exe', [
       if (locked) ...[
         '/create',
@@ -194,7 +201,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   @override
   void onTrayIconRightMouseDown() {
-    unawaited(trayManager.popUpContextMenu());
+    unawaited(_tray.popUpContextMenu());
   }
 
   @override
@@ -206,8 +213,8 @@ class DesktopLifecycle with WindowListener, TrayListener {
   Future<void> dispose() async {
     await dismissRestriction();
     await _restrictionWork;
-    trayManager.removeListener(this);
+    _tray.removeListener(this);
     windowManager.removeListener(this);
-    await trayManager.destroy();
+    await _tray.destroy();
   }
 }

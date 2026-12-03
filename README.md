@@ -68,6 +68,8 @@ Cloud usage contains app/domain identifiers and timestamps, never full URLs, win
 
 Use Flutter stable satisfying [pubspec.yaml](pubspec.yaml). Checked-in UI goldens use Flutter **3.47.9 / Dart 3.13.7**. In this WSL environment: `export PATH="$HOME/.local/share/lockin/flutter/bin:$PATH"`.
 
+On Linux, `flutter test` also builds the tray package's native library, which needs a C++ compiler, `pkg-config` and the GTK 3, X11 and Xi development packages (Debian and Ubuntu: `pkg-config libgtk-3-dev libx11-dev libxi-dev`).
+
 ```sh
 flutter pub get
 flutter analyze

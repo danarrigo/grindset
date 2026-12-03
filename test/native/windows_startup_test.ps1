@@ -67,6 +67,29 @@ function Stop-OwnedApp($Process) {
     }
 }
 
+# Windows keeps the first hover text it saw for each tray icon, and puts it in
+# front of the name screen readers say once the text changes. Source: the bug
+# of stray characters in the tray hover text; tray_manager 0.5.3 handed Windows
+# leftover memory there.
+function Assert-StoredHoverText {
+    $tail = ($executable -split '\\')[-3..-1] -join '\'
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        $records = @(Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue |
+            Where-Object { "$($_.GetValue('ExecutablePath'))".EndsWith($tail, [StringComparison]::OrdinalIgnoreCase) })
+        if ($records.Count) { break }
+        Start-Sleep -Milliseconds 200
+    } while ([DateTime]::UtcNow -lt $deadline)
+    if (-not $records.Count) { throw "Windows recorded no tray icon for $tail." }
+    foreach ($record in $records) {
+        $stored = [string]$record.GetValue('InitialTooltip')
+        if ($stored -cnotin '', 'Grindset - foreground activity and focus') {
+            $codes = ($stored.ToCharArray() | ForEach-Object { 'U+{0:X4}' -f [int]$_ }) -join ' '
+            throw "Windows stored hover text Grindset never set: $codes"
+        }
+    }
+}
+
 $app = $null
 $duplicate = $null
 try {
@@ -74,6 +97,8 @@ try {
     $window = Wait-FirstFrame $app $true
     if ($app.HasExited -or [LockinStartupWindow]::IsWindowVisible($window)) { throw 'Background startup did not remain hidden.' }
     Write-Output 'PASS: --background renders its first frame without exposing a window.'
+    Assert-StoredHoverText
+    Write-Output 'PASS: Windows stored no tray hover text but Grindset''s own.'
     Stop-OwnedApp $app; $app = $null
 
     $app = Start-OwnedApp (Join-Path $testDirectory 'normal') $false
