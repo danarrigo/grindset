@@ -170,6 +170,35 @@ void main() {
     },
   );
 
+  // Source: "there should be like something showing how much earned minutes
+  // already"; the captain chose the Windows tray icon's hover among its places.
+  test(
+    'the tray hover follows the balance and gets its own text back',
+    () async {
+      final hovers = <Object?>[];
+      messenger.setMockMethodCallHandler(trayChannel, (call) async {
+        if (call.method == 'setToolTip') {
+          hovers.add((call.arguments as Map)['toolTip']);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(trayChannel, null));
+      final lifecycle = DesktopLifecycle(
+        quit: () async {},
+        manageStartup: false,
+      );
+      // No rule blocks anything: the hover set at startup stays.
+      await lifecycle.setTrayHover(null);
+      await lifecycle.setTrayHover('Grindset - 12 min of earned time left');
+      await lifecycle.setTrayHover('Grindset - 12 min of earned time left');
+      await lifecycle.setTrayHover(null);
+      expect(hovers, [
+        'Grindset - 12 min of earned time left',
+        'Grindset - foreground activity and focus',
+      ]);
+    },
+  );
+
   for (final background in [true, false]) {
     test(
       '${background ? 'background' : 'normal'} startup awaits its OS visibility operation',

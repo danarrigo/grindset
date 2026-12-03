@@ -38,3 +38,15 @@ export function blockedTarget(hash) {
   const same = domain && restrictionForHost({enabled: true, blocked: [{domain}]}, hostFromUrl(wanted));
   return {domain, back: same ? wanted : domain ? `https://${domain}/` : null};
 }
+
+/** The toolbar icon: its badge and hover text for the app's [config]. */
+export function badge(config, now = Date.now()) {
+  if (!config.enabled) return {text: "OFF", color: "#8e8e93", title: "Grindset - tracking is off"};
+  // An AI-opened site counts down on the icon: minutes left of the first to end.
+  const ends = (config.passes ?? []).map(pass => Date.parse(pass.until)).filter(until => until > now).sort((a, b) => a - b);
+  if (ends.length) return {text: `${Math.max(1, Math.ceil((ends[0] - now) / 60000))}m`, color: "#30d158", title: "Grindset - paired"};
+  // An app that sends no balance has no rule that blocks, or predates it.
+  const left = config.earnedLeft;
+  if (!Number.isInteger(left)) return {text: "", color: "#8e8e93", title: "Grindset - paired"};
+  return {text: `${left}m`, color: "#55555b", title: `Grindset - ${left > 0 ? `${left} min of earned time left` : "no earned time left"}`};
+}

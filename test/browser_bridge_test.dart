@@ -262,6 +262,39 @@ void main() {
     );
   });
 
+  // Source: "there should be like something showing how much earned minutes
+  // already"; the captain chose the browser's toolbar icon among its places.
+  test('the extension is sent the balance only while a rule blocks', () async {
+    await pair();
+    await controller.saveRule(
+      ActivityRule(
+        id: 'watch',
+        name: 'Watch',
+        sources: ['web:tracked.test'],
+        focusBlock: false,
+      ),
+    );
+    expect((await request('/v1/rules')).$2.containsKey('earnedLeft'), isFalse);
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: ['web:youtube.com'],
+        focusBlock: false,
+        dailyMinutes: 60,
+      ),
+    );
+    controller.history = [
+      FocusSession(
+        id: 'morning',
+        phase: SessionPhase.focus,
+        start: now.subtract(const Duration(hours: 2)),
+        end: now.subtract(const Duration(hours: 1)),
+      ),
+    ];
+    expect((await request('/v1/rules')).$2['earnedLeft'], 12);
+  });
+
   test('pairing requires an extension origin, a live code and an authenticated token', () async {
     final code = bridge.beginPairing();
     expect(

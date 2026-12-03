@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget} from "./policy.js";
+import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget, badge} from "./policy.js";
 
 test("only host identifiers leave URL parsing", () => {
   assert.equal(hostFromUrl("https://www.Example.com/private/path?secret=value#fragment"), "example.com");
@@ -38,4 +38,19 @@ test("the blocked page goes back only to the blocked site's address", () => {
   assert.deepEqual(blockedTarget("m.youtube.com"), {domain: "m.youtube.com", back: "https://m.youtube.com/"});
   assert.equal(blockedTarget("youtube.com|https://evil.test/").back, "https://youtube.com/");
   assert.equal(blockedTarget("youtube.com|javascript:alert(1)").back, "https://youtube.com/");
+});
+
+// Source: "there should be like something showing how much earned minutes
+// already"; the captain chose the browser's toolbar icon among its places.
+test("the toolbar badge shows the earned minutes in grey, and an AI pass keeps its green countdown", () => {
+  const now = Date.parse("2026-11-10T10:00:00Z");
+  const config = {enabled: true, blocked: [], passes: [], earnedLeft: 12};
+  assert.deepEqual(badge(config, now), {text: "12m", color: "#55555b", title: "Grindset - 12 min of earned time left"});
+  assert.deepEqual(badge({...config, earnedLeft: 0}, now), {text: "0m", color: "#55555b", title: "Grindset - no earned time left"});
+  const passes = [{domain: "youtube.com", until: "2026-11-10T10:04:30Z"}];
+  assert.deepEqual(badge({...config, passes}, now), {text: "5m", color: "#30d158", title: "Grindset - paired"});
+  assert.equal(badge({...config, passes: [{domain: "youtube.com", until: "2026-11-10T09:59:00Z"}]}, now).text, "12m");
+  // No blocking rule, or an app from before the balance: nothing to show.
+  assert.equal(badge({enabled: true}, now).text, "");
+  assert.equal(badge({...config, enabled: false}, now).text, "OFF");
 });

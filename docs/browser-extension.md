@@ -27,11 +27,13 @@ A heartbeat is useful only when the native foreground process is the matching br
 
 Policy refresh uses the real Dart focus/budget/schedule evaluator. Declarative navigation rules and active-tab checks interrupt restricted domains, including pages already loaded when a rule activates. The interruption page has no override: the site stays blocked until its rule ends. It never stores the original path or query.
 
+While a rule blocks something, the app sends the earned minutes left with the policy, and the toolbar badge shows them in grey; during an AI pass it shows the pass's minutes in green instead. The badge changes when the policy refreshes.
+
 If the native app disconnects, the extension clears its last policy when the next request fails. Foreground-page polling is five seconds; the service-worker fallback alarm is 30 seconds. Do not promise instantaneous fail-open, tamper resistance or enforcement after browser/extension termination. Disabling the extension is a bypass. Incognito access is off unless the user enables it. Multiple profiles of the same browser are not independently identified by this protocol.
 
 ## Verification
 
-`node --test extension/*.test.js` verifies host-only parsing, domain matching, declarative policy compilation, and that an old app's override list is ignored. `flutter test test/browser_bridge_test.dart` exercises the real loopback HTTP server, pairing, metadata rejection, the actual controller/SQLite journal, stale observations, native-foreground checks and stop/resume accounting. Windows activity tests mock the OS channel, not the policy or journal.
+`node --test extension/*.test.js` verifies host-only parsing, domain matching, declarative policy compilation, the toolbar badge, and that an old app's override list is ignored. `flutter test test/browser_bridge_test.dart` exercises the real loopback HTTP server, pairing, metadata rejection, the actual controller/SQLite journal, stale observations, native-foreground checks and stop/resume accounting. Windows activity tests mock the OS channel, not the policy or journal.
 
 ### Native evidence (Windows build `bc929b5`)
 

@@ -7,6 +7,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
 import 'core/activity.dart';
+import 'core/earned_balance.dart';
 import 'core/focus_session.dart';
 import 'core/focus_profile.dart';
 import 'core/budget_warning.dart';
@@ -161,6 +162,9 @@ class AppController extends ChangeNotifier {
     );
     return true;
   }
+
+  /// What Android's tracking notification was last given to show.
+  String? _androidEarnedTitle;
 
   /// Told when strict mode locks or unlocks, e.g. to keep Windows running.
   Future<void> Function(bool locked)? onStrictLockChanged;
@@ -382,7 +386,10 @@ class AppController extends ChangeNotifier {
 
   /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
   /// focused, counting only time already focused.
-  int get earnedToday {
+  int get earnedToday => _earningFocus.inMinutes ~/ focusPerEarnedMinute;
+
+  /// Today's focus that earns minutes.
+  Duration get _earningFocus {
     final (start, end) = accountDay(now, location);
     final until = now.isBefore(end) ? now : end;
     var focused = Duration.zero;
@@ -392,8 +399,20 @@ class AppController extends ChangeNotifier {
       final to = s.end.isBefore(until) ? s.end : until;
       if (to.isAfter(from)) focused += to.difference(from);
     }
-    return focused.inMinutes ~/ focusPerEarnedMinute;
+    return focused;
   }
+
+  /// The earned minutes to show, or null while no rule blocks anything and
+  /// so nothing needs them.
+  EarnedBalance? get earnedBalance => _gatingRules.isEmpty
+      ? null
+      : EarnedBalance(
+          left: earnedLeft,
+          earned: earnedToday,
+          nextIn:
+              focusPerEarnedMinute -
+              _earningFocus.inMinutes % focusPerEarnedMinute,
+        );
 
   /// Rules that block something. A rule that only tracks stays open without
   /// earned time.
@@ -1501,6 +1520,11 @@ class AppController extends ChangeNotifier {
       }
       AndroidTrackingStatus? android;
       if (tracker.isAndroid) {
+        final title = earnedBalance?.title;
+        if (title != _androidEarnedTitle) {
+          await tracker.setAndroidEarnedTitle(title);
+          _androidEarnedTitle = title;
+        }
         android = await tracker.androidStatus();
         await _adoptAndroidStatus(android);
       }
@@ -1753,6 +1777,9 @@ class AppController extends ChangeNotifier {
     }
     return {
       'enabled': trackingEnabled,
+      // For the toolbar icon. Not "earned": extensions before 1.6.26 read that
+      // as time they could still spend on a site.
+      'earnedLeft': ?earnedBalance?.left,
       'blocked': blocked,
       // The blocked page can then ask an AI for a few minutes.
       'askAi': askAi != null,

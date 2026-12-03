@@ -175,6 +175,11 @@ Future<void> main(List<String> args) async {
         await desktop.initialize(background: args.contains('--background'));
         controller.restrictWindowsApp = desktop.showRestriction;
         controller.onStrictLockChanged = desktop.keepRunning;
+        // The controller changes every second, in the tray too.
+        void showTrayHover() =>
+            unawaited(desktop!.setTrayHover(controller.earnedBalance?.tooltip));
+        controller.addListener(showTrayHover);
+        showTrayHover();
         controller.addListener(() {
           if (controller.blockedSource == null) {
             unawaited(

@@ -1,4 +1,4 @@
-import {hostFromUrl, buildRules, restrictionForHost} from "./policy.js";
+import {hostFromUrl, buildRules, restrictionForHost, badge} from "./policy.js";
 
 const base = "http://127.0.0.1:47831/v1";
 // Firefox and its forks (Zen, LibreWolf, Floorp, Waterfox) all report "Firefox/".
@@ -24,12 +24,10 @@ function apply(config) {
   policyUpdate = policyUpdate.catch(() => {}).then(async () => {
     const previous = await chrome.declarativeNetRequest.getDynamicRules();
     await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: previous.map(rule => rule.id), addRules: buildRules(config, chrome.runtime.getURL("blocked.html"))});
-    // An AI-opened site counts down on the icon: minutes left of the first to end.
-    const ends = (config.passes ?? []).map(pass => Date.parse(pass.until)).filter(until => until > Date.now()).sort((a, b) => a - b);
-    const left = ends.length ? Math.max(1, Math.ceil((ends[0] - Date.now()) / 60000)) : 0;
-    await chrome.action.setBadgeBackgroundColor({color: left && config.enabled ? "#30d158" : "#8e8e93"});
-    await chrome.action.setBadgeText({text: !config.enabled ? "OFF" : left ? `${left}m` : ""});
-    await chrome.action.setTitle({title: config.enabled ? "Grindset - paired" : "Grindset - tracking is off"});
+    const icon = badge(config);
+    await chrome.action.setBadgeBackgroundColor({color: icon.color});
+    await chrome.action.setBadgeText({text: icon.text});
+    await chrome.action.setTitle({title: icon.title});
     const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
     const window = tab ? await chrome.windows.get(tab.windowId) : null;
     const domain = hostFromUrl(tab?.url);
