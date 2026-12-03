@@ -35,6 +35,9 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
+      # The tray package builds its native library for the host, tests included.
+      - name: Install the tray library's build packages
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test

@@ -1,3 +1,5 @@
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 
 import 'package:flutter/services.dart';
@@ -5,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lockin/platform/desktop_lifecycle.dart';
 import 'package:lockin/platform/native_tracker.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
+import 'package:tray_manager/legacy.dart';
 
 class _Startup implements LaunchAtStartup {
   final calls = <String>[];
@@ -33,10 +36,41 @@ class _Startup implements LaunchAtStartup {
   Future<bool> isEnabled() async => true;
 }
 
+/// The real tray calls the operating system's library directly, so no test can
+/// reach it through a platform channel.
+class _Tray implements TrayManager {
+  final hovers = <String>[];
+
+  @override
+  Future<void> setIcon(
+    String iconPath, {
+    bool isTemplate = false,
+    TrayIconPosition iconPosition = TrayIconPosition.left,
+    int iconSize = 18,
+  }) async {}
+
+  @override
+  Future<void> setToolTip(String toolTip) async => hovers.add(toolTip);
+
+  @override
+  Future<void> setContextMenu(Menu menu) async {}
+
+  @override
+  void addListener(TrayListener listener) {}
+
+  @override
+  void removeListener(TrayListener listener) {}
+
+  @override
+  Future<void> destroy() async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const windowChannel = MethodChannel('window_manager');
-  const trayChannel = MethodChannel('tray_manager');
   const screenChannel = MethodChannel(
     'dev.leanflutter.plugins/screen_retriever',
   );
@@ -175,24 +209,18 @@ void main() {
   test(
     'the tray hover follows the balance and gets its own text back',
     () async {
-      final hovers = <Object?>[];
-      messenger.setMockMethodCallHandler(trayChannel, (call) async {
-        if (call.method == 'setToolTip') {
-          hovers.add((call.arguments as Map)['toolTip']);
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(trayChannel, null));
+      final tray = _Tray();
       final lifecycle = DesktopLifecycle(
         quit: () async {},
         manageStartup: false,
+        tray: tray,
       );
       // No rule blocks anything: the hover set at startup stays.
       await lifecycle.setTrayHover(null);
       await lifecycle.setTrayHover('Grindset - 12 min of earned time left');
       await lifecycle.setTrayHover('Grindset - 12 min of earned time left');
       await lifecycle.setTrayHover(null);
-      expect(hovers, [
+      expect(tray.hovers, [
         'Grindset - 12 min of earned time left',
         'Grindset - foreground activity and focus',
       ]);
@@ -225,7 +253,6 @@ void main() {
             _ => null,
           };
         });
-        messenger.setMockMethodCallHandler(trayChannel, (_) async => null);
         messenger.setMockMethodCallHandler(
           screenChannel,
           (call) async => switch (call.method) {
@@ -242,6 +269,7 @@ void main() {
           quit: () async {},
           manageStartup: !background,
           startup: startup,
+          tray: _Tray(),
         );
         var completed = false;
         final initialization = lifecycle
@@ -253,7 +281,7 @@ void main() {
           if (!visibilityFinished.isCompleted) visibilityFinished.complete();
           await initialization;
           await lifecycle.dispose();
-          for (final channel in [windowChannel, trayChannel, screenChannel]) {
+          for (final channel in [windowChannel, screenChannel]) {
             messenger.setMockMethodCallHandler(channel, null);
           }
         });
