@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.26",
-  "notes": "Blocked apps now open only on earned time: every 5 minutes you focus earns 1, and time in those apps counts it down."
+  "version": "1.6.27",
+  "notes": "See your earned minutes on the Focus page, notification, sidebar and browser icon. Breaks open blocked apps only while earned time lasts, and AI pass time no longer uses it."
 }
