@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.27",
-  "notes": "See your earned minutes on the Focus page, notification, sidebar and browser icon. Breaks open blocked apps only while earned time lasts, and AI pass time no longer uses it."
+  "version": "1.6.28",
+  "notes": "The Windows tray icon no longer adds stray text for screen readers, and its menu closes when you click elsewhere or press Escape. Updating moves the tray icon behind the taskbar's arrow once."
 }
