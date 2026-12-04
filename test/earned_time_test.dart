@@ -294,7 +294,6 @@ void main() {
     await use('web:youtube.com', 8 * 60, 4);
     final balance = c.earnedBalance!;
     expect(balance.line, '12 min left · 16 earned today');
-    expect(balance.short, '12 min left');
     expect(balance.title, '12 min of earned time left');
     expect(balance.tooltip, 'Grindset - 12 min of earned time left');
   });

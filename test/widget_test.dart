@@ -613,8 +613,8 @@ void main() {
   });
 
   // Source: "there should be like something showing how much earned minutes
-  // already ... own line above today", and the Windows sidebar among the places
-  // the captain chose.
+  // already ... own line above today". The desktop sidebar leaves the balance
+  // out, as the owner later asked.
   testWidgets('the balance shows only while a rule blocks something', (
     tester,
   ) async {
@@ -651,9 +651,7 @@ void main() {
     await tester.pumpAndSettle();
     final today = find.textContaining('Today  ', findRichText: true);
     final earned = find.textContaining('Earned  ', findRichText: true);
-    final foot = find.byKey(const ValueKey('sidebar-earned'));
     expect(earned, findsNothing);
-    expect(foot, findsNothing);
 
     await controller.saveRule(
       ActivityRule(
@@ -673,13 +671,8 @@ void main() {
       tester.widget<RichText>(today).text.toPlainText(),
       endsWith('1 session'),
     );
-    expect(
-      find.descendant(of: foot, matching: find.text('12 min left')),
-      findsOneWidget,
-    );
-    // The foot stays on the other pages.
-    await navigate(tester, 2);
-    expect(foot, findsOneWidget);
+    // The Focus line is the one place on the desktop that states it.
+    expect(find.textContaining('12 min left'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -11,7 +10,6 @@ class DesktopShell extends StatelessWidget {
     required this.destinations,
     required this.child,
     this.attention,
-    this.earned,
   });
 
   final int selected;
@@ -21,9 +19,6 @@ class DesktopShell extends StatelessWidget {
 
   /// The destination that needs a look, marked with a dot.
   final int? attention;
-
-  /// The earned minutes, as in "12 min left", shown at the foot.
-  final String? earned;
 
   @override
   Widget build(BuildContext context) {
@@ -135,10 +130,6 @@ class DesktopShell extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      if (earned != null) ...[
-                        _EarnedTime(earned!),
-                        const SizedBox(height: 14),
-                      ],
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         child: Text(
@@ -153,48 +144,6 @@ class DesktopShell extends StatelessWidget {
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _EarnedTime extends StatelessWidget {
-  const _EarnedTime(this.balance);
-  final String balance;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return MergeSemantics(
-      child: Container(
-        key: const ValueKey('sidebar-earned'),
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: theme.scaffoldBackgroundColor,
-          borderRadius: BorderRadius.circular(10),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Earned time', style: theme.textTheme.bodySmall),
-            const SizedBox(height: 3),
-            Row(
-              children: [
-                const Icon(CupertinoIcons.hourglass, size: 16),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    balance,
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
         ),
       ),
     );
