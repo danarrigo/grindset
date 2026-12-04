@@ -12,6 +12,8 @@ import 'core/focus_session.dart';
 import 'core/rule_presets.dart';
 import 'core/service_catalog.dart';
 import 'data/cloud_sync.dart';
+import 'platform/app_links.dart';
+import 'platform/app_updates.dart';
 import 'ui/appearance.dart';
 import 'ui/block_screen.dart';
 import 'ui/cloud_panel.dart';
@@ -43,6 +45,7 @@ class LockinApp extends StatelessWidget {
     this.resetDevice,
     this.themeMode,
     this.changes,
+    this.openLink = openInBrowser,
   });
   final AppController controller;
   final CloudSync? cloud;
@@ -57,6 +60,9 @@ class LockinApp extends StatelessWidget {
   /// When to rebuild, if not on every change of [controller] and [cloud]:
   /// on Windows, only while the window can be seen.
   final Listenable? changes;
+
+  /// Opens an address in the browser.
+  final Future<bool> Function(Uri) openLink;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -75,6 +81,7 @@ class LockinApp extends StatelessWidget {
         exportData: exportData,
         resetDevice: resetDevice,
         changes: changes,
+        openLink: openLink,
       ),
     ),
   );
@@ -89,7 +96,9 @@ class _Home extends StatefulWidget {
     this.exportData,
     this.resetDevice,
     this.changes,
+    required this.openLink,
   });
+  final Future<bool> Function(Uri) openLink;
   final Listenable? changes;
   final AppController controller;
   final CloudSync? cloud;
@@ -1085,6 +1094,14 @@ class _HomeState extends State<_Home> {
           : null,
       focusHours: focusHours,
       notices: notices,
+      update: switch (c.updates?.available) {
+        final release? => FocusUpdate(
+          version: release.version,
+          onDownload: () => _run(() => _downloadUpdate(release.version)),
+          onDismiss: () => _run(c.updates!.dismiss),
+        ),
+        null => null,
+      },
       setupLabel: setupDone == setup.length
           ? null
           : 'Finish setup · $setupDone of ${setup.length} done',
@@ -1098,6 +1115,20 @@ class _HomeState extends State<_Home> {
           ? _beginBreathing
           : _start,
     );
+  }
+
+  Future<void> _downloadUpdate(String version) async {
+    final updates = c.updates!;
+    var opened = false;
+    try {
+      opened = await updates.download(version);
+    } on PlatformException {
+      // Reported below with the address to type.
+    }
+    if (!opened) {
+      final url = updates.downloadUrl(AppRelease(version: version, notes: ''));
+      throw 'Could not open your browser. Download manually: $url';
+    }
   }
 
   /// A focus session first gets a calm minute (see [BreathingScreen]). It
@@ -1950,6 +1981,21 @@ class _HomeState extends State<_Home> {
                   _settingRow(
                     'Browser extension',
                     'Pair Chrome, Edge or Firefox to track and block websites. Only the site name is shared, never full addresses or page titles.',
+                    notice: _oldExtensionWarning(),
+                    action: _oldExtensionWarning() == null
+                        ? null
+                        : TextButton.icon(
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: _busy ? null : () => _run(_openRelease),
+                            icon: const Icon(
+                              Icons.open_in_browser_rounded,
+                              size: 18,
+                            ),
+                            label: Text('Open release ${c.appVersion}'),
+                          ),
                     control: Wrap(
                       spacing: 8,
                       children: [
@@ -2133,6 +2179,29 @@ class _HomeState extends State<_Home> {
         ),
       ),
     );
+  }
+
+  /// Says which paired browsers run an extension older than this app.
+  String? _oldExtensionWarning() {
+    final version = c.appVersion;
+    if (version == null) return null;
+    final old = c.browserBridge?.extensionsOlderThan(version) ?? const [];
+    if (old.isEmpty) return null;
+    const names = {'chrome': 'Chrome', 'edge': 'Edge', 'firefox': 'Firefox'};
+    final which = {
+      for (final extension in old)
+        extension.version == null
+            ? 'A paired browser runs an older extension than Grindset $version.'
+            : 'The ${names[extension.browser] ?? 'paired browser'} extension is ${extension.version}, older than Grindset $version.',
+    }.join(' ');
+    return '$which Replace its folder with the one from the release, then reload it in the browser.';
+  }
+
+  Future<void> _openRelease() async {
+    final url = AppRelease(version: c.appVersion!, notes: '').page;
+    if (!await widget.openLink(url)) {
+      throw 'Could not open your browser. Open $url';
+    }
   }
 
   /// A titled group of settings, one row each, with lines between them.

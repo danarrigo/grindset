@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import '../platform/app_links.dart';
 import '../platform/app_updates.dart';
 
 class UpdatesPanel extends StatefulWidget {
@@ -71,8 +71,7 @@ class _UpdatesPanelState extends State<UpdatesPanel> {
     );
     try {
       final opened =
-          await (widget.openDownload?.call(url) ??
-              launchUrl(url, mode: LaunchMode.externalApplication));
+          await (widget.openDownload?.call(url) ?? openInBrowser(url));
       if (!opened) throw StateError('Browser did not open.');
       if (mounted) {
         setState(

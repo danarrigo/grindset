@@ -20,6 +20,7 @@ class CompletionAlerts {
   Future<void> _initialize() => _initialization ??=
       () async {
         final ready = await _plugin.initialize(
+          onDidReceiveNotificationResponse: _respond,
           settings: const InitializationSettings(
             android: AndroidInitializationSettings('ic_notification'),
             windows: WindowsInitializationSettings(
@@ -36,6 +37,81 @@ class CompletionAlerts {
         _initialization = null;
         Error.throwWithStackTrace(error, trace);
       });
+
+  static const _updateId = 4307;
+  static const _updatePayload = 'update:';
+  static const _downloadAction = 'update_download';
+  void Function(String version, {required bool download})? _onUpdate;
+
+  /// Hears taps on the update notification: [handler] gets its version, and
+  /// whether Download update was pressed. Includes the tap that started the
+  /// app, which only Android reports this way.
+  Future<void> bindUpdateActions(
+    void Function(String version, {required bool download}) handler,
+  ) async {
+    _onUpdate = handler;
+    await _initialize();
+    if (!android) return;
+    final launch = await _plugin.getNotificationAppLaunchDetails();
+    final response = launch?.notificationResponse;
+    if (launch?.didNotificationLaunchApp == true && response != null) {
+      _respond(response);
+    }
+  }
+
+  void _respond(NotificationResponse response) {
+    final payload = response.payload;
+    if (payload == null || !payload.startsWith(_updatePayload)) return;
+    _onUpdate?.call(
+      payload.substring(_updatePayload.length),
+      download: response.actionId == _downloadAction,
+    );
+  }
+
+  /// A newer release exists. Returns false when notifications are blocked.
+  Future<bool> showUpdate(String version, Uri download) async {
+    await _initialize();
+    if (android &&
+        await _plugin
+                .resolvePlatformSpecificImplementation<
+                  AndroidFlutterLocalNotificationsPlugin
+                >()!
+                .areNotificationsEnabled() !=
+            true) {
+      return false;
+    }
+    await _plugin.show(
+      id: _updateId,
+      title: 'Grindset $version is available',
+      body: 'Download it, then install it over this version to keep your data.',
+      payload: '$_updatePayload$version',
+      notificationDetails: NotificationDetails(
+        android: const AndroidNotificationDetails(
+          'lockin_update',
+          'App updates',
+          channelDescription: 'When a newer version of Grindset is out.',
+          actions: [
+            AndroidNotificationAction(
+              _downloadAction,
+              'Download update',
+              showsUserInterface: true,
+            ),
+          ],
+        ),
+        windows: WindowsNotificationDetails(
+          actions: [
+            // Windows opens the browser itself, even after Grindset quit.
+            WindowsAction(
+              content: 'Download update',
+              arguments: '$download',
+              activationType: WindowsActivationType.protocol,
+            ),
+          ],
+        ),
+      ),
+    );
+    return true;
+  }
 
   Future<void> requestPermission({bool exactAlarm = true}) async {
     await _initialize();

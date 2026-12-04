@@ -47,7 +47,10 @@ async function unavailable() {
 async function refresh() {
   if (syncing) return syncing;
   syncing = (async () => {
-    try { const config = await request("/rules"); await apply(config); return config; }
+    // The query tells Grindset which extension this is, so it can say when it
+    // is out of date. A query, because older apps ignore it.
+    const about = new URLSearchParams({browser, version: chrome.runtime.getManifest().version});
+    try { const config = await request(`/rules?${about}`); await apply(config); return config; }
     catch (error) { await unavailable(); throw error; }
   })().finally(() => { syncing = undefined; });
   return syncing;

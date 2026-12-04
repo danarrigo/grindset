@@ -5,6 +5,7 @@ import 'dart:math';
 
 import '../core/activity.dart';
 import '../data/local_store.dart';
+import 'app_updates.dart';
 
 class BrowserObservation {
   const BrowserObservation({
@@ -69,6 +70,40 @@ class BrowserBridge {
     'windows:floorp.exe',
     'windows:waterfox.exe',
   };
+
+  /// When each browser and extension version last asked for the rules.
+  final _extensions = <({String? browser, String? version}), DateTime>{};
+
+  /// Paired extensions heard from lately that are older than [app]. A null
+  /// version is an extension from before it said which it is.
+  List<({String? browser, String? version})> extensionsOlderThan(
+    String app,
+  ) => [
+    for (final MapEntry(key: extension, value: seen) in _extensions.entries)
+      // The extension asks at least every 30 seconds while its browser runs.
+      if (now().difference(seen) <= const Duration(seconds: 75) &&
+          (extension.version == null ||
+              isOlderVersion(extension.version!, app)))
+        extension,
+  ];
+
+  /// What the rules request says about the extension. Anything unreadable
+  /// is left out rather than refused: the rules must still arrive.
+  void _noteExtension(Map<String, String> query) {
+    final browser = _browsers.containsKey(query['browser'])
+        ? query['browser']
+        : null;
+    var version = query['version'];
+    if (version != null && !_extensionVersion.hasMatch(version)) {
+      version = null;
+    }
+    _extensions[(browser: browser, version: version)] = now();
+  }
+
+  static final _extensionVersion = RegExp(
+    r'^(0|[1-9]\d{0,8})(\.(0|[1-9]\d{0,8})){2}$',
+  );
+
   int get port => _server!.port;
   bool get isListening => _server != null;
   DateTime? lastPolicyRequestAt;
@@ -108,6 +143,7 @@ class BrowserBridge {
     _pairing = null;
     _observations.clear();
     _lastHeartbeat.clear();
+    _extensions.clear();
     lastPolicyRequestAt = null;
   }
 
@@ -217,6 +253,7 @@ class BrowserBridge {
       if (request.uri.path == '/v1/rules' && request.method == 'GET') {
         _reply(request, 200, restrictions());
         lastPolicyRequestAt = now();
+        _noteExtension(request.uri.queryParameters);
       } else if (request.uri.path == '/v1/heartbeat' &&
           request.method == 'POST') {
         final body = await _body(request);
@@ -302,6 +339,7 @@ class BrowserBridge {
 
   Future<void> close() async {
     _observations.clear();
+    _extensions.clear();
     lastPolicyRequestAt = null;
     await _server?.close(force: true);
     _server = null;

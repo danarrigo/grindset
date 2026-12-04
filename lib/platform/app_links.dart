@@ -1,3 +1,8 @@
+import 'package:url_launcher/url_launcher.dart';
+
+Future<bool> openInBrowser(Uri url) =>
+    launchUrl(url, mode: LaunchMode.externalApplication);
+
 /// Public distribution only. Never put GitHub or Supabase admin tokens here.
 abstract final class AppLinks {
   static final confirmation = Uri.parse('https://grindset.now/confirmed/');
