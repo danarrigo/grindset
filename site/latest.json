@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.28",
-  "notes": "The Windows tray icon no longer adds stray text for screen readers, and its menu closes when you click elsewhere or press Escape. Updating moves the tray icon behind the taskbar's arrow once."
+  "version": "1.6.29",
+  "notes": "The Windows sidebar no longer shows the Earned time box. Your earned minutes still show on the Focus page, Android notification, Windows tray and browser icon."
 }
