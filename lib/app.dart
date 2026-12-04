@@ -656,7 +656,6 @@ class _HomeState extends State<_Home> {
               (label: _pages[i], icon: _icons[i]),
           ],
           attention: setupSteps(c).any((s) => s.broken) ? 4 : null,
-          earned: c.earnedBalance?.short,
           child: workspace,
         ),
       );

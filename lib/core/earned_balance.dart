@@ -20,9 +20,6 @@ class EarnedBalance {
       ? '$left min left · $earned earned today'
       : '0 min · focus $nextIn more min to earn 1';
 
-  /// Under the "Earned time" heading in the Windows sidebar.
-  String get short => '$left min left';
-
   /// The Android tracking notification's title.
   String get title =>
       left > 0 ? '$left min of earned time left' : 'No earned time left';
