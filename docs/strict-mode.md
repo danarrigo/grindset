@@ -20,7 +20,7 @@ Making things stricter always works.
 ## Keeping Grindset running
 
 - **Android**: the notification's Stop button is ignored, and Android's uninstall screen (`com.android.packageinstaller`, `com.google.android.packageinstaller`) is blocked like a restricted app (`setStrictLock`). Removing permissions in Settings is not prevented.
-- **Windows**: Quit is disabled in the tray, and a per-user scheduled task `Grindset strict mode` starts `lockin.exe --background` every minute; a single-instance mutex in `windows/runner/main.cpp` makes extra starts exit. The task is removed when the lock ends and on uninstall.
+- **Windows**: Quit is disabled in the tray, and a per-user scheduled task `Grindset strict mode` starts `lockin.exe --background` every minute; a single-instance mutex in `windows/runner/main.cpp` makes extra starts exit. The task is removed when the lock ends and on uninstall. Each launch sets both from the lock as it stands, so Grindset reopened during a lock keeps Quit paused, and a launch with no lock removes a leftover task.
 - **Browsers**: while websites are blocked, a browser in front is blocked as a whole app only when neither its extension reports nor its address bar can be read (see `docs/windows-address-bar.md`).
 
 Uninstalling Grindset on Windows is not prevented.

@@ -166,8 +166,10 @@ class AppController extends ChangeNotifier {
   /// What Android's tracking notification was last given to show.
   String? _androidEarnedTitle;
 
-  /// Told when strict mode locks or unlocks, e.g. to keep Windows running.
+  /// Told when strict mode locks or unlocks, e.g. to keep Windows running,
+  /// and told the current state on the first refresh after it is set.
   Future<void> Function(bool locked)? onStrictLockChanged;
+  Future<void> Function(bool locked)? _strictLockListener;
   String? _foregroundSource;
   DateTime _foregroundSince = DateTime.utc(0);
 
@@ -1513,10 +1515,14 @@ class AppController extends ChangeNotifier {
     try {
       final tick = _ticks++;
       final locked = strictLock != null;
-      if (locked != _strictLocked) {
+      // Windows sets its listener after initialize's first refresh, so a new
+      // listener is told the lock as it stands, even when it did not change.
+      final listener = onStrictLockChanged;
+      if (locked != _strictLocked || listener != _strictLockListener) {
         if (tracker.isAndroid) await tracker.setAndroidStrictLock(locked);
-        await onStrictLockChanged?.call(locked);
+        await listener?.call(locked);
         _strictLocked = locked;
+        _strictLockListener = listener;
       }
       AndroidTrackingStatus? android;
       if (tracker.isAndroid) {

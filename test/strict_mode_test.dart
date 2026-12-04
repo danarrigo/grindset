@@ -104,6 +104,33 @@ void main() {
     await controller.deleteRule('games');
   });
 
+  // Source: the bug where Windows' tray offered Quit after Grindset reopened
+  // during a lock. Windows subscribes the tray only after initialize has run
+  // its first refresh.
+  test(
+    'reopened while locked, a listener set afterwards hears the lock',
+    () async {
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      controller.dispose();
+      final reopened = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      controller = reopened;
+      await reopened.initialize(poll: false);
+      await reopened.refresh();
+      final heard = <bool>[];
+      reopened.onStrictLockChanged = (locked) async => heard.add(locked);
+      await reopened.refresh();
+      await reopened.refresh();
+      expect(heard, [true]);
+    },
+  );
+
   test(
     'a reached daily limit locks, and Android uninstalling is paused',
     () async {
