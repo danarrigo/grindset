@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.29",
-  "notes": "The Windows sidebar no longer shows the Earned time box. Your earned minutes still show on the Focus page, Android notification, Windows tray and browser icon."
+  "version": "1.6.30",
+  "notes": "Starting Grindset during a strict lock on Windows now shows Quit as paused in the tray, and the every-minute restart task follows the lock as it stands."
 }
