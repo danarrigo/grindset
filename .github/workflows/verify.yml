@@ -85,6 +85,8 @@ jobs:
           cache: true
       - name: Use JDK 21
         run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Give Gradle the runner's memory and full failure causes
+        run: sh tool/ci_gradle_properties.sh
       - name: Cache downloaded native libraries and Gradle dependencies
         # Downloads from GitHub and Maven Central fail now and then (rate
         # limits, expired download links); a cache spares most of them.
