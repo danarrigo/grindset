@@ -8,6 +8,7 @@ import 'package:lockin/app_controller.dart';
 import 'package:lockin/core/focus_session.dart';
 import 'package:lockin/core/budget_warning.dart';
 import 'package:lockin/data/local_store.dart';
+import 'package:lockin/platform/app_updates.dart';
 import 'package:lockin/platform/completion_alerts.dart';
 import 'package:lockin/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -65,6 +66,8 @@ void main() {
               return exact;
             case 'cancel':
               scheduled = null;
+              return null;
+            case 'getNotificationAppLaunchDetails':
               return null;
             case 'show':
               return null;
@@ -144,6 +147,60 @@ void main() {
       expect(scheduled, alarm);
     },
   );
+  // Source: the approved plan's update notice: one system notification with
+  // Download update.
+  test('the update notification offers the download and hears its press', () async {
+    final alerts = controller.completionAlerts!;
+    final heard = <(String, bool)>[];
+    await alerts.bindUpdateActions(
+      (version, {required download}) => heard.add((version, download)),
+    );
+    calls.clear();
+    expect(
+      await alerts.showUpdate(
+        '1.7.0',
+        AppRelease(version: '1.7.0', notes: '').downloadUrl(android: true),
+      ),
+      isTrue,
+    );
+    final shown = calls.singleWhere((c) => c.method == 'show').arguments as Map;
+    expect(shown['title'], 'Grindset 1.7.0 is available');
+    final action =
+        ((shown['platformSpecifics'] as Map)['actions'] as List).single as Map;
+    expect(action['title'], 'Download update');
+    expect(action['showsUserInterface'], isTrue);
+
+    // What Android sends back for the button, and for the notification itself.
+    for (final (type, actionId) in [(1, action['id']), (0, null)]) {
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            channel.name,
+            channel.codec.encodeMethodCall(
+              MethodCall('didReceiveNotificationResponse', {
+                'notificationId': shown['id'],
+                'actionId': actionId,
+                'payload': shown['payload'],
+                'notificationResponseType': type,
+              }),
+            ),
+            (_) {},
+          );
+    }
+    expect(heard, [('1.7.0', true), ('1.7.0', false)]);
+  });
+
+  test('a blocked update notification is reported as not shown', () async {
+    permission = false;
+    expect(
+      await controller.completionAlerts!.showUpdate(
+        '1.7.0',
+        AppRelease(version: '1.7.0', notes: '').downloadUrl(android: true),
+      ),
+      isFalse,
+    );
+    expect(calls.any((c) => c.method == 'show'), isFalse);
+  });
+
   test('denied budget notifications report an on-screen fallback', () async {
     permission = false;
     final notice = await controller.completionAlerts!.showBudgetWarnings([

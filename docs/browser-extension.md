@@ -21,7 +21,7 @@ If connection requests time out while Grindset is running, check whether the bro
 
 ## Collection and restrictions
 
-The extension derives a canonical host from Chrome's active-tab API. Only that host, browser identifier, focus and playback booleans cross the bridge. Complete URLs, titles, text and media metadata are neither transmitted nor persisted. The content script checks audio/video playback state without collecting text or media content.
+The extension derives a canonical host from Chrome's active-tab API. Only that host, browser identifier, its own version, focus and playback booleans cross the bridge. The version travels in the rules request's query, which apps up to 1.6.30 ignore, and Settings warns when it is older than the app (see [app updates](app-updates.md#browser-extension)). Complete URLs, titles, text and media metadata are neither transmitted nor persisted. The content script checks audio/video playback state without collecting text or media content.
 
 A heartbeat is useful only when the native foreground process is the matching browser. Website intervals end at the last confirmed heartbeat, expire after 12 seconds without an update, and are not extrapolated through disconnection or tracking-off gaps. Browser-app and website intervals overlap, so device totals union them rather than adding both. The native idle probe and foreground-page playback state preserve foreground video counting.
 

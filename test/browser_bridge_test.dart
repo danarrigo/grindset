@@ -131,6 +131,45 @@ void main() {
         .setMockMethodCallHandler(NativeTracker.windowsChannel, null);
   });
 
+  // Source: the approved plan's update notice. Settings warns when a paired
+  // extension is older than the app.
+  test(
+    'an extension older than the app is told apart until it updates',
+    () async {
+      await pair();
+      Future<void> rules(String query) async =>
+          expect((await request('/v1/rules$query')).$1, 200);
+
+      await rules('?browser=chrome&version=1.6.31');
+      await rules('?browser=edge&version=1.7.0');
+      expect(bridge.extensionsOlderThan('1.6.31'), isEmpty);
+
+      await rules('?browser=firefox&version=1.6.9');
+      expect(bridge.extensionsOlderThan('1.6.31'), [
+        (browser: 'firefox', version: '1.6.9'),
+      ]);
+
+      // Updated and reloaded: the old report is forgotten once it goes quiet.
+      now = now.add(const Duration(seconds: 76));
+      await rules('?browser=firefox&version=1.6.31');
+      expect(bridge.extensionsOlderThan('1.6.31'), isEmpty);
+    },
+  );
+
+  test('an extension that does not say its version counts as older', () async {
+    await pair();
+    // Extensions up to 1.6.30 ask without a query; an unreadable one must not
+    // cost them their rules either.
+    for (final query in ['', '?browser=netscape&version=new']) {
+      expect((await request('/v1/rules$query')).$1, 200);
+    }
+    expect(bridge.extensionsOlderThan('1.6.31'), [
+      (browser: null, version: null),
+    ]);
+    await bridge.disconnect();
+    expect(bridge.extensionsOlderThan('1.6.31'), isEmpty);
+  });
+
   test('the blocked page asks an AI for a few minutes on that site', () async {
     await pair();
     await controller.saveRule(

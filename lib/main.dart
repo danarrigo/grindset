@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -17,12 +18,15 @@ import 'data/cloud_sync.dart';
 import 'data/device_auth_storage.dart';
 import 'data/device_data.dart';
 import 'data/local_store.dart';
+import 'platform/app_links.dart';
+import 'platform/app_updates.dart';
 import 'platform/desktop_lifecycle.dart';
 import 'platform/browser_bridge.dart';
 import 'platform/native_tracker.dart';
 import 'platform/completion_alerts.dart';
 import 'platform/export_files.dart';
 import 'platform/site_logos.dart';
+import 'platform/update_watch.dart';
 import 'ui/appearance.dart';
 import 'ui/while_visible.dart';
 
@@ -226,6 +230,31 @@ Future<void> main(List<String> args) async {
         await checkStartup();
       };
     }
+    try {
+      controller.appVersion = (await PackageInfo.fromPlatform()).version;
+    } catch (error) {
+      startupWarning ??=
+          'Grindset could not read its version, so it cannot look for updates: $error';
+    }
+    final alerts = controller.completionAlerts;
+    if (controller.appVersion case final installed?
+        when checksForUpdates(
+          windows: Platform.isWindows,
+          android: Platform.isAndroid,
+          flavor: appFlavor,
+        )) {
+      controller.updates = UpdateWatch(
+        store: store,
+        installed: installed,
+        android: Platform.isAndroid,
+        now: () => controller.now,
+        open: openInBrowser,
+        notify: alerts == null
+            ? null
+            : (release, download) =>
+                  alerts.showUpdate(release.version, download),
+      );
+    }
     runApp(
       LockinApp(
         controller: controller,
@@ -244,6 +273,26 @@ Future<void> main(List<String> args) async {
               ),
       ),
     );
+    if (alerts != null && controller.updates != null) {
+      // After runApp: opening the browser needs the window or activity.
+      try {
+        await alerts.bindUpdateActions((version, {required download}) {
+          if (download) {
+            unawaited(
+              controller.updates!
+                  .download(version)
+                  .catchError((Object _) => false),
+            );
+          } else if (desktop != null) {
+            unawaited(desktop.show());
+          }
+        });
+      } catch (error, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+      }
+    }
   } catch (error) {
     runApp(
       MaterialApp(

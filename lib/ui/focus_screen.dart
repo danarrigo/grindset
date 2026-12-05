@@ -74,6 +74,18 @@ class FocusNotice {
   final bool warning;
 }
 
+/// A newer release, offered until downloaded or dismissed.
+class FocusUpdate {
+  const FocusUpdate({
+    required this.version,
+    required this.onDownload,
+    required this.onDismiss,
+  });
+  final String version;
+  final VoidCallback onDownload;
+  final VoidCallback onDismiss;
+}
+
 /// How far through a running block, for the bar under the clock.
 class FocusProgress {
   const FocusProgress({
@@ -107,6 +119,7 @@ class FocusScreen extends StatelessWidget {
     this.showAction = true,
     this.focusHours,
     this.notices = const [],
+    this.update,
     this.showBrand = true,
     this.menuButtonKey,
     this.minutes,
@@ -133,6 +146,7 @@ class FocusScreen extends StatelessWidget {
   final bool showAction;
   final FocusHoursBanner? focusHours;
   final List<FocusNotice> notices;
+  final FocusUpdate? update;
   final bool showBrand;
   final Key? menuButtonKey;
 
@@ -215,6 +229,10 @@ class FocusScreen extends StatelessWidget {
           for (final notice in notices) ...[
             const SizedBox(height: 8),
             _NoticeCard(notice: notice, palette: p),
+          ],
+          if (update != null) ...[
+            const SizedBox(height: 8),
+            _UpdateCard(update: update!, palette: p),
           ],
           Expanded(
             child: LayoutBuilder(
@@ -597,6 +615,71 @@ class _FocusHoursCard extends StatelessWidget {
                   ),
                 ],
               ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _UpdateCard extends StatelessWidget {
+  const _UpdateCard({required this.update, required this.palette});
+  final FocusUpdate update;
+  final FocusPalette palette;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 430),
+    child: Container(
+      key: const ValueKey('focus-update-card'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 2, 2, 12),
+      decoration: BoxDecoration(
+        color: palette.chip,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Grindset ${update.version} is available',
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              CupertinoButton(
+                padding: EdgeInsets.zero,
+                minimumSize: const Size(44, 44),
+                onPressed: update.onDismiss,
+                child: Icon(
+                  CupertinoIcons.xmark,
+                  semanticLabel: 'Dismiss update',
+                  color: palette.faint,
+                  size: 16,
+                ),
+              ),
+            ],
+          ),
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            minimumSize: const Size(48, 40),
+            color: palette.clock,
+            borderRadius: BorderRadius.circular(10),
+            onPressed: update.onDownload,
+            child: Text(
+              'Download update',
+              style: TextStyle(
+                color: palette.background,
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

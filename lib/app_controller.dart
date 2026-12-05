@@ -16,6 +16,7 @@ import 'data/local_store.dart';
 import 'data/shared_state.dart';
 import 'platform/native_tracker.dart';
 import 'platform/browser_bridge.dart';
+import 'platform/update_watch.dart';
 import 'platform/completion_alerts.dart';
 import 'platform/site_logos.dart';
 
@@ -677,6 +678,24 @@ class AppController extends ChangeNotifier {
   String? _alertKey;
   int _alertGeneration = 0;
   BrowserBridge? browserBridge;
+
+  /// This installation's version, where the platform told it.
+  String? appVersion;
+  UpdateWatch? _updates;
+
+  /// Null where something else updates Grindset, as on Google Play.
+  UpdateWatch? get updates => _updates;
+  set updates(UpdateWatch? watch) {
+    _updates = watch;
+    watch?.onChange = _changed;
+    _checkForUpdate();
+  }
+
+  void _checkForUpdate() {
+    // A storage failure here must not stop tracking.
+    unawaited(_updates?.checkIfDue().catchError((Object _) {}));
+  }
+
   ({String id, String source, DateTime start})? _webInterval;
   DateTime? _lastWebObservation;
   final DateTime Function() _clock;
@@ -1494,6 +1513,7 @@ class AppController extends ChangeNotifier {
     _timer?.cancel();
     await disableTracking();
     await _refreshDone?.future;
+    await _updates?.close();
     completionAlertsEnabled = false;
     await store.saveSetting('completion_alerts_enabled', 'false');
     await completionAlerts?.synchronize(enabled: false);
@@ -1512,6 +1532,7 @@ class AppController extends ChangeNotifier {
     _foregroundCheckPending = false;
     _refreshing = true;
     _refreshDone = Completer<void>();
+    _checkForUpdate();
     try {
       final tick = _ticks++;
       final locked = strictLock != null;
@@ -1901,6 +1922,7 @@ class AppController extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    unawaited(_updates?.close());
     _timer?.cancel();
     _passTimer?.cancel();
     if (tracker.isAndroid) NativeTracker.channel.setMethodCallHandler(null);
