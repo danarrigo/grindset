@@ -62,6 +62,41 @@ void main() {
     );
   }
 
+  // The Play edition's update check offered the website APK, which installs
+  // as a second app without the person's data and breaks Play's rule that
+  // its apps update only through Play.
+  testWidgets('the Google Play edition sends updates to Google Play', (
+    tester,
+  ) async {
+    var checks = 0;
+    final opened = <Uri>[];
+    await tester.pumpWidget(
+      screen(
+        UpdatesPanel(
+          android: true,
+          playEdition: true,
+          loadVersion: () async => '1.1.0',
+          loadRelease: () async {
+            checks++;
+            return AppRelease(version: '1.2.0', notes: 'Changes');
+          },
+          openDownload: (url) async {
+            opened.add(url);
+            return true;
+          },
+        ),
+      ),
+    );
+    expect(find.text('Check for updates'), findsNothing);
+    await tester.tap(find.text('Open in Google Play'));
+    await tester.pumpAndSettle();
+    expect(opened, [
+      Uri.parse('https://play.google.com/store/apps/details?id=app.grindset'),
+    ]);
+    expect(checks, 0);
+    expect(find.text('Download update'), findsNothing);
+  });
+
   testWidgets('equal and older releases do not offer installation', (
     tester,
   ) async {

@@ -32,7 +32,7 @@ Cloud sign-in is optional. Local timers, rules and recorded usage work without a
 | Setup checklist | **Settings > Setup** shows each step (tracking, app blocking, browser extension on Windows, a first rule) as done, needing one tap, or broken. Focus shows **Finish setup** until complete. |
 | Weekly insights | **Activity > Weekly insights**. Confirmed device-local trends, top app/site observations and transparent comparisons against current budgets. Missing days are unknown, not invented zeroes or productivity scores. |
 | Data controls | Explicit private export and device-local reset. Reset does not delete cloud records. |
-| Updates | The Windows app and website APK look once a day and offer a newer version on the Focus page and in a notification; **Settings > App updates > Check for updates** checks at once. Browser downloads, never silent installation. Settings warns about an outdated browser extension. Versions before v1.2.0 need one manual update to obtain this feature. |
+| Updates | The Windows app and website APK look once a day and offer a newer version on the Focus page and in a notification; **Settings > App updates > Check for updates** checks at once. Browser downloads, never silent installation. Settings warns about an outdated browser extension. In the Google Play edition, **App updates** opens its Play listing instead. Versions before v1.2.0 need one manual update to obtain this feature. |
 
 Windows uses a desktop-sized workspace, persistent sidebar, Ctrl+1-5 navigation and responsive multi-column screens. The mobile layout keeps navigation in the Focus menu and bottom tabs on secondary pages.
 

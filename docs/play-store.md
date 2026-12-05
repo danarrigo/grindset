@@ -1,6 +1,6 @@
 # Google Play edition
 
-The `play` flavor is published on Google Play as `app.grindset`. It is the website APK plus optional instant blocking (an Accessibility service). The website APK (`sideload`, `app.lockin.lockin`) stays separate: Play re-signs its builds, so neither can update the other.
+The `play` flavor is published on Google Play as `app.grindset`. It is the website APK plus optional instant blocking (an Accessibility service). The website APK (`sideload`, `app.lockin.lockin`) stays separate: Play re-signs its builds, so neither can update the other. Settings > App updates in the Play edition opens its Play listing instead of the website download (see [App updates](app-updates.md)).
 
 CI builds the upload file on every signed run: artifact `grindset-android-play-bundle`, file `app-play-release.aab`, signed with the release key. Under Play App Signing, that key is the upload key and Google holds the app signing key.
 
