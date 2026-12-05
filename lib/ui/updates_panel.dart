@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../platform/app_links.dart';
@@ -13,12 +14,20 @@ class UpdatesPanel extends StatefulWidget {
     this.loadRelease,
     this.openDownload,
     this.android,
+    this.playEdition,
   });
 
   final Future<String> Function()? loadVersion;
   final Future<AppRelease> Function()? loadRelease;
+
+  /// Opens the release download, or the Google Play listing, outside the app.
   final Future<bool> Function(Uri)? openDownload;
   final bool? android;
+
+  /// Google Play updates its own edition. The website APK has another package
+  /// name, so it would install beside it as a second app without its data,
+  /// and Play's policy allows no update from outside Play.
+  final bool? playEdition;
 
   @override
   State<UpdatesPanel> createState() => _UpdatesPanelState();
@@ -88,8 +97,46 @@ class _UpdatesPanelState extends State<UpdatesPanel> {
     }
   }
 
+  Future<void> _openPlay() async {
+    setState(() => _message = null);
+    try {
+      final opened =
+          await (widget.openDownload?.call(AppLinks.playListing) ??
+              openInBrowser(AppLinks.playListing));
+      if (!opened) throw StateError('Google Play did not open.');
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _message = 'Could not open Google Play. Open the Play Store app and search for Grindset.',
+        );
+      }
+    }
+  }
+
+  Widget _play(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text('App updates', style: Theme.of(context).textTheme.titleLarge),
+      const SizedBox(height: 12),
+      const Text(
+        'Google Play installs updates for this edition of Grindset. To update now, open it in Google Play.',
+      ),
+      const SizedBox(height: 14),
+      OutlinedButton.icon(
+        onPressed: _openPlay,
+        icon: const Icon(Icons.shop_outlined),
+        label: const Text('Open in Google Play'),
+      ),
+      if (_message != null) ...[
+        const SizedBox(height: 12),
+        SelectableText(_message!),
+      ],
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (widget.playEdition ?? appFlavor == 'play') return _play(context);
     final supported =
         widget.android != null || Platform.isWindows || Platform.isAndroid;
     return Column(

@@ -2,6 +2,8 @@
 
 Settings > **App updates > Check for updates** is available from v1.2.0. Older installations need one manual update to gain the button.
 
+The Google Play edition has no check and no website download. Its **App updates** section says Google Play installs its updates and offers **Open in Google Play**, which opens its Play listing. The website APK has another package name, so it would install beside the Play app as a second app without its data, and Google Play's policy lets its apps update only through Play.
+
 Checks load the installed version using `package_info_plus`, then anonymously fetch the public HTTPS feed. They do not send account credentials, usage or device identifiers. Numeric stable-version comparison ignores the installed build suffix and never offers equal/older versions. A failed check remains an error, not an up-to-date result. Nothing is forced.
 
 ## Daily check

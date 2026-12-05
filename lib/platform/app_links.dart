@@ -13,4 +13,7 @@ abstract final class AppLinks {
   static final releases = Uri.parse(
     'https://github.com/danarrigo/grindset-releases/releases',
   );
+  static final playListing = Uri.parse(
+    'https://play.google.com/store/apps/details?id=app.grindset',
+  );
 }
