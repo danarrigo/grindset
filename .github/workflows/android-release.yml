@@ -34,6 +34,8 @@ jobs:
           cache: true
       - name: Use JDK 21
         run: echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - name: Give Gradle the runner's memory and full failure causes
+        run: sh tool/ci_gradle_properties.sh
       - name: Prepare owner-supplied signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
