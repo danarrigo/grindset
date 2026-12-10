@@ -9,7 +9,7 @@ String durationLabel(Duration duration) {
       : '${minutes ~/ 60} hr ${minutes % 60} min';
 }
 
-ThemeData lockinTheme(Brightness brightness) {
+ThemeData grindsetTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
   final background = dark ? const Color(0xFF111113) : const Color(0xFFF7F7F9);
   final ink = dark ? const Color(0xFFF5F5F7) : const Color(0xFF1D1D1F);

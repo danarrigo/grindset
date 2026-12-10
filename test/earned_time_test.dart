@@ -1,11 +1,11 @@
 // Source: "an app in any rule basically needs to be earned to be able to
 // used ... even if rule is 1 hr and i still have 1 hr left i cant use".
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/native_tracker.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 void main() {

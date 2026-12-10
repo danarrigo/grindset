@@ -32,7 +32,7 @@ bool FlutterWindow::OnCreate() {
   // --background launch. Publish a first-frame fence for native startup tests
   // so a hidden, not-yet-rendered window cannot produce a false pass.
   flutter_controller_->engine()->SetNextFrameCallback([this]() {
-    ::SetPropW(GetHandle(), L"Lockin.FirstFrameRendered",
+    ::SetPropW(GetHandle(), L"Grindset.FirstFrameRendered",
                reinterpret_cast<HANDLE>(static_cast<INT_PTR>(1)));
   });
 
@@ -44,7 +44,7 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   if (GetHandle() != nullptr) {
-    ::RemovePropW(GetHandle(), L"Lockin.FirstFrameRendered");
+    ::RemovePropW(GetHandle(), L"Grindset.FirstFrameRendered");
   }
   activity_probe_ = nullptr;
   if (flutter_controller_) {

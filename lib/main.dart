@@ -124,8 +124,8 @@ Future<void> main(List<String> args) async {
         // sealed credentials. Keep only a safe, closable recovery surface.
         runApp(
           MaterialApp(
-            theme: lockinTheme(Brightness.light),
-            darkTheme: lockinTheme(Brightness.dark),
+            theme: grindsetTheme(Brightness.light),
+            darkTheme: grindsetTheme(Brightness.dark),
             home: Scaffold(
               body: Center(
                 child: SingleChildScrollView(
@@ -256,7 +256,7 @@ Future<void> main(List<String> args) async {
       );
     }
     runApp(
-      LockinApp(
+      GrindsetApp(
         controller: controller,
         cloud: cloud,
         startupWarning: startupWarning,
@@ -296,8 +296,8 @@ Future<void> main(List<String> args) async {
   } catch (error) {
     runApp(
       MaterialApp(
-        theme: lockinTheme(Brightness.light),
-        darkTheme: lockinTheme(Brightness.dark),
+        theme: grindsetTheme(Brightness.light),
+        darkTheme: grindsetTheme(Brightness.dark),
         home: Scaffold(
           body: Center(
             child: Padding(

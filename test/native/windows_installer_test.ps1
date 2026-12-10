@@ -1,7 +1,7 @@
 param([Parameter(Mandatory=$true)][string]$InstallerPath)
 $ErrorActionPreference = 'Stop'
 $installer = (Resolve-Path -LiteralPath $InstallerPath).Path
-$directory = Join-Path ([IO.Path]::GetTempPath()) ('lockin-installer-test-' + [Guid]::NewGuid())
+$directory = Join-Path ([IO.Path]::GetTempPath()) ('grindset-installer-test-' + [Guid]::NewGuid())
 $installed = Join-Path $directory 'installed'
 [void][IO.Directory]::CreateDirectory($directory)
 $uninstaller = Join-Path $installed 'unins000.exe'

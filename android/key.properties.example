@@ -1,7 +1,7 @@
-# Copy to android/key.properties, or use the LOCKIN_* environment variables.
+# Copy to android/key.properties, or use the GRINDSET_* environment variables.
 # Keep the actual keystore outside this repository and retain an offline backup.
-# Use an absolute path; on Windows use forward slashes (C:/private/lockin.jks).
-storeFile=/absolute/private/path/lockin.jks
+# Use an absolute path; on Windows use forward slashes (C:/private/grindset.jks).
+storeFile=/absolute/private/path/grindset.jks
 storePassword=REPLACE_LOCALLY
 keyAlias=lockin
 keyPassword=REPLACE_LOCALLY

@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/platform/windows_apps.dart';
-import 'package:lockin/ui/rule_editor.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/platform/windows_apps.dart';
+import 'package:grindset/ui/rule_editor.dart';
 
 void main() {
   Future<void> open(

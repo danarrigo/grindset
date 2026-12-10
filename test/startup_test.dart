@@ -2,14 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/main.dart' as application;
+import 'package:grindset/main.dart' as application;
 
 void main() {
   testWidgets(
     'an unusable data directory exposes an error without resetting data',
     (tester) async {
       final directory = (await tester.runAsync(
-        () => Directory.systemTemp.createTemp('lockin-startup-'),
+        () => Directory.systemTemp.createTemp('grindset-startup-'),
       ))!;
       final existing = File('${directory.path}/existing-file');
       addTearDown(() => directory.delete(recursive: true));

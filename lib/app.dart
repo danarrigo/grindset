@@ -34,8 +34,8 @@ import 'ui/focus_profiles_panel.dart';
 import 'ui/weekly_insights_panel.dart';
 import 'ui/unlock_pause_dialog.dart';
 
-class LockinApp extends StatelessWidget {
-  const LockinApp({
+class GrindsetApp extends StatelessWidget {
+  const GrindsetApp({
     super.key,
     required this.controller,
     this.cloud,
@@ -70,8 +70,8 @@ class LockinApp extends StatelessWidget {
     builder: (context, _) => MaterialApp(
       title: 'Grindset',
       debugShowCheckedModeBanner: false,
-      theme: lockinTheme(Brightness.light),
-      darkTheme: lockinTheme(Brightness.dark),
+      theme: grindsetTheme(Brightness.light),
+      darkTheme: grindsetTheme(Brightness.dark),
       themeMode: themeMode ?? controller.themeMode,
       home: _Home(
         controller: controller,
@@ -623,7 +623,7 @@ class _HomeState extends State<_Home> {
       }
       if (c.tracker.isWindows && c.blockedSource != null) {
         return Theme(
-          data: lockinTheme(Brightness.dark),
+          data: grindsetTheme(Brightness.dark),
           child: Builder(
             builder: (context) => Scaffold(body: _blocked(context)),
           ),
@@ -802,7 +802,7 @@ class _HomeState extends State<_Home> {
   /// The app's theme with the Focus page's own background.
   ThemeData _focusTheme(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    return lockinTheme(brightness).copyWith(
+    return grindsetTheme(brightness).copyWith(
       scaffoldBackgroundColor: brightness == Brightness.dark
           ? FocusPalette.dark.background
           : FocusPalette.light.background,

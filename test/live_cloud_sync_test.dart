@@ -4,13 +4,13 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/cloud_sync.dart';
-import 'package:lockin/data/device_data.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/native_tracker.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/cloud_sync.dart';
+import 'package:grindset/data/device_data.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:uuid/uuid.dart';
@@ -30,7 +30,7 @@ class _Network extends http.BaseClient {
 }
 
 void main() {
-  final credentialsPath = Platform.environment['LOCKIN_LIVE_AUTH_FILE'];
+  final credentialsPath = Platform.environment['GRINDSET_LIVE_AUTH_FILE'];
   test(
     'hosted Auth, independent journals, conflicts, RLS and local-only reset',
     () async {
@@ -60,7 +60,7 @@ void main() {
       addTearDown(
         () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
       );
-      final directory = await Directory.systemTemp.createTemp('lockin-live-');
+      final directory = await Directory.systemTemp.createTemp('grindset-live-');
       final clients = <SupabaseClient>[];
       final stores = <LocalStore>[];
       final controllers = <AppController>[];
@@ -272,7 +272,7 @@ void main() {
       expect(fresh.completionAlertsEnabled, isFalse);
     },
     skip: credentialsPath == null
-        ? 'Opt-in: LOCKIN_LIVE_AUTH_FILE with isolated hosted signup accounts.'
+        ? 'Opt-in: GRINDSET_LIVE_AUTH_FILE with isolated hosted signup accounts.'
         : false,
     timeout: const Timeout(Duration(minutes: 4)),
   );

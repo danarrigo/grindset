@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/rule_presets.dart';
-import 'package:lockin/core/service_catalog.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/rule_presets.dart';
+import 'package:grindset/core/service_catalog.dart';
 
 void main() {
   test('every service has a unique name and valid identifiers', () {

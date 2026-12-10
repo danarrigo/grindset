@@ -1,7 +1,7 @@
 """Real permission-loss checks on the dedicated, already opted-in test AVD.
 
 Run: python3 test/native/android_tracking_permissions_test.py /path/to/adb.exe --serial emulator-5554
-This changes permissions only for Lockin on Lockin_Test_API_36_1. It does not
+This changes permissions only for Grindset on Lockin_Test_API_36_1. It does not
 install, uninstall, clear data, or prove the consent/onboarding UI flow.
 """
 
@@ -21,7 +21,7 @@ parser.add_argument("--serial", required=True, help="ADB serial of the dedicated
 args = parser.parse_args()
 PACKAGE = "app.lockin.lockin"
 SERIAL = args.serial
-root = pathlib.Path(tempfile.mkdtemp(prefix="lockin-android-permissions-"))
+root = pathlib.Path(tempfile.mkdtemp(prefix="grindset-android-permissions-"))
 
 
 def adb(*arguments):
@@ -86,8 +86,8 @@ def set_tracking_channel(enabled):
         "--es", "android.provider.extra.APP_PACKAGE", PACKAGE,
         "--es", "android.provider.extra.CHANNEL_ID", "lockin_tracking")
     for _ in range(5):
-        adb("shell", "uiautomator", "dump", "/data/local/tmp/lockin-channel.xml")
-        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/lockin-channel.xml"))
+        adb("shell", "uiautomator", "dump", "/data/local/tmp/grindset-channel.xml")
+        tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/grindset-channel.xml"))
         switch = tree.find(".//node[@resource-id='com.android.settings:id/main_switch_bar']//node[@resource-id='android:id/switch_widget']")
         if switch is not None:
             if (switch.attrib["checked"] == "true") != enabled:
@@ -162,5 +162,5 @@ finally:
     adb("shell", "pm", "grant", PACKAGE, "android.permission.POST_NOTIFICATIONS")
     adb("shell", "cmd", "appops", "set", PACKAGE, "GET_USAGE_STATS", "allow")
     set_tracking_channel(True)
-    adb("shell", "rm", "-f", "/data/local/tmp/lockin-channel.xml")
+    adb("shell", "rm", "-f", "/data/local/tmp/grindset-channel.xml")
     print("Isolated journal evidence:", root, flush=True)

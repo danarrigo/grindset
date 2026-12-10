@@ -3,13 +3,13 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/app_updates.dart';
-import 'package:lockin/platform/browser_bridge.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/platform/update_watch.dart';
+import 'package:grindset/app.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/app_updates.dart';
+import 'package:grindset/platform/browser_bridge.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/platform/update_watch.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 class _Windows extends NativeTracker {
@@ -88,7 +88,7 @@ void main() {
     );
     controller.updates = updates;
     await updates.checkIfDue();
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     expect(find.text('Grindset 1.7.0 is available'), findsOneWidget);
     expect(opened, isEmpty);
@@ -120,7 +120,7 @@ void main() {
     final opened = <Uri>[];
     Future<void> settings() async {
       await tester.pumpWidget(
-        LockinApp(
+        GrindsetApp(
           key: UniqueKey(),
           controller: controller,
           openLink: (url) async {

@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/app_updates.dart';
-import 'package:lockin/platform/update_watch.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/app_updates.dart';
+import 'package:grindset/platform/update_watch.dart';
 
 // Source: the approved plan's update notice. Grindset reads the feed at most
 // once a day while running, offers a newer stable version on a dismissible

@@ -74,8 +74,8 @@ class ForegroundApp {
 
 /// Platform access is deliberately separate from timers and rule accounting.
 class NativeTracker {
-  static const channel = MethodChannel('app.lockin/usage');
-  static const windowsChannel = MethodChannel('app.lockin/windows');
+  static const channel = MethodChannel('app.grindset/usage');
+  static const windowsChannel = MethodChannel('app.grindset/windows');
   static final _closeDesktop = DynamicLibrary.open(
     'user32.dll',
   ).lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseDesktop');

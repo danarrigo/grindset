@@ -2,12 +2,12 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show Variable;
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/data/shared_state.dart';
-import 'package:lockin/platform/native_tracker.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/data/shared_state.dart';
+import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 void main() {

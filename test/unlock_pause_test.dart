@@ -1,12 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/completion_alerts.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/ui/unlock_pause_dialog.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/completion_alerts.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/unlock_pause_dialog.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 class _Alerts extends CompletionAlerts {

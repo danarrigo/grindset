@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/platform/windows_apps.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/platform/windows_apps.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

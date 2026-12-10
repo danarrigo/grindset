@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:lockin/platform/app_links.dart';
-import 'package:lockin/platform/app_updates.dart';
+import 'package:grindset/platform/app_links.dart';
+import 'package:grindset/platform/app_updates.dart';
 
 void main() {
   test('versions compare numerically and never offer a downgrade', () {

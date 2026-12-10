@@ -97,7 +97,7 @@ class TrackingService : Service() {
     companion object {
         const val CHANNEL = "lockin_tracking"
         private const val NOTIFICATION_ID = 4301
-        private const val STOP = "app.lockin.STOP_TRACKING"
+        private const val STOP = "app.grindset.STOP_TRACKING"
 
         // Main thread only, like the service's callbacks and the method channel.
         private var earnedTitle: String? = null

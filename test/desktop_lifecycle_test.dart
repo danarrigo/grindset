@@ -4,8 +4,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/platform/desktop_lifecycle.dart';
-import 'package:lockin/platform/native_tracker.dart';
+import 'package:grindset/platform/desktop_lifecycle.dart';
+import 'package:grindset/platform/native_tracker.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:tray_manager/legacy.dart';
 

@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/browser_bridge.dart';
-import 'package:lockin/platform/native_tracker.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/browser_bridge.dart';
+import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 const _origin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

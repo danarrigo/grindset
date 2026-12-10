@@ -196,7 +196,7 @@ void CALLBACK ForegroundChanged(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, D
 ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
     : window_(window), restriction_(window), state_(std::make_shared<ActivityProbeState>()),
       channel_(std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-          messenger, "app.lockin/windows", &flutter::StandardMethodCodec::GetInstance())) {
+          messenger, "app.grindset/windows", &flutter::StandardMethodCodec::GetInstance())) {
   const auto state = state_;
   try {
     MediaManager::RequestAsync().Completed([state](const auto& request, const auto status) {

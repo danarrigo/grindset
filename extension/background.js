@@ -103,7 +103,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 async function wake() {
   // Chrome only; Firefox never exposes extension storage to content scripts.
   await chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"});
-  await chrome.alarms.create("lockin", {periodInMinutes: 0.5});
+  await chrome.alarms.create("grindset", {periodInMinutes: 0.5});
   await refresh().catch(() => {});
 }
 chrome.runtime.onInstalled.addListener(wake);

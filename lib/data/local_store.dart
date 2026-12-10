@@ -231,7 +231,7 @@ class LocalStore extends GeneratedDatabase {
         destination.path,
       );
     }
-    final directory = await Directory.systemTemp.createTemp('lockin-snapshot-');
+    final directory = await Directory.systemTemp.createTemp('grindset-snapshot-');
     try {
       final snapshot = File('${directory.path}/snapshot.sqlite');
       await customStatement('VACUUM INTO ?', [snapshot.path]);

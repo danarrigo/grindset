@@ -2,14 +2,14 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/app.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/ui/focus_profiles_panel.dart';
-import 'package:lockin/ui/tracking_health_panel.dart';
-import 'package:lockin/ui/weekly_insights_panel.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/app.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/focus_profiles_panel.dart';
+import 'package:grindset/ui/tracking_health_panel.dart';
+import 'package:grindset/ui/weekly_insights_panel.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 class _Windows extends NativeTracker {
@@ -90,7 +90,7 @@ void main() {
       );
       await c.reloadUsage();
       c.trackingEnabled = true;
-      await tester.pumpWidget(LockinApp(controller: c));
+      await tester.pumpWidget(GrindsetApp(controller: c));
       await tester.pumpAndSettle();
       expect(find.text('Social: 10 min left today'), findsOneWidget);
       expect(c.budgetWarnings, isEmpty);
@@ -150,7 +150,7 @@ void main() {
     c
       ..trackingEnabled = true
       ..accessGranted = true;
-    await tester.pumpWidget(LockinApp(controller: c));
+    await tester.pumpWidget(GrindsetApp(controller: c));
     await tester.pumpAndSettle();
     // Without a browser bridge, the extension step is broken.
     expect(find.byKey(const ValueKey('nav-attention')), findsOneWidget);

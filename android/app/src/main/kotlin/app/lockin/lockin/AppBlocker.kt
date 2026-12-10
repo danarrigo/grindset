@@ -207,7 +207,7 @@ object AppBlocker {
     }
 
     /** Grindset itself is in front: no app can be restricted behind it. */
-    fun enteredLockin(context: Context) {
+    fun enteredGrindset(context: Context) {
         foreground = context.packageName
         lastSource = null
         hideBlock(context)

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/platform/app_updates.dart';
-import 'package:lockin/ui/updates_panel.dart';
+import 'package:grindset/platform/app_updates.dart';
+import 'package:grindset/ui/updates_panel.dart';
 
 Widget screen(UpdatesPanel panel) => MaterialApp(
   home: Scaffold(

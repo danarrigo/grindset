@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../data/local_store.dart';
 
 class ExportFiles {
-  static const channel = MethodChannel('app.lockin/usage');
+  static const channel = MethodChannel('app.grindset/usage');
 
   static Future<bool> save(
     LocalStore store, {

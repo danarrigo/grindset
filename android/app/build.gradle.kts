@@ -13,13 +13,13 @@ val signingProperties = Properties().apply {
 fun signingValue(environment: String, property: String): String? =
     System.getenv(environment)?.takeIf { it.isNotBlank() }
         ?: signingProperties.getProperty(property)?.takeIf { it.isNotBlank() }
-val releaseStore = signingValue("LOCKIN_KEYSTORE_PATH", "storeFile")
-val releaseStorePassword = signingValue("LOCKIN_KEYSTORE_PASSWORD", "storePassword")
-val releaseAlias = signingValue("LOCKIN_KEY_ALIAS", "keyAlias")
-val releaseKeyPassword = signingValue("LOCKIN_KEY_PASSWORD", "keyPassword")
+val releaseStore = signingValue("GRINDSET_KEYSTORE_PATH", "storeFile")
+val releaseStorePassword = signingValue("GRINDSET_KEYSTORE_PASSWORD", "storePassword")
+val releaseAlias = signingValue("GRINDSET_KEY_ALIAS", "keyAlias")
+val releaseKeyPassword = signingValue("GRINDSET_KEY_PASSWORD", "keyPassword")
 val hasReleaseSigning = listOf(releaseStore, releaseStorePassword, releaseAlias, releaseKeyPassword).all { it != null }
 if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = true) } && !hasReleaseSigning) {
-    throw GradleException("Release signing is not configured. Supply LOCKIN_KEYSTORE_PATH, LOCKIN_KEYSTORE_PASSWORD, LOCKIN_KEY_ALIAS and LOCKIN_KEY_PASSWORD, or android/key.properties. Debug keys are never used for a release.")
+    throw GradleException("Release signing is not configured. Supply GRINDSET_KEYSTORE_PATH, GRINDSET_KEYSTORE_PASSWORD, GRINDSET_KEY_ALIAS and GRINDSET_KEY_PASSWORD, or android/key.properties. Debug keys are never used for a release.")
 }
 
 android {

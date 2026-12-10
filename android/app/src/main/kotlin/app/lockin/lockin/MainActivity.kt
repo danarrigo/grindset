@@ -17,7 +17,7 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         TrackingRuntime.attach(this)
-        AppBlocker.enteredLockin(this)
+        AppBlocker.enteredGrindset(this)
         TrackingRuntime.maybeStart(this, askNotifications = true)
     }
 

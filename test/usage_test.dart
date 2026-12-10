@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/core/activity.dart';
+import 'package:grindset/core/activity.dart';
 
 void main() {
   test('overlapping YouTube use consumes 15 minutes, not 20', () {

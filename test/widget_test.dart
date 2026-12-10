@@ -5,15 +5,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SemanticsProperties;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/core/focus_session.dart';
-import 'package:lockin/data/cloud_sync.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/ui/focus_screen.dart';
-import 'package:lockin/ui/onboarding.dart';
+import 'package:grindset/app.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/cloud_sync.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/focus_screen.dart';
+import 'package:grindset/ui/onboarding.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -76,7 +76,7 @@ void main() {
       });
       controller.blockedSource = 'windows:discord.exe';
       controller.blockMessage = 'Focus session in progress';
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.pumpAndSettle();
       expect(find.text('Not now,\nDiscord.'), findsOneWidget);
       expect(find.byKey(const ValueKey('nav-3')), findsNothing);
@@ -129,7 +129,7 @@ void main() {
         };
     controller.blockedSource = 'windows:discord.exe';
     controller.blockMessage = 'Lock hours';
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Need it? Ask AI for a few minutes'));
     await tester.pumpAndSettle();
@@ -202,7 +202,7 @@ void main() {
       var exports = 0;
       var resets = 0;
       await tester.pumpWidget(
-        LockinApp(
+        GrindsetApp(
           controller: controller,
           exportData: () async {
             exports++;
@@ -250,7 +250,7 @@ void main() {
     await controller.initialize(poll: false);
     controller.onboarded = true;
     viewport(tester, const Size(800, 900));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 4);
     await tester.tap(find.text('Turn on'));
     await tester.pumpAndSettle();
@@ -275,7 +275,7 @@ void main() {
   ) async {
     final (controller, _) = await open();
     viewport(tester, const Size(1200, 900));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     expect(find.text('25:00'), findsOneWidget);
     expect(find.text('Lock in'), findsOneWidget);
     expect(find.byTooltip('More options'), findsOneWidget);
@@ -312,7 +312,7 @@ void main() {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
       viewport(tester, const Size(390, 844));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.tap(find.text('Lock in'));
       await tester.pumpAndSettle();
       now = now.add(const Duration(milliseconds: 1));
@@ -337,7 +337,7 @@ void main() {
   testWidgets('a custom session survives closing and reopening SQLite', (
     tester,
   ) async {
-    final directory = Directory.systemTemp.createTempSync('lockin-focus-');
+    final directory = Directory.systemTemp.createTempSync('grindset-focus-');
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}/lockin.sqlite');
     var now = DateTime.utc(2026, 11, 10, 10);
@@ -379,7 +379,7 @@ void main() {
       controller.onboarded = true;
       return controller;
     }))!;
-    await tester.pumpWidget(LockinApp(controller: restored));
+    await tester.pumpWidget(GrindsetApp(controller: restored));
     await tester.pumpAndSettle();
     expect(find.text('17:00'), findsOneWidget);
     expect(find.text('End session'), findsOneWidget);
@@ -393,7 +393,7 @@ void main() {
     (tester) async {
       final (controller, _) = await open();
       viewport(tester, const Size(1200, 900));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await customDuration(tester, '0');
       expect(find.text('Choose 1 to 1440 minutes'), findsOneWidget);
       await tester.enterText(find.byType(TextFormField), '37');
@@ -417,7 +417,7 @@ void main() {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, store) = await open(clock: () => now);
       viewport(tester, const Size(1200, 900));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await customDuration(tester, '37');
       await tester.tap(find.text('Lock in'));
       await tester.pumpAndSettle();
@@ -435,7 +435,7 @@ void main() {
       addTearDown(restored.dispose);
       await restored.initialize(poll: false);
       restored.onboarded = true;
-      await tester.pumpWidget(LockinApp(controller: restored));
+      await tester.pumpWidget(GrindsetApp(controller: restored));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('More options'));
       await tester.pumpAndSettle();
@@ -449,7 +449,7 @@ void main() {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();
     final sessionId = controller.session!.id;
@@ -475,7 +475,7 @@ void main() {
   ) async {
     final (controller, store) = await open();
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
@@ -493,7 +493,7 @@ void main() {
     addTearDown(restored.dispose);
     await restored.initialize(poll: false);
     restored.onboarded = true;
-    await tester.pumpWidget(LockinApp(controller: restored));
+    await tester.pumpWidget(GrindsetApp(controller: restored));
     await tester.pumpAndSettle();
     expect(find.text('37:00'), findsOneWidget);
     await tester.tap(find.byTooltip('More options'));
@@ -508,7 +508,7 @@ void main() {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();
@@ -548,7 +548,7 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = 2;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
-        LockinApp(
+        GrindsetApp(
           controller: controller,
           startupWarning: 'Cloud setup failed. Local mode remains available.',
         ),
@@ -569,7 +569,7 @@ void main() {
   ) async {
     final (controller, _) = await open();
     viewport(tester, const Size(320, 640));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Duration · 25 min'));
@@ -601,7 +601,7 @@ void main() {
     controller.blockedSource = 'windows:chrome.exe';
     controller.blockMessage = 'Daily budget reached.';
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     expect(find.text('Daily budget reached.'), findsOneWidget);
     expect(find.textContaining('5 minutes'), findsNothing);
     await tester.tap(find.text('Back to work'));
@@ -647,7 +647,7 @@ void main() {
         focusBlock: false,
       ),
     );
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     final today = find.textContaining('Today  ', findRichText: true);
     final earned = find.textContaining('Earned  ', findRichText: true);
@@ -683,7 +683,7 @@ void main() {
     viewport(tester, const Size(320, 740));
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     for (final index in [1, 2, 3, 4, 0]) {
@@ -705,7 +705,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('screen'),
-          child: LockinApp(controller: controller),
+          child: GrindsetApp(controller: controller),
         ),
       );
       await tester.tap(find.text('Lock in'));
@@ -747,7 +747,7 @@ void main() {
   ) async {
     final (controller, _) = await open();
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     await tester.tap(find.text('Add rule'));
     await tester.pumpAndSettle();
@@ -800,7 +800,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('starter-screen'),
-        child: LockinApp(controller: controller),
+        child: GrindsetApp(controller: controller),
       ),
     );
     await navigate(tester, 2);
@@ -898,7 +898,7 @@ void main() {
     );
     await controller.saveRule(original);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     // With rules saved, suggestions are folded until opened.
     expect(find.text('Instagram'), findsNothing);
@@ -927,7 +927,7 @@ void main() {
     viewport(tester, const Size(320, 568));
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     await tester.ensureVisible(find.text('Discord'));
     await tester.tap(find.text('Discord'));
@@ -951,7 +951,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('desktop-workspace'),
-        child: LockinApp(controller: controller),
+        child: GrindsetApp(controller: controller),
       ),
     );
     expect(find.byKey(const ValueKey('nav-2')), findsOneWidget);
@@ -995,7 +995,7 @@ void main() {
       SessionPhase.focus,
     );
     final sessionId = controller.session!.id;
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit3);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
@@ -1012,7 +1012,7 @@ void main() {
     viewport(tester, const Size(1120, 600));
     tester.platformDispatcher.textScaleFactorTestValue = 2;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     await navigate(tester, 4);
     expect(find.text('App updates'), findsOneWidget);
@@ -1033,7 +1033,7 @@ void main() {
       ),
     );
     viewport(tester, const Size(1120, 720));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     await tester.tap(
       find.byKey(const ValueKey('desktop-coverage-old-discord')),
@@ -1063,7 +1063,7 @@ void main() {
   ) async {
     final (controller, _) = await open();
     viewport(tester, const Size(1120, 720));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
     await tester.tap(find.text('Messaging'));
     await tester.pumpAndSettle();
@@ -1149,7 +1149,7 @@ void main() {
     }
     await controller.reloadUsage();
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     expect(find.text('Social'), findsNothing);
     await navigate(tester, 2);
@@ -1169,7 +1169,7 @@ void main() {
   ) async {
     final (controller, _) = await open();
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     expect(find.textContaining('Preview build'), findsNothing);
     expect(find.textContaining('Finish setup'), findsNothing);
   });
@@ -1189,7 +1189,7 @@ void main() {
         await tester.pumpWidget(
           RepaintBoundary(
             key: const ValueKey('screen'),
-            child: LockinApp(controller: controller, themeMode: mode),
+            child: GrindsetApp(controller: controller, themeMode: mode),
           ),
         );
         await tester.pumpAndSettle();
@@ -1258,7 +1258,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('screen'),
-          child: LockinApp(controller: controller, themeMode: ThemeMode.light),
+          child: GrindsetApp(controller: controller, themeMode: ThemeMode.light),
         ),
       );
       await tester.pumpAndSettle();
@@ -1282,7 +1282,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: const ValueKey('appearance'),
-        child: LockinApp(controller: controller),
+        child: GrindsetApp(controller: controller),
       ),
     );
     await navigate(tester, 4);
@@ -1324,7 +1324,7 @@ void main() {
       );
       await controller.reloadUsage();
       viewport(tester, const Size(390, 844));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await navigate(tester, 1);
       await tester.tap(find.byTooltip('Limit YouTube'));
       await tester.pumpAndSettle();
@@ -1354,7 +1354,7 @@ void main() {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
       viewport(tester, const Size(390, 844));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.tap(find.text('Lock in'));
       await tester.pump();
       expect(find.text('Breathe in'), findsOneWidget);
@@ -1387,7 +1387,7 @@ void main() {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     Future<void> wait(int seconds) async {
       now = now.add(Duration(seconds: seconds));
       await tester.pump(Duration(seconds: seconds));
@@ -1447,7 +1447,7 @@ void main() {
         ),
       ]);
       viewport(tester, const Size(390, 844));
-      await tester.pumpWidget(LockinApp(controller: controller));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.pumpAndSettle();
       expect(find.text('Lock hours start at 9:00 AM'), findsOneWidget);
       expect(find.text('YouTube: 4 min left today'), findsOneWidget);
@@ -1479,7 +1479,7 @@ void main() {
     final (controller, store) = await open();
     controller.onboarded = false;
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     expect(find.text('Less scrolling.\nMore done.'), findsOneWidget);
     await tester.tap(find.text('Get started'));
@@ -1554,7 +1554,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('onboarding-screen'),
-          child: LockinApp(controller: controller),
+          child: GrindsetApp(controller: controller),
         ),
       );
       await tester.pumpAndSettle();
@@ -1677,7 +1677,7 @@ void main() {
     await store.putUsage(use('c', 'phone', 'android:com.whatsapp', 40, 45));
     await controller.reloadUsage();
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller, cloud: cloud));
+    await tester.pumpWidget(GrindsetApp(controller: controller, cloud: cloud));
     await tester.pumpAndSettle();
     await navigate(tester, 1);
     expect(find.text('Today on all devices'), findsOneWidget);
@@ -1720,7 +1720,7 @@ void main() {
     );
     await controller.setFocusHours([saturday]);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     await navigate(tester, 2);
 
@@ -1752,7 +1752,7 @@ void main() {
     );
     await controller.setUnlockPause(30);
     viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(LockinApp(controller: controller));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();

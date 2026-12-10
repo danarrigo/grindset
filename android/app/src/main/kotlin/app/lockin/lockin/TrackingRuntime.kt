@@ -33,7 +33,7 @@ object TrackingRuntime {
         val app = context.applicationContext
         val engine = FlutterEngine(app, shellArgs)
         cachedEngine = engine
-        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "app.lockin/usage").also {
+        channel = MethodChannel(engine.dartExecutor.binaryMessenger, "app.grindset/usage").also {
             it.setMethodCallHandler { call, result -> handle(app, call, result) }
         }
         engine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/app.dart';
-import 'package:lockin/app_controller.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/platform/native_tracker.dart';
-import 'package:lockin/ui/while_visible.dart';
+import 'package:grindset/app.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/while_visible.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 void main() {
@@ -53,7 +53,7 @@ void main() {
       await store.close();
     });
     await tester.pumpWidget(
-      LockinApp(controller: controller, changes: changes),
+      GrindsetApp(controller: controller, changes: changes),
     );
     await tester.pumpAndSettle();
 

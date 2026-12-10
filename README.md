@@ -4,7 +4,7 @@ A local-first focus and activity tracker for **Windows and Android**. Set distra
 
 **[Download the latest release](https://github.com/danarrigo/grindset-releases/releases/latest)** · [Release notes](docs/releases/) · [Public website](https://danarrigo.github.io/grindset-releases/)
 
-Grindset is personal-use software, not a tamper-proof lock or physical-device-certified blocker. Existing package IDs, storage identities and signing keys are retained from its former Lockin name so updates preserve data.
+Grindset is personal-use software, not a tamper-proof lock or physical-device-certified blocker. Its Android and Windows app IDs, local storage names and signing keys still use the former Lockin name so updates keep existing data.
 
 ![Desktop Rules workspace, rendered from the real app by widget tests](test/goldens/desktop-rules.png)
 
@@ -66,7 +66,7 @@ Cloud usage contains app/domain identifiers and timestamps, never full URLs, win
 
 ## Development
 
-Use Flutter stable satisfying [pubspec.yaml](pubspec.yaml). Checked-in UI goldens use Flutter **3.47.9 / Dart 3.13.7**. In this WSL environment: `export PATH="$HOME/.local/share/lockin/flutter/bin:$PATH"`.
+Use Flutter stable satisfying [pubspec.yaml](pubspec.yaml). Checked-in UI goldens use Flutter **3.47.9 / Dart 3.13.7**.
 
 On Linux, `flutter test` also builds the tray package's native library, which needs a C++ compiler, `pkg-config` and the GTK 3, X11 and Xi development packages (Debian and Ubuntu: `pkg-config libgtk-3-dev libx11-dev libxi-dev`).
 

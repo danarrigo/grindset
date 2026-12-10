@@ -8,9 +8,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:lockin/core/activity.dart';
-import 'package:lockin/data/local_store.dart';
-import 'package:lockin/data/shared_state.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/data/shared_state.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
@@ -18,7 +18,7 @@ void main() {
     'export preserves pending history and edits without exporting secrets',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'lockin-export-test-',
+        'grindset-export-test-',
       );
       addTearDown(() => directory.delete(recursive: true));
       final store = LocalStore.memory();
@@ -65,7 +65,7 @@ void main() {
 
   test('local reset removes account binding, history and pending edits across reopen', () async {
     final directory = await Directory.systemTemp.createTemp(
-      'lockin-reset-test-',
+      'grindset-reset-test-',
     );
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}/lockin.sqlite');
@@ -97,7 +97,7 @@ void main() {
 
   test('schema-one history migrates without a reset and retains a durable shared outbox', () async {
     final directory = await Directory.systemTemp.createTemp(
-      'lockin-migration-',
+      'grindset-migration-',
     );
     addTearDown(() => directory.delete(recursive: true));
     final file = File('${directory.path}/lockin.sqlite');
@@ -139,7 +139,7 @@ void main() {
   test(
     'confirmed history survives closing and reopening the database file',
     () async {
-      final directory = await Directory.systemTemp.createTemp('lockin-test-');
+      final directory = await Directory.systemTemp.createTemp('grindset-test-');
       addTearDown(() => directory.delete(recursive: true));
       final file = File('${directory.path}/lockin.sqlite');
       final first = LocalStore.file(file);
