@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: verify-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  # A run on main may be publishing a release, so it is never cut short.
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
 
 env:
   FLUTTER_VERSION: 3.47.9
@@ -18,9 +19,22 @@ env:
   SUPABASE_PUBLISHABLE_KEY: ${{ vars.SUPABASE_PUBLISHABLE_KEY }}
 
 jobs:
+  release-plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tool/release_plan.sh
+
   signed-android:
-    name: Signed Android (manual)
-    if: github.event_name == 'workflow_dispatch'
+    name: Signed Android
+    needs: release-plan
+    if: github.event_name == 'workflow_dispatch' || needs.release-plan.outputs.release == 'true'
     uses: ./.github/workflows/android-release.yml
     permissions:
       contents: write
@@ -49,7 +63,7 @@ jobs:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_PASSWORD: lockin_test_only
+          POSTGRES_PASSWORD: grindset_test_only
         ports:
           - 5432:5432
         options: >-
@@ -60,7 +74,7 @@ jobs:
     env:
       PGHOST: localhost
       PGUSER: postgres
-      PGPASSWORD: lockin_test_only
+      PGPASSWORD: grindset_test_only
       PGDATABASE: postgres
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -100,10 +114,10 @@ jobs:
           restore-keys: ${{ runner.os }}-android-downloads-v2-
       - run: flutter pub get
       - name: Prepare public client configuration
-        run: python3 tool/client_config.py "$RUNNER_TEMP/lockin-client-config.json"
-      - run: flutter build apk --debug --flavor sideload --target-platform android-arm64,android-x64 --split-per-abi --dart-define-from-file="$RUNNER_TEMP/lockin-client-config.json"
+        run: python3 tool/client_config.py "$RUNNER_TEMP/grindset-client-config.json"
+      - run: flutter build apk --debug --flavor sideload --target-platform android-arm64,android-x64 --split-per-abi --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
       - name: Build the Google Play edition
-        run: flutter build apk --debug --flavor play --target-platform android-arm64,android-x64 --dart-define-from-file="$RUNNER_TEMP/lockin-client-config.json"
+        run: flutter build apk --debug --flavor play --target-platform android-arm64,android-x64 --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
       - name: Verify release signing fails closed without owner keys
         shell: bash
         run: |
@@ -129,6 +143,7 @@ jobs:
             grindset-android-arm64-debug.apk grindset-android-x64-debug.apk grindset-android-play-debug.apk
 
   windows:
+    needs: release-plan
     runs-on: windows-latest
     permissions:
       contents: write
@@ -151,8 +166,8 @@ jobs:
       - run: flutter pub get
       - name: Prepare public client configuration
         shell: pwsh
-        run: python tool/client_config.py "$env:RUNNER_TEMP/lockin-client-config.json"
-      - run: flutter build windows --release --dart-define-from-file="$env:RUNNER_TEMP/lockin-client-config.json"
+        run: python tool/client_config.py "$env:RUNNER_TEMP/grindset-client-config.json"
+      - run: flutter build windows --release --dart-define-from-file="$env:RUNNER_TEMP/grindset-client-config.json"
       - name: Verify native startup and close-to-tray behavior
         shell: pwsh
         run: ./test/native/windows_startup_test.ps1 -ExecutablePath ./build/windows/x64/runner/Release/lockin.exe
@@ -168,7 +183,7 @@ jobs:
         shell: pwsh
         run: ./test/native/windows_installer_test.ps1 -InstallerPath (Get-ChildItem ./build/installers/*-setup.exe).FullName
       - name: Put the build files on a draft release
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || needs.release-plan.outputs.release == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -180,3 +195,92 @@ jobs:
             --title "CI build $env:GITHUB_RUN_ID (Windows)" --notes "Build files for run $env:GITHUB_RUN_ID. Deleted after use." `
             grindset-windows-unsigned.zip $installer
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload the build files.' }
+
+  # Runs only when release-plan found an unreleased version on main, and only
+  # after every check and build above has passed.
+  publish:
+    needs: [release-plan, checks, database, android, windows, signed-android]
+    if: needs.release-plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.release-plan.outputs.version }}
+      RELEASES_REPOSITORY: danarrigo/grindset-releases
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Assemble the release files
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/build"
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$build" "$out"
+          gh release download "ci-$GITHUB_RUN_ID-signed" --repo "$GITHUB_REPOSITORY" -D "$build"
+          gh release download "ci-$GITHUB_RUN_ID-windows" --repo "$GITHUB_REPOSITORY" -D "$build"
+          cp "$build/app-arm64-v8a-sideload-release.apk" "$out/grindset-$VERSION-android-arm64.apk"
+          cp "$build/signing-certificate.txt" "$out/android-signing-certificate.txt"
+          cp "$build/grindset-$VERSION-windows-x64-setup.exe" "$out/"
+          python3 - "$build/grindset-windows-unsigned.zip" "$out/grindset-$VERSION-windows-x64-portable.zip" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as source, zipfile.ZipFile(sys.argv[2], 'w', zipfile.ZIP_DEFLATED) as target:
+              for item in source.infolist():
+                  name = item.filename.replace('\\', '/')
+                  if not name.endswith('/'):
+                      target.writestr('Grindset/' + name, source.read(item))
+          PY
+          cp -r extension "$RUNNER_TEMP/grindset-browser-extension"
+          (cd "$RUNNER_TEMP" && zip -qr "$out/grindset-$VERSION-browser-extension.zip" grindset-browser-extension)
+          cd "$out"
+          sha256sum "grindset-$VERSION-android-arm64.apk" android-signing-certificate.txt \
+            "grindset-$VERSION-windows-x64-setup.exe" "grindset-$VERSION-windows-x64-portable.zip" \
+            "grindset-$VERSION-browser-extension.zip" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Check the APK keeps the published signing certificate
+        run: |
+          set -euo pipefail
+          gh release download --repo "$RELEASES_REPOSITORY" -p android-signing-certificate.txt -O "$RUNNER_TEMP/previous-certificate.txt"
+          previous=$(grep 'certificate SHA-256 digest' "$RUNNER_TEMP/previous-certificate.txt")
+          current=$(grep 'certificate SHA-256 digest' "$RUNNER_TEMP/release/android-signing-certificate.txt")
+          if [ "$previous" != "$current" ]; then
+            echo '::error::The APK signing certificate differs from the last release. Phones could not update.'
+            exit 1
+          fi
+      - name: Publish on grindset-releases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          sed '/^## Publication/,$d' "docs/releases/v$VERSION.md" > "$RUNNER_TEMP/notes.md"
+          # A rerun after a later step failed finds the release already there.
+          if ! gh release view "v$VERSION" --repo "$RELEASES_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "v$VERSION" --repo "$RELEASES_REPOSITORY" --target main \
+              --title "Grindset v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/release/*
+          fi
+          mkdir "$RUNNER_TEMP/published"
+          gh release download "v$VERSION" --repo "$RELEASES_REPOSITORY" -D "$RUNNER_TEMP/published"
+          (cd "$RUNNER_TEMP/published" && sha256sum -c SHA256SUMS.txt)
+      - name: Publish the website and update feed
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          set -euo pipefail
+          git clone -q --depth 1 "https://x-access-token:$RELEASES_TOKEN@github.com/$RELEASES_REPOSITORY" "$RUNNER_TEMP/site"
+          cp -r site/. "$RUNNER_TEMP/site/"
+          cd "$RUNNER_TEMP/site"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -qm "chore: publish the Grindset $VERSION update feed"
+            git push -q
+          fi
+      - name: Upload the Play bundle to closed testing
+        env:
+          PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+        run: bash tool/play_upload.sh "$RUNNER_TEMP/build/app-play-release.aab" alpha "$VERSION"
+      - name: Remove the temporary build drafts
+        run: |
+          for part in signed windows android; do
+            gh release delete "ci-$GITHUB_RUN_ID-$part" --repo "$GITHUB_REPOSITORY" --yes || true
+          done
