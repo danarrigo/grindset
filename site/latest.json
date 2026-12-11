@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.31",
-  "notes": "Grindset now checks once a day for a newer version on Windows and the website APK, and Settings warns when the browser extension is out of date."
+  "version": "1.6.32",
+  "notes": "Earned time now has a setting: turn it off or choose how many focused minutes earn one. You can also remove another device from your account."
 }
