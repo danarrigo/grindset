@@ -1924,7 +1924,7 @@ class _HomeState extends State<_Home> {
       builder: (context) => AlertDialog(
         title: Text('Remove ${device['label']}?'),
         content: const Text(
-          'It is signed out and stops syncing. Its recorded usage stays and still counts toward today's limits. Sign in on it again to add it back.',
+          "It is signed out and stops syncing. Its recorded usage stays and still counts toward today's limits. Sign in on it again to add it back.",
         ),
         actions: [
           TextButton(
@@ -2291,7 +2291,7 @@ class _HomeState extends State<_Home> {
                 ),
                 (
                   'Spend in your rule apps',
-                  'Apps and sites in a rule that blocks something open only while you have minutes left. Time in them on any of your devices uses them up. The rule's own limit still applies.',
+                  "Apps and sites in a rule that blocks something open only while you have minutes left. Time in them on any of your devices uses them up. The rule's own limit still applies.",
                 ),
                 (
                   'Breaks',

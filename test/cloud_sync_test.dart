@@ -871,7 +871,7 @@ void main() {
   );
 
   test('earned time follows the account, and a device joining with its own '
-      'choice takes the account's', () async {
+      "choice takes the account's", () async {
     final clock = since.add(const Duration(hours: 10));
     final desktop = AppController(
       store: store,
