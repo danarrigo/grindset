@@ -1,12 +1,12 @@
 # Websites on Windows without the extension
 
-When the Grindset extension is not reporting from the browser in front, Windows reads the site from the browser's address bar through UI Automation (`activityState` with `browser: true` in `windows/runner/activity_probe.cpp`):
+When the Grindset extension is not reporting from the browser in front, Windows reads the site from the browser's address bar through UI Automation. The code is `activityState` with `browser: true` in `windows/runner/activity_probe.cpp`. It reads these elements:
 
-- Chromium browsers (Chrome, Edge, Brave, Opera): the element whose class is `OmniboxViewViews`.
-- Firefox-based browsers (Firefox, Zen and others): the element with id `urlbar-input`.
+- Chromium browsers such as Chrome, Edge, Brave and Opera: the element with class `OmniboxViewViews`.
+- Browsers based on Firefox, such as Firefox and Zen: the element with id `urlbar-input`.
 
-Only the host is returned; paths and queries are dropped in native code. While the bar has keyboard focus (someone typing), the last site is kept.
+Native code returns only the host and drops paths and queries. While the address bar has keyboard focus, someone is typing, so Grindset keeps the last site.
 
-The site counts as web usage, like the extension's reports. When it is blocked, Grindset closes that tab (Ctrl+W, sent only while the browser is still in front) and shows a notification. In strict mode, a browser whose site can be read is no longer blocked as a whole.
+The site counts as web usage, like a report from the extension. When the site is blocked, Grindset closes that tab with Ctrl+W, sent only while the browser is still in front, and shows a notification. In strict mode, Grindset no longer blocks a whole browser when it can read the site.
 
-Limits: a browser update that renames these elements stops this until the names are updated; the extension remains the preferred way, since it shows a block page in the tab and knows when media plays.
+A browser update that renames these elements breaks this until Grindset updates the names. The extension is still the better way. It shows a block page in the tab and knows when media is playing.

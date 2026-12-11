@@ -1,11 +1,11 @@
 # Grindset downloads
 
-Public release files and the small Grindset confirmation/download website. The app source remains private.
+This repository holds the public release files and the small Grindset website for downloads and email confirmation. The app source is private.
 
 - [Downloads](https://github.com/danarrigo/grindset-releases/releases/latest)
 - [Website](https://grindset.now/)
-- [Email confirmation destination](https://grindset.now/confirmed/)
+- [Email confirmation page](https://grindset.now/confirmed/)
 
-Install release updates over the existing release to retain data. Do not uninstall a personal Android installation to bypass a signing mismatch without exporting first. Windows installers are unsigned; never disable security protections to install them.
+To keep your data, install each update over the existing release. Do not uninstall a personal Android installation to get around a signing mismatch without exporting first. Windows installers are unsigned. Never turn off security protections to install them.
 
-This is a personal-use preview, not store-reviewed distribution or physical-device certification. Read each release's limitations. The website uses no analytics, cookies or account storage. Its confirmation page removes callback parameters without storing or exchanging credentials; sign in inside Grindset afterward.
+This is a preview for personal use. No store has reviewed it, and it is not certified on physical devices. Read the limits listed in each release. The website uses no analytics, cookies or account storage. Its confirmation page removes the callback parameters from the address without storing or exchanging credentials. Sign in inside Grindset afterwards.

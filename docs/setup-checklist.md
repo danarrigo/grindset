@@ -1,11 +1,11 @@
 # Setup checklist
 
-**Settings > Setup** lists what must be done before rules can work on this device. Each step shows a done tick, a single action button, or a red mark when something broke. Only the next unfinished step gets the prominent button. Until every step is done, the Focus screen shows **Finish setup · N of M done**, and the header shows **Finish setup** (or **Needs attention** for a broken step, **Tracking on** when complete).
+**Settings > Setup** lists what this device needs before rules can work. Each step shows a tick when done, one action button, or a red mark when something broke. Only the next unfinished step gets the large button. Until every step is done, the Focus screen shows **Finish setup · N of M done**. The header shows **Finish setup**, or **Needs attention** when a step is broken, and **Tracking on** once everything is done.
 
-- **Activity tracking:** on, off, or stopped (an error, a missing permission, or on Android a stopped background service). **Turn on** / **Fix** opens the tracking disclosure, then Android's Usage access and notification prompts.
-- **App blocking (Android):** whether Display over other apps is allowed. **Set up** explains the permission and opens Android's list, where the person taps Grindset.
-- **App blocking (Windows):** whether foreground monitoring is running while tracking is on.
-- **Browser extension (Windows):** connected when an authenticated policy request arrived within the last 75 seconds. Closed or sleeping browsers may show not connected. **Pair** opens browser pairing.
-- **Rules:** rules with matching sources for this platform and a focus block, daily limit or schedule. **Add rule** opens Rules.
+- **Activity tracking:** on, off, or stopped. Stopped means an error, a missing permission, or, on Android, a background service that stopped. **Turn on** or **Fix** opens the tracking disclosure, then Android's Usage access and notification prompts.
+- **App blocking on Android:** whether Display over other apps is allowed. **Set up** explains the permission and opens Android's list, where the person taps Grindset.
+- **App blocking on Windows:** whether foreground monitoring runs while tracking is on.
+- **Browser extension on Windows:** connected when a signed-in policy request arrived in the last 75 seconds. A closed or sleeping browser may show as not connected. **Pair** opens browser pairing.
+- **Rules:** rules with sources for this platform and a focus block, a daily limit or a schedule. **Add rule** opens Rules.
 
-The refresh button re-reads native collector status without enabling anything. A done step means its prerequisite is met, not that every app or window will be blocked; operating systems can still stop Grindset in the background.
+The refresh button reads the native collector status again and turns nothing on. A done step means its requirement is met. It does not mean every app or window will be blocked, because the operating system can still stop Grindset in the background.
