@@ -5,14 +5,14 @@
 - Project: **lockin**, ref `fajonmibrspfdozldjap`.
 - Region: Sydney, `ap-southeast-2`.
 - API URL: `https://fajonmibrspfdozldjap.supabase.co`.
-- Created in the owner's existing free organization after explicit approval of the quoted **$0/month** project cost.
-- The public publishable key is configured in ignored `config.local.json` and the repository variable `SUPABASE_PUBLISHABLE_KEY`. `SUPABASE_URL` is configured alongside it. No service-role key is used by app builds.
+- Created in the owner's existing free organization after the owner explicitly approved the quoted project cost of **$0/month**.
+- The public publishable key is set in `config.local.json`, which git ignores, and in the repository variable `SUPABASE_PUBLISHABLE_KEY`. `SUPABASE_URL` is set next to it. App builds use no service-role key.
 
-Developer MCP URLs in ignored `.mcp.json` are configured with this project ref. The currently running adapter cached its earlier connection; reload Pi before relying on the narrower URL scope. Do not use this connection for unrelated projects.
+The developer MCP URLs in `.mcp.json`, which git ignores, point at this project ref. The adapter running at the time cached its earlier connection. Reload Pi before you rely on the narrower URL scope. Do not use this connection for other projects.
 
 ## Applied migrations
 
-Applied in order through the authenticated Supabase MCP migration tool:
+Applied in this order through the signed-in Supabase MCP migration tool:
 
 | Repository source | Hosted migration version | Hosted name |
 | --- | --- | --- |
@@ -21,73 +21,72 @@ Applied in order through the authenticated Supabase MCP migration tool:
 | `202611130001_function_grants.sql` | `20261113005118` | `function_grants` |
 | `202611180001_delete_account.sql` | applied 2026-11-18 | `delete_account` |
 
-MCP assigns deployment timestamps rather than preserving local filename versions. Before using CLI `db push`, reconcile the migration history with this mapping; do not blindly replay already-applied DDL. No application rows or Auth users were seeded by the deployment.
+MCP gives each migration a deployment timestamp and does not keep the version from the local filename. Before you use the CLI's `db push`, match the migration history against this table. Do not replay DDL that is already applied. The deployment seeded no application rows or Auth users.
 
 ## Hosted privilege difference and fix
 
-Hosted Supabase grants function EXECUTE directly to `anon` and `authenticated` by default. The original migrations revoked PUBLIC, which did not remove those direct grants. A public-key-only POST to `apply_shared_changes` initially reached its auth guard and returned HTTP 400 / `P0001`. The auth guard rejected it, but anonymous callers should not reach the security-definer function at all.
+By default, hosted Supabase grants EXECUTE on functions directly to `anon` and `authenticated`. The original migrations revoked PUBLIC, which left those direct grants in place. A POST to `apply_shared_changes` with only the public key at first reached its auth guard and returned HTTP 400 with `P0001`. The auth guard rejected it, but anonymous callers should never reach the security definer function at all.
 
-The third migration explicitly revokes direct grants, then grants only the intended RPC/source validator to `authenticated`. The local SQL bootstrap now reproduces the hosted defaults. The new grant assertion failed before this migration and passed afterward together with the existing two-user SQL/RLS suite.
+The third migration revokes the direct grants explicitly, then grants `authenticated` only the intended RPC and source validator. The local SQL bootstrap now reproduces the hosted defaults. The new grant check failed before this migration and passed after it, along with the existing SQL and RLS suite for two users.
 
 After the live fix:
 
-- The same anonymous HTTP RPC call returns **401 / `42501`, permission denied**.
-- All five application tables have RLS enabled.
-- Anonymous device reads and anonymous RPC execution are denied.
-- Authenticated RPC execution is allowed; direct authenticated shared-state inserts are denied.
-- Source validation accepts app identifiers/hosts and rejects executable paths and complete URLs.
+- The same anonymous HTTP RPC call returns **401 with `42501`, permission denied**.
+- All five application tables have RLS on.
+- Anonymous device reads and anonymous RPC calls are denied.
+- Signed-in RPC calls are allowed. Direct inserts into shared state by signed-in users are denied.
+- Source validation accepts app identifiers and hosts, and rejects executable paths and full URLs.
 
-Security advisors no longer report anonymous security-definer execution. Two no-policy informational findings are intentional for private `shared_heads`/`shared_receipts`; the authenticated security-definer warning reflects the intended owner-checked RPC. Do not silence those by granting direct table access or removing the RPC's ownership checks.
+The security advisors no longer report anonymous calls to security definer functions. Two informational findings about missing policies on the private `shared_heads` and `shared_receipts` tables are intended. The warning about a security definer function for signed-in users refers to the intended RPC, which checks the owner. Do not silence these by granting direct table access or removing the RPC's owner checks.
 
-## Hosted client acceptance (2026-11-13)
+## Hosted client acceptance, 2026-11-13
 
-`test/live_cloud_sync_test.dart` passed against this deployed project using three independent Supabase clients and file-backed SQLite journals: two for one account and one for a second account. This exercised:
+`test/live_cloud_sync_test.dart` passed against this deployed project. It used three separate Supabase clients with SQLite journals stored in files, two for one account and one for a second account. It covered these areas:
 
-- Real signup-token verification, email-confirmed Auth users, local sign-out and password login.
-- Shared rules, source links, budgets, schedules, timezone, active session and early-finished history. Focus blocklists remained device-local.
-- Confirmed usage uploads/downloads, overlapping-device interval union and upload acknowledgements.
-- A transport-disabled offline edit, failed request, hosted conflict, explicit retry and convergence.
-- Unfiltered second-account reads and a forged-owner write rejected with `42501`.
-- Local reset, cloud-record preservation, another client's successful refresh, and a fresh local device identity with tracking/alerts off.
+- Verifying real signup tokens, Auth users with confirmed email, local sign-out and password login.
+- Shared rules, source links, budgets, schedules, the timezone, the active session and history that finished early. Focus blocklists stayed on each device.
+- Uploading and downloading confirmed usage, the union of overlapping intervals across devices, and upload acknowledgements.
+- An offline edit with the network turned off, a failed request, a conflict on the server, an explicit retry and both clients ending up in the same state.
+- Reads by the second account without a filter, and a write with a forged owner rejected with `42501`.
+- Local reset, cloud records kept, another client refreshing its token, and a new local device ID with tracking and alerts off.
 
-Two disposable accounts were provisioned through the supported server-side Auth signup-link API. The clients verified real confirmation tokens; no JWTs or Auth database rows were fabricated. The admin credential stayed in server-process memory, never in app builds or the temporary client credential file. Both test accounts, their cascading application rows and temporary credentials were removed afterward; all six inspected account/application counts returned zero. Email confirmation remained required.
+Two throwaway accounts were created through the supported server-side Auth signup link API. The clients verified real confirmation tokens. No JWTs or Auth database rows were made up. The admin credential stayed in the memory of the server process, never in app builds or in the temporary client credential file. Afterwards both test accounts, their application rows deleted by cascade and the temporary credentials were removed. All six account and application counts that were checked returned zero. Email confirmation stayed required.
 
-The first hosted run exposed `FormatException: Shared sync revisions are not ordered.` Dart's PostgREST SDK defaults to descending order. Revision-keyset downloads now explicitly request ascending order. The loopback fixture was corrected to honor the requested sort; its existing 513-row pagination regression failed before the client fix and passed afterward. Earlier green CI/builds, including `5f3ac3c`, do not include this client fix.
+The first hosted run failed with `FormatException: Shared sync revisions are not ordered.` Dart's PostgREST SDK sorts in descending order by default. Downloads by revision now ask for ascending order explicitly. The loopback fixture was fixed to follow the requested sort. Its existing pagination regression with 513 rows failed before the client fix and passed after it. Earlier green CI runs and builds, including `5f3ac3c`, do not have this client fix.
 
-To opt in, set `LOCKIN_LIVE_AUTH_FILE` to a private JSON file containing `url`, a public publishable `key`, and two `accounts` with `email`, `password`, `id` and a signup `token_hash` for an unconfirmed account. Emails must start with `lockin-acceptance-`; use empty disposable accounts only. Run `flutter test test/live_cloud_sync_test.dart`. Without that environment variable it is skipped. The test writes cloud data and does not provision/delete accounts; the operator must clean up only the accounts they created through a trusted server-side path. Never put an admin key in this file.
+To opt in, set `LOCKIN_LIVE_AUTH_FILE` to a private JSON file. It holds `url`, a public publishable `key`, and two `accounts`, each with `email`, `password`, `id` and a signup `token_hash` for an unconfirmed account. Emails must start with `lockin-acceptance-`. Use only empty throwaway accounts. Run `flutter test test/live_cloud_sync_test.dart`. Without that environment variable, the test is skipped. The test writes cloud data and does not create or delete accounts. The operator must clean up only the accounts they created, through a trusted server-side path. Never put an admin key in this file.
 
-## Installed-client acceptance (2026-11-13, `14b597f`)
+## Installed client acceptance, 2026-11-13, `14b597f`
 
-Successful CI run `43403540374` supplied the real Windows release and x64 Android debug APK. Windows used an owned `--data-dir`; Android ran on the dedicated API 36.1 AVD. The owner-approved inbox received the signup email requested through the actual Windows **Create account** form. The owner clicked its confirmation button, then both installed apps signed in with the same real account and password. Windows displayed a successful sync. No confirmation token was fabricated, injected or collected by the agent, and email confirmation remained required.
+The successful CI run `43403540374` supplied the real Windows release and the x64 Android debug APK. Windows used its own `--data-dir`, and Android ran on the dedicated API 36.1 AVD. The real Windows **Create account** form requested a signup email, which arrived in the inbox the owner approved. The owner clicked its confirmation button, then both installed apps signed in with the same real account and password. Windows showed a successful sync. The agent did not make up, inject or collect any confirmation token, and email confirmation stayed required.
 
-Independent snapshots of the two native SQLite journals verified:
+Separate snapshots of the two native SQLite journals confirmed the following:
 
-- The same cloud owner with distinct device identities. Android adopted the first confirmed `Asia/Jakarta` account timezone instead of its local `Asia/Bangkok` default.
-- Android's actual **Lock in** action synchronized one focus session starting `10:17:39.245523 UTC` and ending `10:42:39.245523 UTC`, with identical IDs/deadlines and no pending shared changes. Both journals retained one completed history entry without automatically starting another phase.
-- The Android rule editor synchronized a named two-domain activity and its 30-minute shared budget. Android's focus-block flag stayed true while the independently downloaded Windows flag stayed false.
-- Android downloaded 32 closed, OS-observed Windows usage intervals unchanged, including their IDs, device IDs, sources and confirmed timestamps. This was not seeded usage or extrapolation through an offline gap.
+- Both had the same cloud owner and different device IDs. Android adopted the first confirmed account timezone, `Asia/Jakarta`, instead of its local default `Asia/Bangkok`.
+- Android's real **Lock in** button synced one focus session from `10:17:39.245523 UTC` to `10:42:39.245523 UTC`, with the same IDs and deadlines on both devices and no shared changes pending. Both journals kept one finished history entry and did not start another phase by themselves.
+- The Android rule editor synced a named activity with two domains and its shared budget of 30 minutes. Android's focus block flag stayed true, while the flag Windows downloaded stayed false.
+- Android downloaded 32 closed Windows usage intervals observed by the OS, unchanged, including their IDs, device IDs, sources and confirmed timestamps. None of this usage was seeded or extended across an offline gap.
 
-The owner-approved account is retained, not a disposable `lockin-acceptance-*` fixture. Do not delete it or its cloud records using the earlier disposable-account cleanup procedure. Temporary credentials remain outside git in owner-only local storage.
+The account the owner approved is kept. It is not a throwaway `lockin-acceptance-*` fixture. Do not delete it or its cloud records with the cleanup steps for throwaway accounts above. Temporary credentials stay outside git in local storage only the owner can read.
 
 ## Evidence limits
 
-The earlier controller test establishes hosted Auth/RLS/offline reconciliation. The later installed-client run establishes actual inbox confirmation and Windows-to-emulator shared state/usage, not physical Android reliability or every installed offline-conflict flow. The confirmation link redirected to the default unavailable localhost destination after confirming the account; this reproduced a real onboarding defect even though password sign-in succeeded. The public Grindset page is now deployed at `https://danarrigo.github.io/grindset-releases/confirmed/`. New clients explicitly request it for signup/resend. The owner subsequently saved this as the hosted Auth Site URL because the available MCP OAuth token lacks `auth_config_read`/`auth_config_write` permissions. A direct request to the actual verification endpoint with an invalid test token now returns HTTP 303 to the exact HTTPS confirmation path, whose page returns HTTP 200. This verifies the live default redirect without changing accounts. The live browser page separately passed success-shaped callback, expired-link, direct-visit and mobile-layout/URL-cleanup checks; a fresh inbox-confirmation round trip has not been repeated. Email confirmation must remain enabled. Native notification delivery and Android post-reset redownload remain separate checks. Auth settings were not weakened to manufacture a passing test.
+The earlier controller test covers hosted Auth, RLS and offline reconciliation. The later run with installed apps covers real confirmation from the inbox and shared state and usage from Windows to the emulator. It does not cover reliability on physical Android phones or every offline conflict flow in installed apps. After confirming the account, the confirmation link redirected to the default localhost address, which was not reachable. That was a real onboarding bug, even though password sign-in worked. The public Grindset page now lives at `https://danarrigo.github.io/grindset-releases/confirmed/`. New clients ask for it explicitly when signing up or resending. The owner then saved it as the hosted Auth Site URL by hand, because the available MCP OAuth token lacks the `auth_config_read` and `auth_config_write` permissions. A direct request to the real verification endpoint with an invalid test token now returns HTTP 303 to the exact HTTPS confirmation path, and that page returns HTTP 200. This confirms the live default redirect without changing any account. The live page in a browser also passed separate checks for a successful callback, an expired link, a direct visit, the mobile layout and URL cleanup. A fresh round trip through inbox confirmation has not been repeated. Email confirmation must stay on. Native notification delivery and downloading data again on Android after reset are still separate checks. No Auth settings were weakened to make a test pass.
 
-The separately authorized paused `lotorix` project (`hoyilrdpusfezwcrbvoz`) was deleted through the supported Management API after checking its name, organization and inactive state. Deletion returned HTTP 200; a follow-up project read returned 404. The `lockin` project was not deleted.
+The paused `lotorix` project, `hoyilrdpusfezwcrbvoz`, was deleted through the supported Management API with separate approval, after checking its name, organization and inactive state. Deletion returned HTTP 200, and reading the project afterwards returned 404. The `lockin` project was not deleted.
 
-## Account deletion (2026-11-18)
+## Account deletion, 2026-11-18
 
-Applied through the Supabase MCP migration tool after confirming that all five public tables reference `auth.users` (directly or through `devices`) with `ON DELETE CASCADE`. An anonymous `POST /rest/v1/rpc/delete_account` with the publishable key returns **401 / `42501`**. A rolled-back live transaction created two fixture users, synced a setting as one, called `delete_account()` as that user, and found zero remaining rows for them while the other user's rows remained; no fixture users persisted. The advisor's authenticated security-definer warning for `delete_account` is intended: it can only delete the caller.
+Applied through the Supabase MCP migration tool after checking that all five public tables reference `auth.users` with `ON DELETE CASCADE`, directly or through `devices`. An anonymous `POST /rest/v1/rpc/delete_account` with the publishable key returns **401 with `42501`**. A live transaction that was rolled back created two fixture users and synced a setting as one of them. It then called `delete_account()` as that user and found no rows left for them, while the other user's rows remained. No fixture users were kept. The advisor's warning about `delete_account` as a security definer function for signed-in users is intended, because it can delete only the caller.
 
+## Focus hours, 2026-11-20
 
-## Focus hours (2026-11-20)
+`202611200001_focus_hours.sql` was applied through the Supabase MCP migration tool after CI's database job passed on the follow-up to `4e4abf8`. That job runs the migrations from scratch plus `test/sql/focus_hours.sql`. The migration adds the internal helper `validate_schedules(jsonb)` and lets `validate_shared_value` accept the shared setting `focus_hours`. Live checks afterwards: the live validator contains `focus_hours`. `authenticated` and `anon` cannot execute `validate_schedules` or `validate_shared_value`. `authenticated` can still execute `apply_shared_changes`. Clients older than v1.6.9 reject an incoming `focus_hours` setting, so update every device before any device turns Focus hours on.
 
-`202611200001_focus_hours.sql` was applied through the Supabase MCP migration tool after CI's database job (migrations from scratch plus `test/sql/focus_hours.sql`) passed on `4e4abf8`'s follow-up. It adds the internal `validate_schedules(jsonb)` helper and lets the shared setting `focus_hours` through `validate_shared_value`. Live checks afterwards: the live validator contains `focus_hours`; `authenticated` and `anon` cannot execute `validate_schedules` or `validate_shared_value`; `authenticated` can still execute `apply_shared_changes`. Clients before v1.6.9 reject an incoming `focus_hours` setting, so a device must update before another device turns Focus hours on.
+## Strict mode, 2026-11-20
 
-## Strict mode (2026-11-20)
+`202611200002_strict_mode.sql` lets `validate_shared_value` accept the shared setting `strict_mode`, with the value `{"enabled": bool}`. `test/sql/strict_mode.sql` covers it. It was applied through the Supabase MCP migration tool after CI passed on `6144d8e`. Live checks afterwards: the validator contains `strict_mode`. `authenticated` and `anon` cannot execute `validate_shared_value`. `authenticated` can still execute `apply_shared_changes`. Clients older than v1.6.9 reject an incoming `strict_mode` setting, so update every device before any device turns strict mode on.
 
-`202611200002_strict_mode.sql` lets the shared setting `strict_mode` (`{"enabled": bool}`) through `validate_shared_value`; `test/sql/strict_mode.sql` covers it. Applied through the Supabase MCP migration tool after CI passed on `6144d8e`. Live checks afterwards: the validator contains `strict_mode`; `authenticated` and `anon` cannot execute `validate_shared_value`; `authenticated` can still execute `apply_shared_changes`. Clients before v1.6.9 reject an incoming `strict_mode` setting, so a device must update before another turns strict mode on.
+## AI passes, 2026-12-02
 
-## AI passes (2026-12-02)
-
-`202612020001_ai_passes.sql` adds the add-only `ai_passes` table; `test/sql/ai_passes.sql` covers it. Applied through the Supabase Management API as hosted migration `20261202105237` (`ai_passes`), ahead of this change's merge, because a client with the change cannot sync usage without the table. Live checks afterwards: row security is on, the only policies are `owner_read` and `owner_add` for `authenticated`, and `authenticated` holds only SELECT and INSERT. No test accounts or rows were created, and a pass has not yet been exercised end to end against the hosted project. Released clients never query the table.
+`202612020001_ai_passes.sql` adds the add-only `ai_passes` table, and `test/sql/ai_passes.sql` covers it. It was applied through the Supabase Management API as hosted migration `20261202105237`, named `ai_passes`, before this change was merged. A client with the change cannot sync usage without the table. Live checks afterwards: row security is on, the only policies are `owner_read` and `owner_add` for `authenticated`, and `authenticated` has only SELECT and INSERT. No test accounts or rows were created, and no pass has run end to end against the hosted project yet. Released clients never query the table.

@@ -1,17 +1,17 @@
 # Strict mode
 
-A switch in Settings, shared by all of an account's devices (shared setting `strict_mode` = `{"enabled": bool}`).
+Strict mode is a switch in Settings that all of an account's devices share. It is stored as the shared setting `strict_mode` with the value `{"enabled": bool}`.
 
-It is **locked** while any of these holds (`AppController.strictLock`):
+It is **locked** while any of these is true, as computed by `AppController.strictLock`:
 
 - a focus session is running,
 - Focus hours are on,
 - a rule's daily limit is reached, or a rule's set times are on.
 
-While locked, `AppController` refuses with `StrictModeLocked`:
+While it is locked, `AppController` refuses these with `StrictModeLocked`:
 
 - ending a focus session early,
-- deleting a rule or saving it less strict (`isStricter`: no app removed, no higher or removed limit, "While I'm focusing" and every set time kept),
+- deleting a rule or saving it less strict. `isStricter` defines stricter as no app removed, no limit raised or removed, and "While I'm focusing" and every set time kept,
 - shortening or turning off Focus hours, switching focus profiles, changing the timezone,
 - stopping tracking, resetting the device, turning strict mode off.
 
@@ -19,8 +19,8 @@ Making things stricter always works.
 
 ## Keeping Grindset running
 
-- **Android**: the notification's Stop button is ignored, and Android's uninstall screen (`com.android.packageinstaller`, `com.google.android.packageinstaller`) is blocked like a restricted app (`setStrictLock`). Removing permissions in Settings is not prevented.
-- **Windows**: Quit is disabled in the tray, and a per-user scheduled task `Grindset strict mode` starts `lockin.exe --background` every minute; a single-instance mutex in `windows/runner/main.cpp` makes extra starts exit. The task is removed when the lock ends and on uninstall. Each launch sets both from the lock as it stands, so Grindset reopened during a lock keeps Quit paused, and a launch with no lock removes a leftover task.
-- **Browsers**: while websites are blocked, a browser in front is blocked as a whole app only when neither its extension reports nor its address bar can be read (see `docs/windows-address-bar.md`).
+- **Android**: Grindset ignores the notification's Stop button. It blocks Android's uninstall screen like a restricted app through `setStrictLock`. The packages are `com.android.packageinstaller` and `com.google.android.packageinstaller`. Grindset does not stop anyone from removing permissions in Settings.
+- **Windows**: Quit is disabled in the tray. A per-user scheduled task named `Grindset strict mode` starts `lockin.exe --background` every minute. A single-instance mutex in `windows/runner/main.cpp` makes extra copies exit. Grindset removes the task when the lock ends and on uninstall. Each launch sets Quit and the task from the current lock. So Grindset reopened during a lock keeps Quit disabled, and a launch with no lock removes a leftover task.
+- **Browsers**: while websites are blocked, Grindset blocks a browser in front as a whole app only when neither its extension reports nor its address bar can be read. See `docs/windows-address-bar.md`.
 
-Uninstalling Grindset on Windows is not prevented.
+Grindset does not stop anyone from uninstalling it on Windows.

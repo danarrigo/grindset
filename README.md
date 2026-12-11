@@ -1,50 +1,50 @@
 # Grindset
 
-A local-first focus and activity tracker for **Windows and Android**. Set distraction budgets, schedule focus hours, and see recorded usage without collecting window titles, screenshots or keystrokes.
+Grindset is a local-first focus and activity tracker for **Windows and Android**. You set daily budgets for distracting apps, schedule focus hours and see your recorded usage. It never collects window titles, screenshots or keystrokes.
 
 **[Download the latest release](https://github.com/danarrigo/grindset-releases/releases/latest)** · [Release notes](docs/releases/) · [Public website](https://danarrigo.github.io/grindset-releases/)
 
-Grindset is personal-use software, not a tamper-proof lock or physical-device-certified blocker. Its Android and Windows app IDs, local storage names and signing keys still use the former Lockin name so updates keep existing data.
+Grindset is personal-use software. It is not a tamper-proof lock, and no physical device has certified it as a blocker. The Android and Windows app IDs, local storage names and signing keys still use the former name Lockin, so updates keep existing data.
 
 ![Desktop Rules workspace, rendered from the real app by widget tests](test/goldens/desktop-rules.png)
 
 ## Get started
 
-1. Install the Windows x64 installer or release-signed Android ARM64 APK. Install updates over the existing app rather than uninstalling and losing local data.
-2. Use **Rules** to pick a suggested app, create an activity, or choose **All social media** for a combined budget across 17 supported services. Review and save; nothing is automatically enabled.
-3. Enable tracking in **Settings**. Follow the **Setup** checklist there. Android app blocking additionally needs the optional Display over other apps permission; website blocking needs the paired Windows browser extension.
-4. Start a focus timer or configure **Schedule focus hours**. Keep Grindset/tracking running for restrictions to work.
+1. Install the Windows x64 installer or the release-signed Android ARM64 APK. To update, install over the existing app. Uninstalling first deletes local data.
+2. In **Rules**, pick a suggested app, create an activity, or choose **All social media**. That option gives one combined budget across 17 supported services. Review the rule and save it. Grindset turns nothing on by itself.
+3. Turn on tracking in **Settings** and follow the **Setup** checklist there. App blocking on Android also needs the optional Display over other apps permission. Website blocking needs the paired browser extension on Windows.
+4. Start a focus timer or set up **Schedule focus hours**. Restrictions work only while Grindset and tracking are running.
 
-If Android blocks installation, keep Play Protect enabled and report the exact warning and download source. A successful build or valid signature is not Play Protect approval; see [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance). Earlier Android builds were blocked with "This app can request access to sensitive data" because they declared an Accessibility service; current builds do not declare one.
+If Android blocks the installation, keep Play Protect on and report the exact warning and the download source. A successful build or a valid signature does not mean Play Protect approves the app. See [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance). Android blocked earlier builds with "This app can request access to sensitive data" because they declared an Accessibility service. Current builds do not declare one.
 
-Cloud sign-in is optional. Local timers, rules and recorded usage work without an account. Signing in synchronizes shared rules, daily budgets, schedules, timezone, the active timer, confirmed usage and when each AI pass ran. Manual-focus selections, profiles, overrides and notification preferences remain device-local.
+Cloud sign-in is optional. Local timers, rules and recorded usage work without an account. Signing in syncs shared rules, daily budgets, schedules, the timezone, the active timer, confirmed usage and the time of each AI pass. Manual focus selections, profiles, overrides and notification preferences stay on each device.
 
 ## Features
 
 | Feature | Where and how |
 | --- | --- |
-| Focus timers | Minimal dark Focus screen, custom durations and manual focus/break starts. Timers restore from their deadlines. |
-| Daily budgets | Link app/domain identifiers into an activity. Overlapping recorded intervals count once, including across devices. |
-| Budget warnings | Optional **Settings > Budget warnings**: an on-screen heads-up at 80% of a daily budget, plus system notifications where permitted. Once per activity/account day; does not change limits or blocking. |
-| Scheduled focus hours | **Rules > Schedule focus hours**. Multiple weekday/time windows, overnight hours and a visible account timezone; no timer needs to run. |
-| Windows app selection | **Find apps on this PC** lists running/registered apps. Search/filter sources or browse for a local `.exe` without launching it. This is not a complete installed-package inventory. |
-| Focus profiles | Work, Study, Sleep or custom groups of saved activities. Saving is inert; applying requires confirmation and changes only local manual-focus flags. Budgets, schedules and timer deadlines stay intact. |
-| Setup checklist | **Settings > Setup** shows each step (tracking, app blocking, browser extension on Windows, a first rule) as done, needing one tap, or broken. Focus shows **Finish setup** until complete. |
-| Weekly insights | **Activity > Weekly insights**. Confirmed device-local trends, top app/site observations and transparent comparisons against current budgets. Missing days are unknown, not invented zeroes or productivity scores. |
-| Data controls | Explicit private export and device-local reset. Reset does not delete cloud records. |
-| Updates | The Windows app and website APK look once a day and offer a newer version on the Focus page and in a notification; **Settings > App updates > Check for updates** checks at once. Browser downloads, never silent installation. Settings warns about an outdated browser extension. In the Google Play edition, **App updates** opens its Play listing instead. Versions before v1.2.0 need one manual update to obtain this feature. |
+| Focus timers | A plain dark Focus screen with custom durations and manual focus or break starts. Timers resume from their deadlines. |
+| Daily budgets | Link app and domain identifiers into an activity. Overlapping recorded intervals count once, also across devices. |
+| Budget warnings | **Settings > Budget warnings**, off by default. It shows an on-screen warning at 80% of a daily budget and sends a system notification where allowed. It warns once per activity per account day and does not change limits or blocking. |
+| Scheduled focus hours | **Rules > Schedule focus hours**. Several weekday time windows, overnight hours and a visible account timezone. No timer has to run. |
+| Windows app selection | **Find apps on this PC** lists running and registered apps. You can search and filter the sources, or browse for a local `.exe` without launching it. The list does not include every installed package. |
+| Focus profiles | Work, Study, Sleep or custom groups of saved activities. Saving a profile changes nothing. Applying one asks for confirmation and changes only local manual focus flags. Budgets, schedules and timer deadlines stay the same. |
+| Setup checklist | **Settings > Setup** lists each step as done, one tap away, or broken. The steps are tracking, app blocking, the browser extension on Windows and a first rule. Focus shows **Finish setup** until every step is done. |
+| Weekly insights | **Activity > Weekly insights**. It shows confirmed trends from this device, the top apps and sites, and comparisons against current budgets. Missing days show as unknown. Grindset does not fill them with zeroes or compute productivity scores. |
+| Data controls | A private export you start yourself, and a reset of this device's data. Reset does not delete cloud records. |
+| Updates | The Windows app and the APK from the website check once a day. When a newer version exists, they show it on the Focus page and in a notification. **Settings > App updates > Check for updates** checks right away. The download happens in the browser, and nothing installs silently. Settings warns when the browser extension is out of date. In the Google Play edition, **App updates** opens the Play listing instead. Versions older than v1.2.0 need one manual update to get this feature. |
 
-Windows uses a desktop-sized workspace, persistent sidebar, Ctrl+1-5 navigation and responsive multi-column screens. The mobile layout keeps navigation in the Focus menu and bottom tabs on secondary pages.
+On Windows, Grindset uses a desktop-sized workspace with a fixed sidebar, Ctrl+1 to Ctrl+5 navigation and screens with several columns. On phones, navigation lives in the Focus menu, and secondary pages have bottom tabs.
 
 ### Restriction behavior
 
-- **Windows apps:** restricted foreground apps are minimized and a borderless explanation covers their monitor. Returning through Alt-Tab reapplies enforcement. Allowed apps restore the ordinary workspace; Windows recovery controls and deliberate quitting remain available. This does not kill or suspend app processes.
-- **Websites:** the paired Chrome/Edge extension enforces host-based rules. Shared-host/PWA clients may need website rules instead of an executable rule.
-- **Android:** opt-in background tracking uses a visible foreground service; optional blocking reads the foreground package from Usage Access, not screen contents, and covers restricted apps using Display over other apps. A blocked app can be visible for about a second before the screen appears.
-- **Earned time:** every app or site in a rule that blocks something opens only while you have earned minutes (5 focused minutes earn 1, reset at midnight), even when the rule's own allowance has time left. Time in those apps, on any device, counts the earned minutes down, and the rule stays the ceiling. Tracking-only rules stay open. A 15-minute break lifts limits, schedules and Lock hours, but those apps open only while earned minutes last. An AI pass opens its app or site even at 0, and that time is never counted against earned minutes, on any device of the account, though it still counts toward the rule's daily limit. While such a rule exists, the minutes left show on the Focus page (with the minutes earned today), in the title of Android's tracking notification, in the Windows tray hover, and on the browser extension's toolbar badge.
-- A source-specific five-minute override leaves other restrictions in place. Offline devices can consume shared budgets before their confirmed records synchronize.
+- **Windows apps:** Grindset minimizes a restricted app in the foreground and covers its monitor with a borderless explanation. Switching back with Alt-Tab applies the restriction again. Switching to an allowed app restores the normal workspace. Windows recovery controls still work, and you can still quit Grindset on purpose. Grindset does not kill or suspend app processes.
+- **Websites:** the paired Chrome or Edge extension applies rules by host. Clients that share a host, such as PWAs, may need a website rule instead of an executable rule.
+- **Android:** background tracking is opt-in and runs as a visible foreground service. Blocking is optional. It reads the foreground package from Usage Access, not the screen contents, and covers a restricted app with Display over other apps. A blocked app can show for about a second before the block screen appears.
+- **Earned time:** five focused minutes earn one minute, and the balance resets at midnight. Every app or site in a rule that blocks something opens only while you have earned minutes, even when the rule's own allowance has time left. Time in those apps on any device counts the earned minutes down, and the rule's limit still applies on top. Rules that only track stay open. A 15-minute break lifts limits, schedules and Lock hours, but those apps still open only while earned minutes last. An AI pass opens its app or site even at zero minutes. Time during an AI pass never counts against earned minutes on any device of the account, but it still counts toward the rule's daily limit. While such a rule exists, the minutes left show on the Focus page next to the minutes earned today. They also show in the title of the Android tracking notification, in the Windows tray tooltip and on the browser extension's toolbar badge.
+- There is no override. A block lasts until its focus session, schedule or day ends. An offline device can use up a shared budget before its confirmed records sync.
 
-For existing activities created before Windows coverage was added, **Add desktop coverage** opens a reviewable edit. Sources, budgets and schedules are never silently broadened.
+Activities created before Grindset supported Windows have an **Add desktop coverage** button. It opens an edit for you to review. Grindset never widens sources, budgets or schedules without asking.
 
 ## Guides
 
@@ -56,19 +56,19 @@ For existing activities created before Windows coverage was added, **Add desktop
 - [Data controls](docs/data-controls.md) · [Shared sync](docs/shared-sync.md)
 - [Packaging and update compatibility](docs/packaging.md) · [App updates](docs/app-updates.md)
 
-## Reliability and privacy boundaries
+## Reliability and privacy limits
 
-Automated builds/tests are not device-level certification. Controlled Windows checks cover restriction presentation, Alt-Tab return, overrides and scheduled blocking without a timer. Physical Android/OEM background recovery, comprehensive native-client/multi-monitor behavior and visible Windows notification delivery remain separate checks. OS permissions, notification settings, force-stop, quitting or uninstalling can stop a consumer app. A successful notification request does not prove visible delivery.
+Automated builds and tests do not certify behavior on real devices. Controlled Windows checks cover the restriction screen, returning with Alt-Tab and scheduled blocking without a timer. Other checks are still separate: background recovery on physical Android phones from different makers, native clients and multiple monitors in full, and whether Windows notifications actually appear. OS permissions, notification settings, force-stop, quitting or uninstalling can all stop a consumer app. A notification request that succeeds does not prove the notification appeared.
 
-See [Windows acceptance](docs/windows-app-blocking.md), [Android evidence](docs/android-runtime.md) and [completion-alert evidence](docs/completion-alerts.md). The Windows installer is not trust-certificate signed; never disable security software to run it. Stable Android release APKs retain the owner signing key; short-lived CI debug APKs do not provide that update guarantee.
+See [Windows acceptance](docs/windows-app-blocking.md), [Android evidence](docs/android-runtime.md) and [completion alert evidence](docs/completion-alerts.md). No trusted certificate signs the Windows installer. Never turn off security software to run it. Stable Android release APKs keep the owner's signing key. Short-lived CI debug APKs do not, so they cannot update a release install.
 
-Cloud usage contains app/domain identifiers and timestamps, never full URLs, window titles, screenshots, keystrokes or executable paths. App selection reads static executable metadata, not window contents; installation paths are not saved as rule identifiers. Android automatic app-data backup is disabled. Exports are explicit and private. Local history stays bound to its first cloud account; export/reset before switching accounts. See [data controls](docs/data-controls.md).
+Cloud usage holds app and domain identifiers and timestamps. It never holds full URLs, window titles, screenshots, keystrokes or executable paths. App selection reads static metadata from the executable, not window contents, and rules never store installation paths as identifiers. Automatic Android app data backup is off. You start every export yourself, and exports stay private. Local history stays tied to the first cloud account it synced with, so export or reset before you switch accounts. See [data controls](docs/data-controls.md).
 
 ## Development
 
-Use Flutter stable satisfying [pubspec.yaml](pubspec.yaml). Checked-in UI goldens use Flutter **3.47.9 / Dart 3.13.7**.
+Use a stable Flutter release that satisfies [pubspec.yaml](pubspec.yaml). The checked-in UI goldens use Flutter **3.47.9** with Dart **3.13.7**.
 
-On Linux, `flutter test` also builds the tray package's native library, which needs a C++ compiler, `pkg-config` and the GTK 3, X11 and Xi development packages (Debian and Ubuntu: `pkg-config libgtk-3-dev libx11-dev libxi-dev`).
+On Linux, `flutter test` also builds the tray package's native library. That needs a C++ compiler, `pkg-config` and the GTK 3, X11 and Xi development packages. On Debian and Ubuntu, install `pkg-config libgtk-3-dev libx11-dev libxi-dev`.
 
 ```sh
 flutter pub get
@@ -77,16 +77,16 @@ flutter test
 node --test extension/*.test.js test/site/*.test.mjs
 ```
 
-Windows builds require Windows-side Flutter, Visual Studio's Desktop development with C++ workload and Developer Mode for plugin symlinks. Linux Flutter cannot build the Windows executable. Android builds require the Java/Android SDK toolchain for the environment running Flutter. The compatible win32 5.x/plugin dependency family is intentional; upgrade it together and revalidate native behavior.
+Windows builds need Flutter on Windows, the Visual Studio workload Desktop development with C++, and Developer Mode for plugin symlinks. Flutter on Linux cannot build the Windows executable. Android builds need the Java and Android SDK toolchain wherever Flutter runs. The project pins win32 5.x and the plugins that depend on it on purpose. Upgrade them together and test native behavior again.
 
-For isolated native tests, use `--data-dir=<owned-test-folder> --local-only --no-alerts`. These avoid the normal journal, cloud/auth storage and OS alert requests; they do not weaken Windows security or change sign-in startup. Never test resets against a personal installation.
+For isolated native tests, run with `--data-dir=<owned-test-folder> --local-only --no-alerts`. These flags skip the normal journal, cloud and auth storage, and OS alert requests. They do not weaken Windows security or change how sign-in starts. Never test a reset against a personal installation.
 
 ### Optional Supabase setup
 
-Apply [migrations](supabase/migrations/) in filename order for a new project. For the existing deployment, consult [deployment history](docs/supabase-deployment.md) rather than replaying migrations blindly. Copy `config.example.json` to ignored `config.local.json` and supply only the project URL and **public publishable/anon key**, never a service-role key. Run with `--dart-define-from-file=config.local.json`. Email-confirmation delivery/redirect configuration belongs to the hosted project; see [deployment guidance](docs/supabase-deployment.md).
+For a new project, apply the [migrations](supabase/migrations/) in filename order. For the existing deployment, read the [deployment history](docs/supabase-deployment.md) before you replay any migration. Copy `config.example.json` to `config.local.json`, which git ignores. Fill in only the project URL and the **public publishable or anon key**, never a service-role key. Run with `--dart-define-from-file=config.local.json`. The hosted project owns email confirmation delivery and its redirect settings. See the [deployment guidance](docs/supabase-deployment.md).
 
-[GitHub Actions](.github/workflows/verify.yml) checks Flutter, extension/site behavior, real PostgreSQL migrations/RLS and native builds. Widget/OS-channel mocks do not prove physical delivery or background reliability. Review regenerated goldens before accepting them. Detailed feature evidence and remaining checks live in the linked guides and release notes, not in fabricated live-device data.
+[GitHub Actions](.github/workflows/verify.yml) checks Flutter, the extension and site behavior, migrations and RLS on a real PostgreSQL, and native builds. Widget tests and OS channel mocks do not prove that notifications appear or that background work stays reliable. Review regenerated goldens before you accept them. The linked guides and release notes hold the detailed evidence for each feature and the checks still open. They contain no made-up device data.
 
 ## Licensing
 
-Inter is bundled under its [SIL Open Font License](assets/fonts/OFL.txt). Symbols use the licensed Flutter Cupertino Icons package, not a proprietary Apple font. App source remains private; the [public distribution repository](https://github.com/danarrigo/grindset-releases) contains the website, feed and release assets only.
+Grindset bundles Inter under its [SIL Open Font License](assets/fonts/OFL.txt). Symbols come from the licensed Flutter Cupertino Icons package, not a proprietary Apple font. The app source is private. The [public distribution repository](https://github.com/danarrigo/grindset-releases) holds only the website, the update feed and release assets.
