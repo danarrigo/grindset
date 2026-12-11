@@ -129,6 +129,7 @@ class FocusScreen extends StatelessWidget {
     this.shut,
     this.today,
     this.earned,
+    this.onEarned,
   });
 
   final Duration remaining;
@@ -165,6 +166,9 @@ class FocusScreen extends StatelessWidget {
 
   /// The earned minutes, as in "12 min left · 16 earned today".
   final String? earned;
+
+  /// Explains earned time.
+  final VoidCallback? onEarned;
 
   String get _clock {
     final seconds = (remaining.inMicroseconds / Duration.microsecondsPerSecond)
@@ -355,6 +359,7 @@ class FocusScreen extends StatelessWidget {
                                   heading: 'Earned',
                                   text: earned!,
                                   palette: p,
+                                  onTap: onEarned,
                                 ),
                                 SizedBox(height: today != null ? 8 : 14),
                               ],
@@ -460,24 +465,49 @@ class _Fact extends StatelessWidget {
     required this.heading,
     required this.text,
     required this.palette,
+    this.onTap,
   });
   final String heading;
   final String text;
   final FocusPalette palette;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Text.rich(
-    TextSpan(
-      children: [
-        TextSpan(
-          text: '$heading  ',
-          style: TextStyle(color: palette.ink, fontWeight: FontWeight.w600),
-        ),
-        TextSpan(text: text),
-      ],
-    ),
-    style: TextStyle(color: palette.muted, fontSize: 15),
-  );
+  Widget build(BuildContext context) {
+    final fact = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$heading  ',
+            style: TextStyle(color: palette.ink, fontWeight: FontWeight.w600),
+          ),
+          TextSpan(text: text),
+          if (onTap != null)
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Icon(
+                  Icons.info_outline,
+                  size: 16,
+                  color: palette.muted,
+                ),
+              ),
+            ),
+        ],
+      ),
+      style: TextStyle(color: palette.muted, fontSize: 15),
+    );
+    if (onTap == null) return fact;
+    return Semantics(
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: fact,
+      ),
+    );
+  }
 }
 
 class _DurationChip extends StatelessWidget {

@@ -24,8 +24,12 @@ class RuleEditor extends StatefulWidget {
     this.labelFor,
     this.loadInstalledApps,
     this.recentUse = const [],
+    this.earnedTime = true,
   }) : assert(rule == null || preset == null);
   final Set<String> sources;
+
+  /// Whether blocking rules' apps also need minutes earned by focusing.
+  final bool earnedTime;
   final ActivityRule? rule;
   final RulePreset? preset;
   final String timezone;
@@ -487,8 +491,8 @@ class _RuleEditorState extends State<RuleEditor> {
         ? parts.single
         : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
     return (
-      '$name ${_name.text.trim().isEmpty ? 'are' : 'is'} blocked $joined. '
-          'It opens only on time you earned by focusing.',
+      '$name ${_name.text.trim().isEmpty ? 'are' : 'is'} blocked $joined.'
+          '${widget.earnedTime ? ' It opens only on time you earned by focusing. You can turn this off in Settings.' : ''}',
       false,
     );
   }

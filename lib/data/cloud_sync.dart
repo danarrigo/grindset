@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/activity.dart';
+import '../core/earned_balance.dart';
 import 'local_store.dart';
 import 'shared_state.dart';
 
@@ -118,6 +119,7 @@ class CloudSync extends ChangeNotifier {
       final user = event.session?.user.id;
       if (visibleUser != user) {
         visibleUser = user;
+        if (user != null) removed = false;
         devices = [];
         _weekFetchedAt = null;
         conflicts = [];
@@ -180,7 +182,7 @@ class CloudSync extends ChangeNotifier {
       }
       _checkActive(user.id);
       await store.saveSetting('cloud_owner', user.id);
-      await client
+      final registered = await client
           .from('devices')
           .upsert({
             'user_id': user.id,
@@ -188,8 +190,16 @@ class CloudSync extends ChangeNotifier {
             'label': '$platform device',
             'platform': platform,
           }, onConflict: 'user_id,id')
+          .select()
           .timeout(_requestTimeout);
+      if (registered.any(
+        (row) => row['id'] == deviceId && row['revoked_at'] != null,
+      )) {
+        await _removedHere();
+        return;
+      }
       await _synchronizeShared(user.id, deviceId);
+      await _synchronizeEarnedTime(user.id);
       final zone = tz.getLocation(await store.setting('timezone') ?? 'UTC');
       final canonicalDay = accountDay(DateTime.now().toUtc(), zone).$1;
       final fetchWeek =
@@ -256,7 +266,10 @@ class CloudSync extends ChangeNotifier {
       final completed = DateTime.now().toUtc();
       if (fetchWeek) _weekFetchedAt = completed;
       await store.saveSetting('last_usage_sync', completed.toIso8601String());
-      devices = confirmedDevices;
+      devices = [
+        for (final device in confirmedDevices)
+          if (device['revoked_at'] == null) device,
+      ];
       lastSync = completed;
     } catch (error) {
       lastError = error.toString();
@@ -265,6 +278,73 @@ class CloudSync extends ChangeNotifier {
       _busy = false;
       _changed();
     }
+  }
+
+  /// Set when another device removed this one from the account.
+  bool removed = false;
+
+  Future<void> _removedHere() async {
+    removed = true;
+    devices = [];
+    await client.auth.signOut(scope: SignOutScope.local);
+  }
+
+  /// Removes another device from the account: it is signed out and can no
+  /// longer sync. What it already recorded stays.
+  Future<void> revokeDevice(String deviceId) async {
+    final user = client.auth.currentUser;
+    if (user == null) throw StateError('Sign in before removing a device.');
+    await client
+        .rpc('revoke_device', params: {'p_device_id': deviceId})
+        .timeout(_requestTimeout);
+    _checkActive(user.id);
+    devices = [
+      for (final device in devices)
+        if (device['id'] != deviceId) device,
+    ];
+    _changed();
+  }
+
+  /// Sends a change made here, then takes the account's setting. Before
+  /// this device first syncs it, a choice made here loses to the account's.
+  Future<void> _synchronizeEarnedTime(String owner) async {
+    _checkActive(owner);
+    final rows = await client
+        .from('earned_time')
+        .select()
+        .eq('user_id', owner)
+        .timeout(_requestTimeout);
+    _checkActive(owner);
+    final joined = await store.setting('earned_time_synced') == 'true';
+    final pending = await store.setting('earned_time_pending') == 'true';
+    final local = await store.setting('earned_time');
+    final upload = pending && local != null && (joined || rows.isEmpty);
+    if (upload) {
+      final value = decodeEarnedTime(local);
+      await client
+          .from('earned_time')
+          .upsert({
+            'user_id': owner,
+            'enabled': value.enabled,
+            'focus_minutes': value.focusMinutes,
+          }, onConflict: 'user_id')
+          .timeout(_requestTimeout);
+      _checkActive(owner);
+    }
+    // A change made here meanwhile stays pending for the next sync.
+    if (await store.setting('earned_time') != local) return;
+    final row = rows.firstOrNull;
+    if (!upload && row?['enabled'] is bool && row?['focus_minutes'] is int) {
+      await store.saveSetting(
+        'earned_time',
+        encodeEarnedTime((
+          enabled: row!['enabled'] as bool,
+          focusMinutes: row['focus_minutes'] as int,
+        )),
+      );
+    }
+    await store.saveSetting('earned_time_pending', 'false');
+    await store.saveSetting('earned_time_synced', 'true');
   }
 
   Future<void> _uploadPasses(String owner) async {

@@ -254,8 +254,10 @@ class _CloudPanelState extends State<CloudPanel> {
             'Sync isn\'t available in this build. Everything still works on this device.',
           ),
         ] else if (user == null) ...[
-          const Text(
-            'Sign in on each device to share rules, the focus timer and usage between them.',
+          Text(
+            cloud.removed
+                ? 'This device was removed from your account on another device. Sign in again to sync it.'
+                : 'Sign in on each device to share rules, the focus timer and usage between them.',
           ),
           const SizedBox(height: 16),
           TextField(

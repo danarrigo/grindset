@@ -1,5 +1,12 @@
 # Agent notes for Grindset
 
+## Releasing
+
+- A push to `main` releases when its `pubspec.yaml` version has no release on `danarrigo/grindset-releases` yet. `tool/release_plan.sh` decides this; the `publish` job in `.github/workflows/verify.yml` does it.
+- Merging alone releases nothing if the version is already out. To release, bump the version in `pubspec.yaml`, `extension/manifest.json` and `site/latest.json`, and add `docs/releases/v<version>.md`. Commit it as `chore: release <version>`.
+- A release publishes the Windows installer and the sideload APK to grindset-releases, and uploads the Play bundle to the closed testing track.
+- New Supabase migrations must be applied to the hosted project before a release that needs them.
+
 ## Android memory
 
 - Gradle builds are capped at 1.5 GB of heap (`org.gradle.jvmargs=-Xmx1536m` in `android/gradle.properties`) and at two parallel workers (`org.gradle.workers.max=2`).

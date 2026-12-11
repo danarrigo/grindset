@@ -85,6 +85,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/focus_hours.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/strict_mode.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/ai_passes.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/earned_time.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/revoke_device.sql
 
   android:
     runs-on: ubuntu-latest

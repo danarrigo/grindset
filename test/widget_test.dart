@@ -836,7 +836,7 @@ void main() {
     expect(find.textContaining('android:'), findsNothing);
     expect(
       find.text(
-        'YouTube is blocked while you focus and after 30 min a day. It opens only on time you earned by focusing.',
+        'YouTube is blocked while you focus and after 30 min a day. It opens only on time you earned by focusing. You can turn this off in Settings.',
       ),
       findsOneWidget,
     );
@@ -850,7 +850,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'YouTube is blocked while you focus and after 45 min a day. It opens only on time you earned by focusing.',
+        'YouTube is blocked while you focus and after 45 min a day. It opens only on time you earned by focusing. You can turn this off in Settings.',
       ),
       findsOneWidget,
     );
