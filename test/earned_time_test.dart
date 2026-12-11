@@ -317,4 +317,65 @@ void main() {
     now = now.add(const Duration(minutes: 10));
     expect(c.earnedBalance!.left, 2);
   });
+
+  // Source: "the earning stuff here its just added here right no like setting
+  // for it".
+  test('turned off, rule apps follow only their own limits', () async {
+    await c.setEarnedTime(enabled: false, focusMinutes: 5);
+    expect(c.earnedBalance, isNull);
+    expect(c.restrictionForSource('web:youtube.com'), isNull);
+    await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    // Video does not block while focusing, so nothing shuts it now.
+    expect(c.restrictionForSource('web:youtube.com'), isNull);
+    await use('web:youtube.com', 8 * 60, 60);
+    expect(c.restrictionForSource('web:youtube.com'), 'Daily budget reached');
+  });
+
+  // Source: "user should be able to pick with custom number they choose".
+  test('a custom rate earns one minute per that much focus', () async {
+    await c.setEarnedTime(enabled: true, focusMinutes: 10);
+    focused(50);
+    expect(c.earnedLeft, 5);
+    expect(c.earnedBalance!.line, '5 min left · 5 earned today');
+    await c.setEarnedTime(enabled: true, focusMinutes: 1);
+    expect(c.earnedLeft, 50);
+    expect(
+      () => c.setEarnedTime(enabled: true, focusMinutes: 0),
+      throwsArgumentError,
+    );
+    expect(
+      () => c.setEarnedTime(enabled: true, focusMinutes: 121),
+      throwsArgumentError,
+    );
+  });
+
+  test('the setting survives a restart', () async {
+    await c.setEarnedTime(enabled: false, focusMinutes: 12);
+    final again = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(again.dispose);
+    await again.initialize(poll: false);
+    expect(again.earnedTimeEnabled, isFalse);
+    expect(again.focusPerEarnedMinute, 12);
+  });
+
+  test('strict mode allows earning slower but not turning it off', () async {
+    await c.setStrictMode(true);
+    await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    await c.setEarnedTime(enabled: true, focusMinutes: 10);
+    expect(c.focusPerEarnedMinute, 10);
+    await expectLater(
+      c.setEarnedTime(enabled: true, focusMinutes: 5),
+      throwsA(isA<StrictModeLocked>()),
+    );
+    await expectLater(
+      c.setEarnedTime(enabled: false, focusMinutes: 10),
+      throwsA(isA<StrictModeLocked>()),
+    );
+    expect(c.earnedTimeEnabled, isTrue);
+    expect(c.focusPerEarnedMinute, 10);
+  });
 }

@@ -490,6 +490,7 @@ class _HomeState extends State<_Home> {
           rule: rule,
           preset: preset,
           timezone: c.location.name,
+          earnedTime: c.earnedTimeEnabled,
           loadWindowsApps: c.tracker.isWindows ? WindowsApps.list : null,
           browseWindowsApp: c.tracker.isWindows ? WindowsApps.browse : null,
           labelFor: (source) => c.appDetails[source]?.label,
@@ -956,7 +957,7 @@ class _HomeState extends State<_Home> {
     final notices = [
       if (c.onBreak)
         FocusNotice(
-          'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. Rule apps open only while earned time lasts. Tap to block again.',
+          'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. ${c.earnedTimeEnabled ? 'Rule apps open only while earned time lasts. ' : ''}Tap to block again.',
           onTap: () => _run(c.endBreak),
           warning: false,
         ),
@@ -1089,6 +1090,7 @@ class _HomeState extends State<_Home> {
           : '${durationLabel(focused)} focused · $sessionsToday '
                 '${sessionsToday == 1 ? 'session' : 'sessions'}',
       earned: c.earnedBalance?.line,
+      onEarned: _explainEarned,
       status: finished
           ? (active.phase == SessionPhase.focus ? 'Focus done' : 'Break over')
           : null,
@@ -1879,9 +1881,26 @@ class _HomeState extends State<_Home> {
                   subtitle: Text(
                     'Last contacted: ${_contactTime(device['last_seen_at'] as String?)}\nMay have unsynced activity.',
                   ),
-                  trailing: Text(
-                    durationLabel(c.deviceUsage(device['id'] as String)),
-                    style: Theme.of(context).textTheme.bodyMedium,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        durationLabel(c.deviceUsage(device['id'] as String)),
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                      PopupMenuButton<String>(
+                        key: ValueKey('device-menu-${device['id']}'),
+                        tooltip: 'Device options',
+                        enabled: !_busy,
+                        onSelected: (_) => _revokeDevice(device),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'remove',
+                            child: Text('Remove from account'),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1895,6 +1914,32 @@ class _HomeState extends State<_Home> {
           ),
       ],
     );
+  }
+
+  Future<void> _revokeDevice(Map<String, dynamic> device) async {
+    final cloud = widget.cloud;
+    if (cloud == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove ${device['label']}?'),
+        content: const Text(
+          'It is signed out and stops syncing. Its recorded usage stays and still counts toward today's limits. Sign in on it again to add it back.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _run(() => cloud.revokeDevice(device['id'] as String));
   }
 
   String _contactTime(String? value) {
@@ -2023,6 +2068,30 @@ class _HomeState extends State<_Home> {
                 onChanged: _busy || c.strictLock != null
                     ? null
                     : (value) => _run(() => c.setStrictMode(value)),
+              ),
+              _switchRow(
+                'Earned time',
+                c.earnedTimeEnabled
+                    ? 'Apps in your blocking rules open only on minutes you earn by focusing: every ${c.focusPerEarnedMinute} focused min ${c.focusPerEarnedMinute == 1 ? 'earns' : 'earn'} 1 min. Resets at midnight. On all your devices.'
+                    : 'Off. Apps in your rules follow only their own limits and times. On all your devices.',
+                value: c.earnedTimeEnabled,
+                onChanged: _busy
+                    ? null
+                    : (value) => _run(
+                        () => c.setEarnedTime(
+                          enabled: value,
+                          focusMinutes: c.focusPerEarnedMinute,
+                        ),
+                      ),
+                action: c.earnedTimeEnabled
+                    ? TextButton(
+                        key: const ValueKey('earned-rate'),
+                        onPressed: _busy ? null : _chooseEarnedRate,
+                        child: Text(
+                          'Change rate · ${c.focusPerEarnedMinute} min',
+                        ),
+                      )
+                    : null,
               ),
               _settingRow(
                 'Pause before unlocking',
@@ -2202,6 +2271,76 @@ class _HomeState extends State<_Home> {
     if (!await widget.openLink(url)) {
       throw 'Could not open your browser. Open $url';
     }
+  }
+
+  Future<void> _explainEarned() async {
+    final rate = c.focusPerEarnedMinute;
+    final settings = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('How earned time works'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final (title, text) in [
+                (
+                  'Earn by focusing',
+                  'Every $rate focused min ${rate == 1 ? 'earns' : 'earn'} 1 min. Unused minutes reset at midnight.',
+                ),
+                (
+                  'Spend in your rule apps',
+                  'Apps and sites in a rule that blocks something open only while you have minutes left. Time in them on any of your devices uses them up. The rule's own limit still applies.',
+                ),
+                (
+                  'Breaks',
+                  'A 15-minute break lifts limits and Lock hours, but rule apps still need earned minutes.',
+                ),
+                (
+                  'Asking AI',
+                  'If you really need a blocked app, explain why on its block screen. Time the AI gives is free.',
+                ),
+              ]) ...[
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(text),
+                const SizedBox(height: 12),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Change in Settings'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+    if (settings == true && mounted) setState(() => _page = 4);
+  }
+
+  Future<void> _chooseEarnedRate() async {
+    final minutes = await showDialog<int>(
+      context: context,
+      builder: (_) => DurationDialog(
+        initialMinutes: c.focusPerEarnedMinute,
+        title: 'Earned time rate',
+        label: 'Focused minutes to earn 1 minute',
+        max: AppController.maxFocusPerEarnedMinute,
+        action: 'Save',
+      ),
+    );
+    if (minutes == null || !mounted) return;
+    await _run(() => c.setEarnedTime(enabled: true, focusMinutes: minutes));
   }
 
   /// A titled group of settings, one row each, with lines between them.

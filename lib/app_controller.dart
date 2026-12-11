@@ -384,8 +384,14 @@ class AppController extends ChangeNotifier {
     requestForegroundCheck();
   }
 
-  /// Focused minutes that earn one minute in a blocked app.
-  static const focusPerEarnedMinute = 5;
+  /// Whether apps in blocking rules open only on minutes earned by
+  /// focusing. Shared by all of the account's devices.
+  bool earnedTimeEnabled = true;
+
+  /// Focused minutes that earn one minute in a blocked app. Shared too.
+  int focusPerEarnedMinute = defaultFocusPerEarnedMinute;
+  static const defaultFocusPerEarnedMinute = 5;
+  static const maxFocusPerEarnedMinute = 120;
 
   /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
   /// focused, counting only time already focused.
@@ -407,7 +413,7 @@ class AppController extends ChangeNotifier {
 
   /// The earned minutes to show, or null while no rule blocks anything and
   /// so nothing needs them.
-  EarnedBalance? get earnedBalance => _gatingRules.isEmpty
+  EarnedBalance? get earnedBalance => !earnedTimeEnabled || _gatingRules.isEmpty
       ? null
       : EarnedBalance(
           left: earnedLeft,
@@ -873,6 +879,7 @@ class AppController extends ChangeNotifier {
     focusHours = await _loadFocusHours();
     focusHoursSaved = await _loadFocusHoursSaved();
     strictMode = await store.setting('strict_mode') == 'true';
+    await _loadEarnedTime();
     await _loadUnlocks();
     _lastAndroidImport = DateTime.tryParse(
       await store.setting('android_imported_until') ?? '',
@@ -974,6 +981,7 @@ class AppController extends ChangeNotifier {
       focusHours = await _loadFocusHours();
       focusHoursSaved = await _loadFocusHoursSaved();
       strictMode = await store.setting('strict_mode') == 'true';
+      await _loadEarnedTime();
       final active = await store.setting('active_session');
       session = active == null
           ? null
@@ -1423,6 +1431,47 @@ class AppController extends ChangeNotifier {
     onSharedChange?.call();
   }
 
+  Future<void> _loadEarnedTime() async {
+    final saved = decodeEarnedTime(await store.setting('earned_time'));
+    earnedTimeEnabled = saved.enabled;
+    focusPerEarnedMinute = saved.focusMinutes;
+    _earnedLeftCache = null;
+  }
+
+  /// Turns earned time on or off, or changes how many focused minutes earn
+  /// one, here and on the account's other devices. Turning it off or
+  /// earning faster loosens blocking, so strict mode may refuse.
+  Future<void> setEarnedTime({
+    required bool enabled,
+    required int focusMinutes,
+  }) async {
+    if (_resetting) throw StateError('Device reset is in progress.');
+    if (focusMinutes < 1 || focusMinutes > maxFocusPerEarnedMinute) {
+      throw ArgumentError(
+        'Choose 1 to $maxFocusPerEarnedMinute focused minutes.',
+      );
+    }
+    if (earnedTimeEnabled &&
+        (!enabled || focusMinutes < focusPerEarnedMinute)) {
+      requireUnlocked(
+        enabled ? 'earn time faster' : 'turn off earned time',
+      );
+    }
+    await store.transaction(() async {
+      await store.saveSetting(
+        'earned_time',
+        encodeEarnedTime((enabled: enabled, focusMinutes: focusMinutes)),
+      );
+      await store.saveSetting('earned_time_pending', 'true');
+    });
+    earnedTimeEnabled = enabled;
+    focusPerEarnedMinute = focusMinutes;
+    _earnedLeftCache = null;
+    _changed();
+    onSharedChange?.call();
+    requestForegroundCheck();
+  }
+
   Future<void> setTimezone(String value) async {
     tz.getLocation(value);
     requireUnlocked('change the timezone');
@@ -1868,6 +1917,7 @@ class AppController extends ChangeNotifier {
     }
     // The rule is the ceiling; earned time is a second budget under it.
     if (reason == null &&
+        earnedTimeEnabled &&
         _gatingRules.any(
           (r) => r.sources.any((c) => matchesSource(c, source)),
         ) &&
@@ -1878,8 +1928,7 @@ class AppController extends ChangeNotifier {
   }
 
   /// Why a blocking rule's app is shut while the rule itself allows it.
-  static const noEarnedTime =
-      'No earned time left. Every 5 focused minutes earn 1.';
+  static const noEarnedTime = 'No earned time left. Focus to earn more.';
 
   void _checkBlock(String source, {bool entered = false}) {
     final reason = restrictionForSource(source);

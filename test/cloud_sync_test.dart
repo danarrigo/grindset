@@ -35,6 +35,8 @@ class _CloudServer {
   final unlockRequests = <Map<String, dynamic>>[];
   final downloadedSince = <String>[];
   bool failUploads = false;
+  Map<String, dynamic>? earnedTime;
+  final revoked = <String>{};
   Completer<void>? uploadGate;
   Completer<void>? uploadArrived;
 
@@ -184,13 +186,37 @@ class _CloudServer {
             'label': 'Android device',
             'platform': 'Android',
             'last_seen_at': '2026-11-10T10:00:00Z',
+            'revoked_at': revoked.contains('phone')
+                ? '2026-11-10T10:00:00Z'
+                : null,
           },
         ];
+      } else if (path == '/rest/v1/devices' && request.method == 'POST') {
+        final decoded = jsonDecode(body);
+        response = [
+          for (final row in decoded is List ? decoded : [decoded])
+            {
+              ...Map<String, dynamic>.from(row as Map),
+              'revoked_at': revoked.contains(row['id'])
+                  ? '2026-11-10T10:00:00Z'
+                  : null,
+            },
+        ];
+      } else if (path == '/rest/v1/rpc/revoke_device') {
+        revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
+        request.response.statusCode = 204;
+      } else if (path == '/rest/v1/earned_time' && request.method == 'POST') {
+        final decoded = jsonDecode(body);
+        earnedTime = Map<String, dynamic>.from(
+          (decoded is List ? decoded.single : decoded) as Map,
+        );
+      } else if (path == '/rest/v1/earned_time') {
+        response = [?earnedTime];
       } else if (path == '/functions/v1/unlock-check') {
         unlockRequests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
         request.response.statusCode = unlockStatus;
         response = unlockResponse;
-      } else if (path != '/rest/v1/devices') {
+      } else {
         request.response.statusCode = 404;
         response = {'message': 'Unexpected request: $path'};
       }
@@ -843,4 +869,84 @@ void main() {
       expect(sync.lastError, contains('different account'));
     },
   );
+
+  test('earned time follows the account, and a device joining with its own '
+      'choice takes the account's', () async {
+    final clock = since.add(const Duration(hours: 10));
+    final desktop = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => clock,
+    );
+    await desktop.initialize(poll: false);
+    final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    addTearDown(
+      () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+    );
+    final phoneStore = LocalStore.memory();
+    final phone = AppController(
+      store: phoneStore,
+      tracker: NativeTracker(),
+      clock: () => clock,
+    );
+    final phoneSync = CloudSync(client: client, store: phoneStore);
+    addTearDown(() async {
+      desktop.dispose();
+      phone.dispose();
+      await phoneSync.close();
+      await phoneStore.close();
+    });
+    await desktop.setEarnedTime(enabled: true, focusMinutes: 10);
+    await sync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    expect(server.earnedTime, containsPair('focus_minutes', 10));
+    await phone.initialize(poll: false);
+    // Chosen before this phone signed in: the account's choice wins.
+    await phone.setEarnedTime(enabled: false, focusMinutes: 3);
+    await phoneSync.synchronize(
+      deviceId: phone.deviceId,
+      platform: 'Android',
+      since: since,
+    );
+    await phone.reloadSharedState();
+    expect(phone.earnedTimeEnabled, isTrue);
+    expect(phone.focusPerEarnedMinute, 10);
+    // Changed after joining, it reaches the desktop.
+    await phone.setEarnedTime(enabled: false, focusMinutes: 10);
+    await phoneSync.synchronize(
+      deviceId: phone.deviceId,
+      platform: 'Android',
+      since: since,
+    );
+    await sync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    await desktop.reloadSharedState();
+    expect(desktop.earnedTimeEnabled, isFalse);
+    expect(desktop.focusPerEarnedMinute, 10);
+  });
+
+  // Source: "for the devices there should be option to like revoke".
+  test('removing another device hides it, and the removed device signs out '
+      'on its next sync', () async {
+    await sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since);
+    expect(sync.devices.map((d) => d['id']), ['phone']);
+    await sync.revokeDevice('phone');
+    expect(server.revoked, {'phone'});
+    expect(sync.devices, isEmpty);
+    await sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since);
+    expect(sync.devices, isEmpty, reason: 'a removed device stays hidden');
+    final uploadsBefore = server.uploads;
+    await store.putUsage(interval('from-phone', device: 'phone'));
+    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    expect(sync.removed, isTrue);
+    expect(client.auth.currentUser, isNull);
+    expect(server.uploads, uploadsBefore, reason: 'nothing more is uploaded');
+  });
 }

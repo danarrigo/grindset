@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Today's earned minutes, in the words each place that shows them uses.
 class EarnedBalance {
   const EarnedBalance({
@@ -28,3 +30,35 @@ class EarnedBalance {
   String get tooltip =>
       'Grindset - ${left > 0 ? '$left min of earned time left' : 'no earned time left'}';
 }
+
+/// The account's earned time setting.
+typedef EarnedTime = ({bool enabled, int focusMinutes});
+
+const EarnedTime defaultEarnedTime = (enabled: true, focusMinutes: 5);
+
+/// Reads a saved setting, falling back to the default when missing or
+/// invalid.
+EarnedTime decodeEarnedTime(String? value) {
+  if (value == null) return defaultEarnedTime;
+  try {
+    final json = jsonDecode(value);
+    if (json is Map &&
+        json['enabled'] is bool &&
+        json['focus_minutes'] is int &&
+        (json['focus_minutes'] as int) >= 1 &&
+        (json['focus_minutes'] as int) <= 120) {
+      return (
+        enabled: json['enabled'] as bool,
+        focusMinutes: json['focus_minutes'] as int,
+      );
+    }
+  } on FormatException {
+    // Falls through to the default.
+  }
+  return defaultEarnedTime;
+}
+
+String encodeEarnedTime(EarnedTime value) => jsonEncode({
+  'enabled': value.enabled,
+  'focus_minutes': value.focusMinutes,
+});

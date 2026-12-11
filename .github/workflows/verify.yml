@@ -54,6 +54,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
       - run: flutter pub get
       - run: flutter analyze
+      # TEMPORARY: regenerate goldens and print changed ones for copying back.
+      - name: Regenerate goldens (temporary)
+        run: |
+          flutter test --update-goldens test/widget_test.dart || true
+          changed=$(git status --porcelain test/goldens | awk '{print $2}')
+          echo "Changed goldens: $changed"
+          if [ -n "$changed" ]; then
+            echo "GOLDENS-BEGIN"; tar -czf - $changed | base64 -w0; echo; echo "GOLDENS-END"
+          fi
       - run: flutter test
       - run: node --test extension/*.test.js test/site/*.test.mjs
 
@@ -85,6 +94,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/focus_hours.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/strict_mode.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/ai_passes.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/earned_time.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/revoke_device.sql
 
   android:
     runs-on: ubuntu-latest

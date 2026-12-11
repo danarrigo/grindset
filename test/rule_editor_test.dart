@@ -337,4 +337,27 @@ void main() {
     await tap(tester, 'Save rule');
     expect(saved!.name, 'Scrolling');
   });
+
+  testWidgets('the summary mentions earned time only while it is on', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      RuleEditor(sources: const {}, rule: existing()),
+      (_) {},
+    );
+    expect(
+      find.textContaining('It opens only on time you earned by focusing'),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.byType(RuleEditor))).pop();
+    await tester.pumpAndSettle();
+    await open(
+      tester,
+      RuleEditor(sources: const {}, rule: existing(), earnedTime: false),
+      (_) {},
+    );
+    expect(find.textContaining('earned'), findsNothing);
+    expect(find.textContaining('Distractions is blocked'), findsOneWidget);
+  });
 }
