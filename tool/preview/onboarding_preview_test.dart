@@ -51,6 +51,12 @@ void main() {
     ('desktop', const Size(1280, 800), () => _Win() as NativeTracker),
   ]) {
     testWidgets('render $name', (tester) async {
+      for (final ch in [NativeTracker.channel, NativeTracker.windowsChannel]) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          ch,
+          (call) async => null,
+        );
+      }
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = size;
       addTearDown(tester.view.reset);
@@ -72,7 +78,7 @@ void main() {
           child: GrindsetApp(controller: c),
         ),
       );
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
       for (var i = 0; i < 4; i++) {
         await expectLater(
           find.byKey(const ValueKey('s')),
@@ -82,10 +88,10 @@ void main() {
         if (i == 3 || next.evaluate().isEmpty) break;
         if (i == 1) {
           await tester.tap(find.text('YouTube').first);
-          await tester.pumpAndSettle();
+          await tester.pump(const Duration(seconds: 1));
         }
         await tester.tap(next);
-        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 1));
       }
     });
   }
