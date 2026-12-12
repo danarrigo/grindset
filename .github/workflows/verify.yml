@@ -233,10 +233,34 @@ jobs:
           PY
           cp -r extension "$RUNNER_TEMP/grindset-browser-extension"
           (cd "$RUNNER_TEMP" && zip -qr "$out/grindset-$VERSION-browser-extension.zip" grindset-browser-extension)
-          cd "$out"
+      - name: Sign the Firefox extension
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          set -euo pipefail
+          xpi="$RUNNER_TEMP/release/grindset-$VERSION-firefox.xpi"
+          # AMO signs a version only once, so a rerun reuses the published copy.
+          if gh release download "v$VERSION" --repo "$RELEASES_REPOSITORY" -p "grindset-$VERSION-firefox.xpi" -O "$xpi" 2>/dev/null; then
+            echo "Reusing the signed xpi from v$VERSION."
+            exit 0
+          fi
+          signed="$RUNNER_TEMP/firefox-signed"
+          npx -y web-ext@10.8.0 sign --channel unlisted --source-dir extension --artifacts-dir "$signed" \
+            --ignore-files '*.test.js' package.json --approval-timeout 1800000
+          files=("$signed"/*.xpi)
+          if [ "${#files[@]}" -ne 1 ] || [ ! -f "${files[0]}" ]; then
+            echo '::error::AMO did not return exactly one signed xpi.'
+            exit 1
+          fi
+          mv "${files[0]}" "$xpi"
+      - name: Write the checksums
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
           sha256sum "grindset-$VERSION-android-arm64.apk" android-signing-certificate.txt \
             "grindset-$VERSION-windows-x64-setup.exe" "grindset-$VERSION-windows-x64-portable.zip" \
-            "grindset-$VERSION-browser-extension.zip" > SHA256SUMS.txt
+            "grindset-$VERSION-browser-extension.zip" "grindset-$VERSION-firefox.xpi" > SHA256SUMS.txt
           cat SHA256SUMS.txt
       - name: Check the APK keeps the published signing certificate
         run: |
@@ -269,6 +293,8 @@ jobs:
           set -euo pipefail
           git clone -q --depth 1 "https://x-access-token:$RELEASES_TOKEN@github.com/$RELEASES_REPOSITORY" "$RUNNER_TEMP/site"
           cp -r site/. "$RUNNER_TEMP/site/"
+          mkdir -p "$RUNNER_TEMP/site/firefox"
+          node tool/firefox_updates.mjs "$VERSION" > "$RUNNER_TEMP/site/firefox/updates.json"
           cd "$RUNNER_TEMP/site"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
