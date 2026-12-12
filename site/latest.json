@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.33",
-  "notes": "A clearer first launch: onboarding uses a two-column layout on Windows, picking apps fits on one screen, and the welcome preview now looks like the real Focus page."
+  "version": "1.6.34",
+  "notes": "The Firefox extension now comes signed by Mozilla and updates itself, and the last traces of the old name Lockin are gone. On Android, the website APK installs as a new app: sign in, then uninstall the old one."
 }
