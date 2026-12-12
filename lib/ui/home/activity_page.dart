@@ -1,0 +1,262 @@
+part of '../../app.dart';
+
+extension _ActivityPage on _HomeState {
+  Widget _activity() {
+    final remote =
+        widget.cloud?.devices.where((d) => d['id'] != c.deviceId).toList() ??
+        [];
+    // A device that left the account falls back to all devices.
+    if (_activityDevice != null &&
+        _activityDevice != c.deviceId &&
+        !remote.any((d) => d['id'] == _activityDevice)) {
+      _activityDevice = null;
+    }
+    final device = remote.isEmpty ? c.deviceId : _activityDevice;
+    final deviceName = device == null
+        ? 'all devices'
+        : device == c.deviceId
+        ? 'this device'
+        : remote.firstWhere((d) => d['id'] == device)['label'] as String;
+    final header = <Widget>[
+      _heading(
+        'Activity',
+        subtitle: _weeklyInsights
+            ? 'This week on $deviceName'
+            : 'Today on $deviceName',
+      ),
+      Wrap(
+        spacing: 8,
+        children: [
+          ChoiceChip(
+            label: const Text('Today'),
+            selected: !_weeklyInsights,
+            onSelected: (_) => _update(() => _weeklyInsights = false),
+          ),
+          ChoiceChip(
+            label: const Text('Weekly insights'),
+            selected: _weeklyInsights,
+            onSelected: (_) => _update(() => _weeklyInsights = true),
+          ),
+        ],
+      ),
+      if (remote.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (id, label) in [
+              (null, 'All devices'),
+              (c.deviceId, 'This device'),
+              for (final d in remote)
+                (
+                  d['id'] as String,
+                  (d['label'] as String).replaceFirst(RegExp(r' device$'), ''),
+                ),
+            ])
+              ChoiceChip(
+                key: ValueKey('activity-device-${id ?? 'all'}'),
+                label: Text(label),
+                selected: _activityDevice == id,
+                onSelected: (_) => _update(() => _activityDevice = id),
+              ),
+          ],
+        ),
+      ],
+      const SizedBox(height: 20),
+    ];
+    if (_weeklyInsights) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...header,
+          WeeklyInsightsPanel(
+            controller: c,
+            deviceId: device,
+            allDevices: device == null,
+            deviceName: deviceName,
+          ),
+        ],
+      );
+    }
+    final from = accountDay(c.now, c.location).$1;
+    final shown = c.usage.where((i) => device == null || i.deviceId == device);
+    // Across devices, an app and its website (YouTube and youtube.com) are one
+    // row, counted once while both are open.
+    final groups = <String, Set<String>>{};
+    for (final i in shown) {
+      final key = device == null
+          ? serviceFor(i.source)?.name ?? i.source
+          : i.source;
+      (groups[key] ??= {}).add(i.source);
+    }
+    final totals =
+        [
+            for (final MapEntry(:key, value: sources) in groups.entries)
+              (
+                source: sources.first,
+                sources: sources,
+                name: sources.length > 1 ? key : null,
+                used: combinedUsage(
+                  shown.where((i) => sources.contains(i.source)),
+                  from: from,
+                  until: c.now,
+                ),
+              ),
+          ].where((t) => t.used > Duration.zero).toList()
+          ..sort((a, b) => b.used.compareTo(a.used));
+    c.requestAppDetails(groups.values.expand((s) => s).toSet());
+    final longest = totals.isEmpty ? Duration.zero : totals.first.used;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ...header,
+        Row(
+          children: [
+            for (final (i, (label, value)) in [
+              ('Screen time', combinedUsage(shown, from: from, until: c.now)),
+              ('Focused', c.focusedToday),
+            ].indexed) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(
+                child: _Section(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        durationLabel(value),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 12),
+        // Unlock reasons are kept on the device they were given on.
+        if (c.unlocksToday.isNotEmpty &&
+            (device == null || device == c.deviceId))
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              key: const ValueKey('unlocks-today'),
+              'Unlocked ${c.unlocksToday.length == 1 ? 'once' : '${c.unlocksToday.length} times'} today: '
+              '${c.unlocksToday.reversed.map((u) => u.reason).join(', ')}',
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+          ),
+        if (totals.isEmpty)
+          _empty(
+            'No activity yet',
+            'Enable tracking to see time spent in foreground apps.',
+          ),
+        for (final item in totals)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Row(
+              children: [
+                SourceIcon(
+                  controller: c,
+                  sources: item.sources.toList(),
+                  name: item.name ?? displayName(c, item.source),
+                  size: 36,
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              item.name ?? displayName(c, item.source),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodyLarge,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Text(
+                            durationLabel(item.used),
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: longest == Duration.zero
+                              ? 0
+                              : item.used.inSeconds / longest.inSeconds,
+                          minHeight: 4,
+                          backgroundColor: colors.surfaceContainerHighest,
+                          color: colors.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (c.rules
+                        .where(
+                          (rule) => rule.sources.any(
+                            (source) => item.sources.any(
+                              (s) => matchesSource(source, s),
+                            ),
+                          ),
+                        )
+                        .firstOrNull
+                    case final rule?)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Tooltip(
+                      message: 'Edit ${rule.name}',
+                      child: TextButton(
+                        style: _HomeState._rowAction,
+                        onPressed: () => _editRule(rule: rule),
+                        child: const Text('Edit'),
+                      ),
+                    ),
+                  )
+                else
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Tooltip(
+                      message: 'Limit ${displayName(c, item.source)}',
+                      child: TextButton(
+                        style: _HomeState._rowAction,
+                        onPressed: () => _editRule(
+                          preset: RulePreset(
+                            serviceFor(item.source)?.name ??
+                                displayName(c, item.source),
+                            {
+                              ...?serviceFor(item.source)?.sources,
+                              ...item.sources,
+                            },
+                          ),
+                        ),
+                        child: const Text('Limit'),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
