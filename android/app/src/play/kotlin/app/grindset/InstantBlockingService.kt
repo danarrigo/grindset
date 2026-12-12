@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent

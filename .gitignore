@@ -6,7 +6,6 @@ android/key.properties
 *.keystore
 *.p12
 *.pfx
-lockin-export-*.json
 grindset-export-*.json
 *.sqlite
 *.sqlite-shm

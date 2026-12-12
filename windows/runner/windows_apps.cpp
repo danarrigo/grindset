@@ -181,7 +181,7 @@ std::optional<std::vector<uint8_t>> IconPng(const std::wstring& path) {
 
 bool IsProtectedWindowsApp(const std::wstring& executable) {
   static const wchar_t* names[] = {
-    L"lockin.exe", L"explorer.exe", L"taskmgr.exe", L"dwm.exe", L"csrss.exe",
+    L"grindset.exe", L"explorer.exe", L"taskmgr.exe", L"dwm.exe", L"csrss.exe",
     L"winlogon.exe", L"logonui.exe", L"lockapp.exe", L"credentialuibroker.exe",
     L"consent.exe", L"systemsettings.exe", L"applicationframehost.exe",
     L"startmenuexperiencehost.exe", L"shellexperiencehost.exe", L"searchhost.exe",

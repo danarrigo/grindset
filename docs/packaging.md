@@ -15,10 +15,10 @@ flutter build windows --release
 The packaging script needs Inno Setup 6.4 or newer and the Visual C++ redistributable files that come with Visual Studio. It bundles the CRT next to the app, then creates `build/installers/grindset-<version>-windows-x64-setup.exe`.
 
 - Installs for the current user under `%LOCALAPPDATA%\Programs\Grindset`, without admin rights.
-- The installer ID stays `app.lockin.lockin`. It adds a Start menu shortcut, an optional desktop shortcut and the notification AppUserModelID.
+- The installer ID and AppUserModelID are `app.grindset`, and the executable is `grindset.exe`. It adds a Start menu shortcut and an optional desktop shortcut.
 - The installer does not turn on start at sign-in. The app's tracking opt-in controls it.
 - An update closes the installed app and replaces its executable and assets. The journal and auth storage live in the normal application support folder, outside the install folder, so updates keep them. Existing installations keep their old install folder. New installations use Grindset.
-- Some names keep the old Lockin identity on purpose: the Android package ID, the Windows installer and AppUserModelID, the startup registry key, the executable `lockin.exe`, the Dart package, the Windows resource identity, and the storage and export schema identifiers. The Windows resource identity decides where application support and auth data live, so renaming it for branding would leave existing data behind. The visible labels for the app, tray, notifications, shortcuts, extension and installer say Grindset. Old acceptance records and local SDK and signing paths keep their original names.
+- Grindset was called Lockin. Installing over a Lockin install (installer ID `app.lockin.lockin`) closes `lockin.exe`, uninstalls it silently and keeps its start-with-Windows choice under the name `Grindset`. On first launch the app moves its data from `%APPDATA%\app.lockin\lockin` to `%APPDATA%\Grindset\Grindset`, which the Windows resource's company and product names decide, and renames `lockin.sqlite` to `grindset.sqlite`. Old acceptance records and the signing key alias keep their original names.
 - Uninstalling keeps app data. To clear local data and sign out, use Settings > Reset this device first. Uninstalling removes the startup entry only when it points at this installation.
 - The installer is **unsigned**, so SmartScreen and trust warnings can appear. No publisher certificate has been bought or set up.
 

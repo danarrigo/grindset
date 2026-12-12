@@ -4,7 +4,7 @@ Grindset is a local-first focus and activity tracker for **Windows and Android**
 
 **[Download the latest release](https://github.com/danarrigo/grindset-releases/releases/latest)** · [Release notes](docs/releases/) · [Public website](https://danarrigo.github.io/grindset-releases/)
 
-Grindset is personal-use software. It is not a tamper-proof lock, and no physical device has certified it as a blocker. The Android and Windows app IDs, local storage names and signing keys still use the former name Lockin, so updates keep existing data.
+Grindset is personal-use software. It is not a tamper-proof lock, and no physical device has certified it as a blocker. Grindset was called Lockin. On first launch it moves data saved under that name.
 
 ![Desktop Rules workspace, rendered from the real app by widget tests](test/goldens/desktop-rules.png)
 

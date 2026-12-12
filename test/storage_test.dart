@@ -48,7 +48,7 @@ void main() {
       await store.exportTo(file, exportedAt: DateTime.utc(2026, 11, 11));
       final text = await file.readAsString();
       final archive = jsonDecode(text) as Map<String, dynamic>;
-      expect(archive['format'], 'lockin-export');
+      expect(archive['format'], 'grindset-export');
       expect(archive['version'], 1);
       expect(archive['exported_at'], '2026-11-11T00:00:00.000Z');
       expect(archive['settings'], {'timezone': 'Asia/Tokyo'});
@@ -68,7 +68,7 @@ void main() {
       'grindset-reset-test-',
     );
     addTearDown(() => directory.delete(recursive: true));
-    final file = File('${directory.path}/lockin.sqlite');
+    final file = File('${directory.path}/grindset.sqlite');
     final store = LocalStore.file(file);
     await store.saveSetting('cloud_owner', 'old-owner');
     await store.saveSetting('browser_pair_token', 'old-pairing');
@@ -100,7 +100,7 @@ void main() {
       'grindset-migration-',
     );
     addTearDown(() => directory.delete(recursive: true));
-    final file = File('${directory.path}/lockin.sqlite');
+    final file = File('${directory.path}/grindset.sqlite');
     final old = sqlite3.open(file.path);
     old.execute(
       'CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)',
@@ -141,7 +141,7 @@ void main() {
     () async {
       final directory = await Directory.systemTemp.createTemp('grindset-test-');
       addTearDown(() => directory.delete(recursive: true));
-      final file = File('${directory.path}/lockin.sqlite');
+      final file = File('${directory.path}/grindset.sqlite');
       final first = LocalStore.file(file);
       try {
         await first.saveSetting('timezone', 'America/New_York');

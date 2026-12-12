@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.Manifest
 import android.app.Activity
@@ -55,7 +55,7 @@ object TrackingRuntime {
     }
 
     private fun preferences(context: Context) =
-        context.getSharedPreferences("lockin_runtime", Context.MODE_PRIVATE)
+        RuntimePreferences.get(context)
 
     fun enabled(context: Context): Boolean = preferences(context).getBoolean("enabled", false)
 

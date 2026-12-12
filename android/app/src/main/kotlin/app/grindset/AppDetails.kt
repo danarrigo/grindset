@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.content.Context
 import android.content.pm.PackageManager

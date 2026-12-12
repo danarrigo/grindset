@@ -17,6 +17,7 @@ import 'core/activity.dart';
 import 'data/cloud_sync.dart';
 import 'data/device_auth_storage.dart';
 import 'data/device_data.dart';
+import 'data/legacy_names.dart';
 import 'data/local_store.dart';
 import 'platform/app_links.dart';
 import 'platform/app_updates.dart';
@@ -44,10 +45,11 @@ Future<void> main(List<String> args) async {
     final directory = customDirectory == null
         ? await getApplicationSupportDirectory()
         : Directory(customDirectory);
+    if (customDirectory == null && Platform.isWindows) {
+      await moveLegacyWindowsData(directory);
+    }
     await directory.create(recursive: true);
-    final store = LocalStore.file(
-      File(p.join(directory.path, 'lockin.sqlite')),
-    );
+    final store = LocalStore.file(await databaseFile(directory));
     final controller = AppController(
       store: store,
       tracker: NativeTracker(),

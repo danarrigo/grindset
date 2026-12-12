@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.app.Activity
 import android.content.Context
