@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.34",
-  "notes": "The Firefox extension now comes signed by Mozilla and updates itself, and the last traces of the old name Lockin are gone. On Android, the website APK installs as a new app: sign in, then uninstall the old one."
+  "version": "1.6.35",
+  "notes": "The Firefox extension is now on addons.mozilla.org and updates from there. Copies installed from the 1.6.34 download move over by themselves."
 }
