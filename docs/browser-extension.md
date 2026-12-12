@@ -1,16 +1,16 @@
 # Windows browser integration
 
-The unpacked Manifest V3 extension in `extension/` works with Chrome and Edge on Windows. It needs the Windows app running and explicit consent to tracking. It is not published, and no store has reviewed it.
+The unpacked Manifest V3 extension in `extension/` works with Chrome and Edge on Windows. It needs the Windows app running and explicit consent to tracking. It is not listed in any store. Each release also publishes a copy signed by Mozilla for Firefox.
 
 ## Firefox and Zen
 
 The same extension runs in browsers based on Firefox: Firefox 128 or newer, Zen, LibreWolf, Floorp and Waterfox. Its manifest names a service worker for Chrome and a module background script for Firefox, and each browser uses its own. A browser based on Firefox reports itself as `firefox`. Its heartbeat counts while any of these browsers' executables is in front, because the extension cannot tell them apart. The app accepts `moz-extension://<uuid>` origins as well as Chrome and Edge extension IDs.
 
-Release builds of Firefox, and Zen, install only extensions Mozilla has signed. Zip the files of the extension folder at the root and upload them to addons.mozilla.org as a self-distributed add-on, the "On your own" option. Mozilla signs it without listing it and returns an `.xpi` to install. An unsigned copy can only be loaded temporarily from `about:debugging`, until the browser restarts. Firefox grants access to sites when asked, so pairing asks for it first.
+Release builds of Firefox, and Zen, install only extensions Mozilla has signed. The release job signs the extension on addons.mozilla.org as an unlisted add-on with `web-ext sign`, using the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets, and attaches `grindset-<version>-firefox.xpi` to the release. Mozilla signs a version only once, so a rerun reuses the published `.xpi`. Installed copies check `https://grindset.now/firefox/updates.json`, which the release job writes, and update themselves. An unsigned copy can only be loaded temporarily from `about:debugging`, until the browser restarts. Firefox grants access to sites when asked, so pairing asks for it first.
 
 ## Pairing
 
-1. Open `chrome://extensions` or `edge://extensions`, turn on Developer Mode and load the repository's `extension/` folder.
+1. Open `chrome://extensions` or `edge://extensions`, turn on Developer Mode and load the repository's `extension/` folder. In Firefox or Zen, open the release's `grindset-<version>-firefox.xpi` and confirm the install.
 2. In Grindset Settings, select **Pair browser extension**.
 3. Open the extension's options and enter the six-digit code. The code expires after five minutes and allows five wrong attempts. If you use both Chrome and Edge, pair each one.
 4. Turn on tracking in Grindset. Add website sources such as `web:youtube.com` in Rules. A host rule includes its subdomains. Do not enter a full URL, a path or a wildcard.

@@ -4,7 +4,7 @@
 
 - A push to `main` releases when its `pubspec.yaml` version has no release on `danarrigo/grindset-releases` yet. `tool/release_plan.sh` decides this; the `publish` job in `.github/workflows/verify.yml` does it.
 - Merging alone releases nothing if the version is already out. To release, bump the version in `pubspec.yaml`, `extension/manifest.json` and `site/latest.json`, and add `docs/releases/v<version>.md`. Commit it as `chore: release <version>`.
-- A release publishes the Windows installer and the sideload APK to grindset-releases, and uploads the Play bundle to the closed testing track.
+- A release publishes the Windows installer, the sideload APK and the Mozilla-signed Firefox `.xpi` to grindset-releases, writes `firefox/updates.json` on the site, and uploads the Play bundle to the closed testing track. Signing needs the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets.
 - New Supabase migrations must be applied to the hosted project before a release that needs them.
 
 ## Android memory
