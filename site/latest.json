@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.32",
-  "notes": "Earned time now has a setting: turn it off or choose how many focused minutes earn one. You can also remove another device from your account."
+  "version": "1.6.33",
+  "notes": "A clearer first launch: onboarding uses a two-column layout on Windows, picking apps fits on one screen, and the welcome preview now looks like the real Focus page."
 }
