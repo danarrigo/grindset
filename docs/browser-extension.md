@@ -1,12 +1,12 @@
 # Windows browser integration
 
-The unpacked Manifest V3 extension in `extension/` works with Chrome and Edge on Windows. It needs the Windows app running and explicit consent to tracking. It is not listed in any store. Each release also publishes a copy signed by Mozilla for Firefox.
+The unpacked Manifest V3 extension in `extension/` works with Chrome and Edge on Windows. It needs the Windows app running and explicit consent to tracking. For Firefox, each release publishes it on addons.mozilla.org as [Grindset for Windows](https://addons.mozilla.org/en-US/firefox/addon/grindset-for-windows/).
 
 ## Firefox and Zen
 
 The same extension runs in browsers based on Firefox: Firefox 128 or newer, Zen, LibreWolf, Floorp and Waterfox. Its manifest names a service worker for Chrome and a module background script for Firefox, and each browser uses its own. A browser based on Firefox reports itself as `firefox`. Its heartbeat counts while any of these browsers' executables is in front, because the extension cannot tell them apart. The app accepts `moz-extension://<uuid>` origins as well as Chrome and Edge extension IDs.
 
-Release builds of Firefox, and Zen, install only extensions Mozilla has signed. The release job signs the extension on addons.mozilla.org as an unlisted add-on with `web-ext sign`, using the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets, and attaches `grindset-<version>-firefox.xpi` to the release. Mozilla signs a version only once, so a rerun reuses the published `.xpi`. Installed copies check `https://grindset.now/firefox/updates.json`, which the release job writes, and update themselves. An unsigned copy can only be loaded temporarily from `about:debugging`, until the browser restarts. Firefox grants access to sites when asked, so pairing asks for it first.
+Release builds of Firefox, and Zen, install only extensions Mozilla has signed. The release job submits each version to the add-on's AMO listing with `web-ext sign --channel listed`, using the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets. It waits up to 30 minutes for approval and attaches the signed `grindset-<version>-firefox.xpi` to the release. Mozilla signs a version only once, so a rerun reuses the published `.xpi`. If approval takes longer, a rerun cannot submit the version again: download the signed file from the Developer Hub and attach it to the release by hand. Installed copies update through AMO. The manifest has no `update_url`, because AMO refuses listed versions that set one. 1.6.34, the only unlisted release, still checks `https://grindset.now/firefox/updates.json`, which the release job keeps writing so those copies move to the listed version. An unsigned copy can only be loaded temporarily from `about:debugging`, until the browser restarts. Firefox grants access to sites when asked, so pairing asks for it first.
 
 ## Pairing
 

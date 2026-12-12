@@ -246,7 +246,7 @@ jobs:
             exit 0
           fi
           signed="$RUNNER_TEMP/firefox-signed"
-          npx -y web-ext@10.8.0 sign --channel unlisted --source-dir extension --artifacts-dir "$signed" \
+          npx -y web-ext@10.8.0 sign --channel listed --source-dir extension --artifacts-dir "$signed" \
             --ignore-files '*.test.js' package.json --approval-timeout 1800000
           files=("$signed"/*.xpi)
           if [ "${#files[@]}" -ne 1 ] || [ ! -f "${files[0]}" ]; then

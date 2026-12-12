@@ -6,8 +6,8 @@ import { firefoxUpdates, xpiName } from "../../tool/firefox_updates.mjs";
 
 const manifest = JSON.parse(readFileSync(new URL("../../extension/manifest.json", import.meta.url), "utf8"));
 
-test("the extension polls the update feed the site publishes", () => {
-  assert.equal(manifest.browser_specific_settings.gecko.update_url, "https://grindset.now/firefox/updates.json");
+test("the extension leaves updates to AMO, which refuses listed versions with an update_url", () => {
+  assert.equal(manifest.browser_specific_settings.gecko.update_url, undefined);
 });
 
 test("the update feed points at the signed xpi on the release", () => {
