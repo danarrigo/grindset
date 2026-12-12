@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../core/rule_presets.dart';
 import '../core/service_catalog.dart';
+import 'focus_screen.dart';
 import 'source_label.dart';
 import 'tracking_health_panel.dart';
 
@@ -731,14 +732,18 @@ class _AppPick extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 6),
-              Text(
-                preset.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? colors.onSurface : colors.onSurfaceVariant,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  preset.name,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
@@ -749,8 +754,8 @@ class _AppPick extends StatelessWidget {
   }
 }
 
-/// What Grindset does, shown rather than told: a focus timer with the
-/// apps it keeps shut. Always dark, like the block screen.
+/// What Grindset does, shown rather than told: a small Focus page with the
+/// apps it keeps shut.
 class _Preview extends StatelessWidget {
   const _Preview({required this.controller, required this.apps});
   final AppController controller;
@@ -758,33 +763,68 @@ class _Preview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const ink = Color(0xFFF5F5F7);
+    final p = FocusPalette.of(context);
     return ExcludeSemantics(
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF111113),
+          color: p.background,
           borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
         ),
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+        padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Focus',
-              style: TextStyle(color: Color(0xFFB1B1B7), fontSize: 14),
-            ),
-            const Text(
-              '24:13',
-              style: TextStyle(
-                color: ink,
-                fontSize: 76,
-                fontWeight: FontWeight.w200,
-                letterSpacing: -3,
-                height: 1.15,
-                fontFeatures: [FontFeature.tabularFigures()],
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '24:13',
+                style: TextStyle(
+                  color: p.clock,
+                  fontSize: 76,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -3,
+                  height: 1.1,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 10,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 600, child: ColoredBox(color: p.startInk)),
+                  const SizedBox(width: 3),
+                  Expanded(flex: 400, child: ColoredBox(color: p.stop)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'Focus session',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  'ends 10:25 AM',
+                  style: TextStyle(color: p.muted, fontSize: 15),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
             for (final app in apps)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -800,14 +840,10 @@ class _Preview extends StatelessWidget {
                     Expanded(
                       child: Text(
                         app.name,
-                        style: const TextStyle(color: ink, fontSize: 15),
+                        style: TextStyle(color: p.ink, fontSize: 15),
                       ),
                     ),
-                    const Icon(
-                      Icons.lock_rounded,
-                      color: Color(0xFF30D158),
-                      size: 18,
-                    ),
+                    Icon(Icons.lock_rounded, color: p.startInk, size: 18),
                   ],
                 ),
               ),
