@@ -172,7 +172,7 @@ jobs:
       - run: flutter build windows --release --dart-define-from-file="$env:RUNNER_TEMP/grindset-client-config.json"
       - name: Verify native startup and close-to-tray behavior
         shell: pwsh
-        run: ./test/native/windows_startup_test.ps1 -ExecutablePath ./build/windows/x64/runner/Release/lockin.exe
+        run: ./test/native/windows_startup_test.ps1 -ExecutablePath ./build/windows/x64/runner/Release/grindset.exe
       - name: Build per-user Windows installer
         shell: pwsh
         run: |

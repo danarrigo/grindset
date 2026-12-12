@@ -38,8 +38,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
     await windowManager.ensureInitialized();
     if (manageStartup) {
       _startup.setup(
-        // Keep the existing registry identity to avoid duplicate startup entries.
-        appName: 'Lockin',
+        appName: 'Grindset',
         appPath: Platform.resolvedExecutable,
         args: ['--background'],
       );

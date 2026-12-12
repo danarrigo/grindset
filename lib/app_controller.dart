@@ -1625,7 +1625,7 @@ class AppController extends ChangeNotifier {
                 restrictWindowsApp != null &&
                 await _closeBlockedSite(current)) {
               current = null;
-            } else if (current.source != 'windows:lockin.exe' &&
+            } else if (current.source != 'windows:grindset.exe' &&
                 restrictWindowsApp != null) {
               final reason = restrictionForSource(current.source);
               if (reason == null) {
@@ -1659,7 +1659,7 @@ class AppController extends ChangeNotifier {
             }
           }
           final observed = now;
-          if (current == null || current.source == 'windows:lockin.exe') {
+          if (current == null || current.source == 'windows:grindset.exe') {
             _openInterval = null;
           } else {
             final previous = _previousObservation;

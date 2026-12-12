@@ -25,7 +25,7 @@ class CompletionAlerts {
             android: AndroidInitializationSettings('ic_notification'),
             windows: WindowsInitializationSettings(
               appName: 'Grindset',
-              appUserModelId: 'app.lockin.lockin',
+              appUserModelId: 'app.grindset',
               guid: 'e92ecb75-223b-4d5b-9f98-75b0f301c656',
             ),
           ),
@@ -87,7 +87,7 @@ class CompletionAlerts {
       payload: '$_updatePayload$version',
       notificationDetails: NotificationDetails(
         android: const AndroidNotificationDetails(
-          'lockin_update',
+          'grindset_update',
           'App updates',
           channelDescription: 'When a newer version of Grindset is out.',
           actions: [
@@ -152,7 +152,7 @@ class CompletionAlerts {
           : '${warnings.length} activities have used at least 80% of their daily budgets. Open Grindset Rules for remaining time.',
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
-          'lockin_budget',
+          'grindset_budget',
           'Budget warnings',
           channelDescription:
               'Optional warnings before a daily activity limit.',
@@ -177,7 +177,7 @@ class CompletionAlerts {
       body: 'For $minutes min. Then it is blocked again.',
       notificationDetails: NotificationDetails(
         android: AndroidNotificationDetails(
-          'lockin_pass',
+          'grindset_pass',
           'Time from AI',
           channelDescription: 'How long an app the AI opened stays open before it is blocked again.',
           importance: Importance.low,
@@ -265,7 +265,7 @@ class CompletionAlerts {
         scheduledDate: tz.TZDateTime.from(alarmEnd, tz.UTC),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
-            'lockin_completion',
+            'grindset_completion',
             'Session completion',
             channelDescription: 'An alert when your manually started focus or break timer finishes.',
             importance: Importance.high,

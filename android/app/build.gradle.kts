@@ -23,7 +23,7 @@ if (gradle.startParameter.taskNames.any { it.contains("release", ignoreCase = tr
 }
 
 android {
-    namespace = "app.lockin.lockin"
+    namespace = "app.grindset"
     compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
@@ -34,8 +34,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "app.lockin.lockin"
+        applicationId = "app.grindset"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -53,12 +52,14 @@ android {
     // name one: flutter run --flavor sideload.
     flavorDimensions += "store"
     productFlavors {
-        create("sideload") { dimension = "store" }
+        create("sideload") {
+            dimension = "store"
+            applicationId = "app.grindset.sideload"
+        }
         // A separate listing on Google Play: Play re-signs it, so it could
         // never update the website APK anyway.
         create("play") {
             dimension = "store"
-            applicationId = "app.grindset"
         }
     }
 

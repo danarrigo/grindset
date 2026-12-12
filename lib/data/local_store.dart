@@ -286,7 +286,7 @@ void _writeArchive(
       }
     }
     final header = jsonEncode({
-      'format': 'lockin-export',
+      'format': 'grindset-export',
       'version': 1,
       'schema_version': data.schema,
       'exported_at': data.exportedAt,

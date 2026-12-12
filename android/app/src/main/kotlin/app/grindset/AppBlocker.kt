@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.app.KeyguardManager
 import android.app.usage.UsageEvents
@@ -87,7 +87,7 @@ object AppBlocker {
     }
 
     private fun prefs(context: Context) =
-        context.getSharedPreferences("lockin_runtime", Context.MODE_PRIVATE)
+        RuntimePreferences.get(context)
 
     /**
      * Periods when a restriction screen covered an app, as (package, start, end).

@@ -5,7 +5,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
-$executable = Join-Path $build 'lockin.exe'
+$executable = Join-Path $build 'grindset.exe'
 if (-not (Test-Path -LiteralPath $executable)) { throw 'Build the complete Flutter Windows release first.' }
 if (-not (Test-Path -LiteralPath $Compiler)) { throw 'Install Inno Setup 6.4 or newer, or pass -Compiler.' }
 

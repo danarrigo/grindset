@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.app.AppOpsManager
 import android.app.KeyguardManager

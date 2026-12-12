@@ -339,7 +339,7 @@ void main() {
   ) async {
     final directory = Directory.systemTemp.createTempSync('grindset-focus-');
     addTearDown(() => directory.delete(recursive: true));
-    final file = File('${directory.path}/lockin.sqlite');
+    final file = File('${directory.path}/grindset.sqlite');
     var now = DateTime.utc(2026, 11, 10, 10);
     viewport(tester, const Size(400, 560));
     // Drift starts its isolate in the factory, so construction needs real time too.

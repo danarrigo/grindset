@@ -8,11 +8,11 @@ $uninstaller = Join-Path $installed 'unins000.exe'
 try {
     $setup = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installed + '"')) -PassThru -Wait
     if ($setup.ExitCode -ne 0) { throw "Installer failed: $($setup.ExitCode)" }
-    $registration = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.lockin.lockin_is1'
+    $registration = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\app.grindset_is1'
     if ($registration.DisplayName -ne 'Grindset' -or $registration.Publisher -ne 'Grindset') {
         throw "Installed app registration has name '$($registration.DisplayName)' and publisher '$($registration.Publisher)', expected Grindset for both."
     }
-    $executable = Join-Path $installed 'lockin.exe'
+    $executable = Join-Path $installed 'grindset.exe'
     if (-not (Test-Path -LiteralPath $executable)) { throw 'Installer did not install Grindset.' }
     & (Join-Path $PSScriptRoot 'windows_startup_test.ps1') -ExecutablePath $executable
     Write-Output 'PASS: the installed application loads and passes native startup checks.'

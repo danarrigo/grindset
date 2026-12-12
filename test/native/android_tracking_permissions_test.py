@@ -19,7 +19,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("adb")
 parser.add_argument("--serial", required=True, help="ADB serial of the dedicated Lockin_Test_API_36_1 fixture")
 args = parser.parse_args()
-PACKAGE = "app.lockin.lockin"
+PACKAGE = "app.grindset.sideload"
 SERIAL = args.serial
 root = pathlib.Path(tempfile.mkdtemp(prefix="grindset-android-permissions-"))
 
@@ -31,14 +31,14 @@ def adb(*arguments):
 
 
 def preferences():
-    value = adb("exec-out", "run-as", PACKAGE, "dd", "if=shared_prefs/lockin_runtime.xml", "status=none")
+    value = adb("exec-out", "run-as", PACKAGE, "dd", "if=shared_prefs/grindset_runtime.xml", "status=none")
     return {entry.attrib["name"]: entry.attrib.get("value", entry.text) for entry in ET.fromstring(value)}
 
 
 def foreground():
     services = adb("shell", "dumpsys", "activity", "services")
     record = re.search(
-        r"ServiceRecord\{[^\n]*app\.lockin\.lockin/\.TrackingService[^\n]*\n(.*?)(?=\n  \* ServiceRecord|\Z)",
+        r"ServiceRecord\{[^\n]*app\.grindset\.sideload/app\.grindset\.TrackingService[^\n]*\n(.*?)(?=\n  \* ServiceRecord|\Z)",
         services,
         re.S,
     )
@@ -49,15 +49,15 @@ def snapshot(label):
     directory = root / label
     directory.mkdir()
     for suffix in ["", "-wal"]:
-        target = directory / ("lockin.sqlite" + suffix)
+        target = directory / ("grindset.sqlite" + suffix)
         with target.open("wb") as output:
             result = subprocess.run(
-                [args.adb, "-s", SERIAL, "exec-out", "run-as", PACKAGE, "dd", "if=files/lockin.sqlite" + suffix, "status=none"],
+                [args.adb, "-s", SERIAL, "exec-out", "run-as", PACKAGE, "dd", "if=files/grindset.sqlite" + suffix, "status=none"],
                 stdout=output, stderr=subprocess.DEVNULL, timeout=20,
             )
         if result.returncode:
             target.unlink(missing_ok=True)
-    return directory / "lockin.sqlite"
+    return directory / "grindset.sqlite"
 
 
 def checkpoint(database):
@@ -84,7 +84,7 @@ def set_tracking_channel(enabled):
     # UiAutomation is used only on Settings, never to inspect a blocking overlay.
     adb("shell", "am", "start", "-a", "android.settings.CHANNEL_NOTIFICATION_SETTINGS",
         "--es", "android.provider.extra.APP_PACKAGE", PACKAGE,
-        "--es", "android.provider.extra.CHANNEL_ID", "lockin_tracking")
+        "--es", "android.provider.extra.CHANNEL_ID", "grindset_tracking")
     for _ in range(5):
         adb("shell", "uiautomator", "dump", "/data/local/tmp/grindset-channel.xml")
         tree = ET.fromstring(adb("exec-out", "cat", "/data/local/tmp/grindset-channel.xml"))

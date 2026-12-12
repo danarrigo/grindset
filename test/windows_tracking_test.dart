@@ -152,7 +152,7 @@ void main() {
       };
       await sample();
       expect(interruptions, 1);
-      tracker.source = 'windows:lockin.exe';
+      tracker.source = 'windows:grindset.exe';
       await sample();
       tracker.source = 'windows:discord.exe';
       await sample();
@@ -187,7 +187,7 @@ void main() {
     expect(enforcement, 2);
     expect(controller.blockedSource, 'windows:discord.exe');
     expect(controller.deviceUsage(controller.deviceId), Duration.zero);
-    tracker.source = 'windows:lockin.exe';
+    tracker.source = 'windows:grindset.exe';
     await controller.refresh();
     expect(controller.blockedSource, 'windows:discord.exe');
   });

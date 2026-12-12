@@ -1,4 +1,4 @@
-package app.lockin.lockin
+package app.grindset
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -95,7 +95,7 @@ class TrackingService : Service() {
     }
 
     companion object {
-        const val CHANNEL = "lockin_tracking"
+        const val CHANNEL = "grindset_tracking"
         private const val NOTIFICATION_ID = 4301
         private const val STOP = "app.grindset.STOP_TRACKING"
 
