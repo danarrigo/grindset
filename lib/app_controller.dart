@@ -633,21 +633,6 @@ class AppController extends ChangeNotifier {
   int? get focusHoursEnd =>
       focusHours.where((w) => w.contains(now, location)).firstOrNull?.endMinute;
 
-  /// Time left until the current Focus hours end, or null outside them.
-  Duration? get focusHoursLeft {
-    final end = focusHoursEnd;
-    if (end == null) return null;
-    final local = tz.TZDateTime.from(now, location);
-    var until = tz.TZDateTime(
-      location,
-      local.year,
-      local.month,
-      local.day,
-    ).add(Duration(minutes: end));
-    if (!until.isAfter(local)) until = until.add(const Duration(days: 1));
-    return until.difference(local);
-  }
-
   /// Minute of the day Focus hours next start today, or null if not today.
   int? get focusHoursNextStart {
     final local = tz.TZDateTime.from(now, location);
