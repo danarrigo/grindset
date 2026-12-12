@@ -1258,7 +1258,10 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('screen'),
-          child: GrindsetApp(controller: controller, themeMode: ThemeMode.light),
+          child: GrindsetApp(
+            controller: controller,
+            themeMode: ThemeMode.light,
+          ),
         ),
       );
       await tester.pumpAndSettle();
@@ -1606,6 +1609,40 @@ void main() {
       );
     },
   );
+
+  testWidgets('onboarding uses a two-column card in wide windows', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    controller.onboarded = false;
+    viewport(tester, const Size(1280, 800));
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: const ValueKey('onboarding-screen'),
+        child: GrindsetApp(controller: controller),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Less scrolling.\nMore done.'), findsOneWidget);
+    await expectLater(
+      find.byKey(const ValueKey('onboarding-screen')),
+      matchesGoldenFile('goldens/desktop-onboarding-welcome.png'),
+    );
+    await tester.tap(find.byKey(const ValueKey('onboarding-next')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('YouTube'));
+    await tester.tap(find.text('Social media'));
+    await tester.pumpAndSettle();
+    expect(find.text('Limit 1 group and 1 app'), findsOneWidget);
+    expect(
+      tester.getSize(find.byKey(const ValueKey('onboarding-next'))).height,
+      lessThan(54),
+    );
+    await expectLater(
+      find.byKey(const ValueKey('onboarding-screen')),
+      matchesGoldenFile('goldens/desktop-onboarding-groups.png'),
+    );
+  });
 
   test(
     'onboarding is skipped for people who already set Grindset up',

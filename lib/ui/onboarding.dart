@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../core/rule_presets.dart';
 import '../core/service_catalog.dart';
+import 'focus_screen.dart';
 import 'source_label.dart';
 import 'tracking_health_panel.dart';
 
@@ -146,116 +147,277 @@ class _OnboardingState extends State<Onboarding> {
     return 'Limit ${count(groups, 'group')} and ${count(apps, 'app')}';
   }
 
+  static const _wideBreakpoint = 840.0;
+
+  String get _nextLabel => _step == 0
+      ? 'Get started'
+      : _step == _steps - 1
+      ? 'Start focusing'
+      : _screen == 1
+      ? _limitLabel
+      : 'Continue';
+
+  Widget _nextButton({required bool wide}) => FilledButton(
+    key: const ValueKey('onboarding-next'),
+    style: FilledButton.styleFrom(
+      minimumSize: wide ? const Size(0, 48) : const Size.fromHeight(54),
+      padding: const EdgeInsets.symmetric(horizontal: 24),
+      textStyle: TextStyle(
+        fontFamily: 'Inter',
+        fontSize: wide ? 15 : 16,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+    onPressed: _saving ? null : _next,
+    child: Text(_nextLabel),
+  );
+
+  Widget? _secondaryButton() {
+    if (_step == 0) {
+      return widget.onHaveAccount == null
+          ? null
+          : TextButton(
+              onPressed: _saving ? null : _haveAccount,
+              child: const Text('I already have an account'),
+            );
+    }
+    if (_step == _steps - 1) return null;
+    return TextButton(
+      onPressed: _saving
+          ? null
+          : () => setState(() {
+              _picked.clear();
+              _step++;
+            }),
+      child: const Text('Skip for now'),
+    );
+  }
+
+  Widget _progress(ColorScheme colors) => Semantics(
+    label: 'Step ${_step + 1} of $_steps',
+    child: ExcludeSemantics(
+      child: Row(
+        children: [
+          for (var i = 0; i < _steps; i++) ...[
+            if (i > 0) const SizedBox(width: 4),
+            Expanded(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 260),
+                curve: Curves.easeOutCubic,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: i <= _step
+                      ? colors.primary
+                      : colors.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+
+  ThemeData _accentTheme(ThemeData base) {
+    final colors = base.colorScheme;
+    return base.copyWith(
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: colors.primary,
+          foregroundColor: colors.onPrimary,
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: colors.primary),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = _accentTheme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, box) => box.maxWidth >= _wideBreakpoint
+                ? _wideLayout(context, box)
+                : _narrowLayout(context),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _narrowLayout(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final last = _step == _steps - 1;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // The welcome screen leads with the preview, not progress.
-                  if (_step > 0)
-                    Semantics(
-                      label: 'Step ${_step + 1} of $_steps',
-                      child: ExcludeSemantics(
-                        child: Row(
+    final page = _page(context, columns: 4);
+    final secondary = _secondaryButton();
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_step > 0) _progress(colors),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) => ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback: (bounds) => const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      stops: [0, .96, 1],
+                      colors: [Colors.black, Colors.black, Colors.transparent],
+                    ).createShader(bounds),
+                    child: SingleChildScrollView(
+                      key: ValueKey('onboarding-$_step'),
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minHeight: box.maxHeight),
+                        child: Padding(
+                          padding: EdgeInsets.only(
+                            top: _step == 0 ? 8 : 24,
+                            bottom: 16,
+                          ),
+                          child: Align(
+                            alignment: _step == 0
+                                ? Alignment.center
+                                : Alignment.topCenter,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_step == 0) ...[
+                                  page.body,
+                                  const SizedBox(height: 32),
+                                ],
+                                _heading(
+                                  context,
+                                  page.title,
+                                  page.subtitle,
+                                  bottom: _step == 0 ? 0 : 20,
+                                ),
+                                if (_step != 0) page.body,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              _nextButton(wide: false),
+              const SizedBox(height: 4),
+              SizedBox(height: 44, child: secondary),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _wideLayout(BuildContext context, BoxConstraints box) {
+    final colors = Theme.of(context).colorScheme;
+    final page = _page(context, columns: 6);
+    final secondary = _secondaryButton();
+    final height = (box.maxHeight - 48).clamp(0.0, 580.0);
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 880),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: SizedBox(
+            height: height,
+            child: Container(
+              decoration: BoxDecoration(
+                color: colors.surface,
+                borderRadius: BorderRadius.circular(28),
+              ),
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(color: colors.outlineVariant),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(27),
+                child: Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(40, 36, 32, 36),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (var i = 0; i < _steps; i++) ...[
-                              if (i > 0) const SizedBox(width: 4),
-                              Expanded(
-                                child: AnimatedContainer(
-                                  duration: const Duration(milliseconds: 260),
-                                  curve: Curves.easeOutCubic,
-                                  height: 4,
-                                  color: i <= _step
-                                      ? colors.primary
-                                      : colors.surfaceContainerHighest,
+                            SizedBox(
+                              height: 4,
+                              width: 160,
+                              child: _step > 0 ? _progress(colors) : null,
+                            ),
+                            Expanded(
+                              child: Center(
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _heading(
+                                        context,
+                                        page.title,
+                                        page.subtitle,
+                                        size: _step == 0 ? 36 : 30,
+                                        bottom: 28,
+                                      ),
+                                      _nextButton(wide: true),
+                                      if (secondary != null) ...[
+                                        const SizedBox(height: 4),
+                                        secondary,
+                                      ],
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ],
+                            ),
                           ],
                         ),
                       ),
                     ),
-                  Expanded(
-                    // Content scrolling under the button fades out instead
-                    // of being cut off mid-line.
-                    child: ShaderMask(
-                      blendMode: BlendMode.dstIn,
-                      shaderCallback: (bounds) => const LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        stops: [0, .94, 1],
-                        colors: [
-                          Colors.black,
-                          Colors.black,
-                          Colors.transparent,
-                        ],
-                      ).createShader(bounds),
-                      child: SingleChildScrollView(
-                        key: ValueKey('onboarding-$_step'),
-                        padding: EdgeInsets.only(
-                          top: _step == 0 ? 20 : 36,
-                          bottom: 24,
+                    Expanded(
+                      flex: 5,
+                      child: ColoredBox(
+                        color: colors.surfaceContainerHighest.withValues(
+                          alpha: .45,
                         ),
-                        child: switch (_screen) {
-                          0 => _welcome(context),
-                          1 => _distractions(context),
-                          2 => _permissions(context),
-                          _ => _extras(context),
-                        },
-                      ),
-                    ),
-                  ),
-                  FilledButton(
-                    key: const ValueKey('onboarding-next'),
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(54),
-                      textStyle: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    onPressed: _saving ? null : _next,
-                    child: Text(
-                      _step == 0
-                          ? 'Get started'
-                          : last
-                          ? 'Start focusing'
-                          : _screen == 1
-                          ? _limitLabel
-                          : 'Continue',
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  SizedBox(
-                    height: 44,
-                    child: _step == 0 && widget.onHaveAccount != null
-                        ? TextButton(
-                            onPressed: _saving ? null : _haveAccount,
-                            child: const Text('I already have an account'),
-                          )
-                        : _step == 0 || last
-                        ? null
-                        : TextButton(
-                            onPressed: _saving
-                                ? null
-                                : () => setState(() {
-                                    _picked.clear();
-                                    _step++;
-                                  }),
-                            child: const Text('Skip for now'),
+                        child: LayoutBuilder(
+                          builder: (context, panel) => SingleChildScrollView(
+                            key: ValueKey('onboarding-$_step'),
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight: panel.maxHeight,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: _step == 0 ? 340 : 480,
+                                    ),
+                                    child: page.body,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                  ),
-                ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -264,7 +426,42 @@ class _OnboardingState extends State<Onboarding> {
     );
   }
 
-  Widget _title(BuildContext context, String title, String subtitle) {
+  ({String title, String subtitle, Widget body}) _page(
+    BuildContext context, {
+    required int columns,
+  }) => switch (_screen) {
+    0 => (
+      title: 'Less scrolling.\nMore done.',
+      subtitle: 'Lock in, and the apps that pull you away stay shut until you\'re done. On your phone and your PC.',
+      body: _Preview(controller: c, apps: _presets.take(3).toList()),
+    ),
+    1 => (
+      title: 'What pulls\nyou away?',
+      subtitle:
+          'Tap the ones that eat your time. They are blocked while you focus.',
+      body: _distractions(context, columns),
+    ),
+    2 => (
+      title: 'Let Grindset see apps',
+      subtitle: c.tracker.isAndroid
+          ? 'Rules can only work once Grindset can tell which app is open and cover it when it is blocked.'
+          : 'Rules can only work once Grindset can tell which app is open. It starts with Windows and stays in the tray.',
+      body: _permissions(context),
+    ),
+    _ => (
+      title: 'A few extras',
+      subtitle: 'All optional. You can find them later in Settings.',
+      body: _extras(context),
+    ),
+  };
+
+  Widget _heading(
+    BuildContext context,
+    String title,
+    String subtitle, {
+    double size = 30,
+    double bottom = 20,
+  }) {
     final colors = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -272,41 +469,28 @@ class _OnboardingState extends State<Onboarding> {
         Text(
           title,
           style: TextStyle(
-            fontSize: 38,
+            fontSize: size,
             fontWeight: FontWeight.w700,
-            letterSpacing: -1.4,
-            height: 1.05,
+            letterSpacing: -size * .037,
+            height: 1.1,
             color: colors.onSurface,
           ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Text(
           subtitle,
           style: TextStyle(
-            fontSize: 16,
+            fontSize: 15,
             height: 1.45,
             color: colors.onSurfaceVariant,
           ),
         ),
-        const SizedBox(height: 28),
+        SizedBox(height: bottom),
       ],
     );
   }
 
-  Widget _welcome(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _Preview(controller: c, apps: _presets.take(3).toList()),
-      const SizedBox(height: 36),
-      _title(
-        context,
-        'Less scrolling.\nMore done.',
-        'Lock in, and the apps that pull you away stay shut until you\'re done. On your phone and your PC.',
-      ),
-    ],
-  );
-
-  Widget _distractions(BuildContext context) {
+  Widget _distractions(BuildContext context, int columns) {
     final colors = Theme.of(context).colorScheme;
     void toggle(String name) => setState(
       () => _picked.contains(name) ? _picked.remove(name) : _picked.add(name),
@@ -315,17 +499,12 @@ class _OnboardingState extends State<Onboarding> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _title(
-          context,
-          'What pulls\nyou away?',
-          'Tap the ones that eat your time. They are blocked while you focus.',
-        ),
         LayoutBuilder(
           builder: (context, box) {
-            final width = (box.maxWidth - 3 * 8) / 4;
+            final width = (box.maxWidth - (columns - 1) * 8) / columns;
             return Wrap(
               spacing: 8,
-              runSpacing: 18,
+              runSpacing: 10,
               children: [
                 for (final preset in _presets)
                   SizedBox(
@@ -345,17 +524,26 @@ class _OnboardingState extends State<Onboarding> {
             );
           },
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 20),
         const _Heading('Or whole groups'),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
             for (final group in _groups)
               FilterChip(
+                visualDensity: VisualDensity.compact,
+                labelStyle: const TextStyle(fontSize: 13),
                 label: Text(group.name),
                 selected: _picked.contains(group.name),
+                selectedColor: colors.primary.withValues(alpha: .14),
+                checkmarkColor: colors.primary,
+                side: BorderSide(
+                  color: _picked.contains(group.name)
+                      ? colors.primary
+                      : colors.outlineVariant,
+                ),
                 onSelected: (_) => toggle(group.name),
               ),
           ],
@@ -367,13 +555,18 @@ class _OnboardingState extends State<Onboarding> {
             style: TextStyle(color: colors.onSurfaceVariant),
           ),
         ],
-        const SizedBox(height: 28),
+        const SizedBox(height: 20),
         const _Heading('Daily allowance'),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         SizedBox(
           width: double.infinity,
           child: SegmentedButton<int?>(
             showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              selectedBackgroundColor: colors.primary.withValues(alpha: .14),
+              selectedForegroundColor: colors.primary,
+            ),
             segments: [
               for (final (label, minutes) in _limits)
                 ButtonSegment(value: minutes, label: Text(label)),
@@ -402,13 +595,6 @@ class _OnboardingState extends State<Onboarding> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _title(
-          context,
-          'Let Grindset see what is open',
-          c.tracker.isAndroid
-              ? 'Rules can only work once Grindset can tell which app is open and cover it when it is blocked.'
-              : 'Rules can only work once Grindset can tell which app is open. It starts with Windows and stays in the tray.',
-        ),
         for (final step in steps)
           _Row(
             done: step.done,
@@ -433,11 +619,6 @@ class _OnboardingState extends State<Onboarding> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _title(
-          context,
-          'A few extras',
-          'All optional. You can find them later in Settings.',
-        ),
         if (widget.onFocusHours != null)
           _Row(
             done: hours,
@@ -517,19 +698,15 @@ class _AppPick extends StatelessWidget {
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  AnimatedOpacity(
-                    duration: const Duration(milliseconds: 160),
-                    opacity: selected ? 1 : .5,
-                    child: SourceIcon(
-                      controller: controller,
-                      sources: preset.sources.toList(),
-                      name: preset.name,
-                      size: 56,
-                    ),
+                  SourceIcon(
+                    controller: controller,
+                    sources: preset.sources.toList(),
+                    name: preset.name,
+                    size: 40,
                   ),
                   Positioned(
-                    right: -5,
-                    bottom: -5,
+                    right: -4,
+                    bottom: -4,
                     child: AnimatedScale(
                       duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutBack,
@@ -540,13 +717,13 @@ class _AppPick extends StatelessWidget {
                           shape: BoxShape.circle,
                           border: Border.all(
                             color: Theme.of(context).scaffoldBackgroundColor,
-                            width: 2.5,
+                            width: 2,
                           ),
                         ),
                         padding: const EdgeInsets.all(2),
                         child: Icon(
                           Icons.check_rounded,
-                          size: 14,
+                          size: 12,
                           color: colors.onPrimary,
                         ),
                       ),
@@ -554,15 +731,19 @@ class _AppPick extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
-              Text(
-                preset.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                  color: selected ? colors.onSurface : colors.onSurfaceVariant,
+              const SizedBox(height: 6),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  preset.name,
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected
+                        ? colors.onSurface
+                        : colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
@@ -573,8 +754,8 @@ class _AppPick extends StatelessWidget {
   }
 }
 
-/// What Grindset does, shown rather than told: a focus timer with the
-/// apps it keeps shut. Always dark, like the block screen.
+/// What Grindset does, shown rather than told: a small Focus page with the
+/// apps it keeps shut.
 class _Preview extends StatelessWidget {
   const _Preview({required this.controller, required this.apps});
   final AppController controller;
@@ -582,33 +763,68 @@ class _Preview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const ink = Color(0xFFF5F5F7);
+    final p = FocusPalette.of(context);
     return ExcludeSemantics(
       child: Container(
         decoration: BoxDecoration(
-          color: const Color(0xFF111113),
+          color: p.background,
           borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
         ),
-        padding: const EdgeInsets.fromLTRB(22, 20, 22, 22),
+        padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Focus',
-              style: TextStyle(color: Color(0xFFB1B1B7), fontSize: 14),
-            ),
-            const Text(
-              '24:13',
-              style: TextStyle(
-                color: ink,
-                fontSize: 76,
-                fontWeight: FontWeight.w200,
-                letterSpacing: -3,
-                height: 1.15,
-                fontFeatures: [FontFeature.tabularFigures()],
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '24:13',
+                style: TextStyle(
+                  color: p.clock,
+                  fontSize: 76,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: -3,
+                  height: 1.1,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
-            const SizedBox(height: 28),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 10,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(flex: 600, child: ColoredBox(color: p.startInk)),
+                  const SizedBox(width: 3),
+                  Expanded(flex: 400, child: ColoredBox(color: p.stop)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text(
+                  'Focus session',
+                  style: TextStyle(
+                    color: p.ink,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  'ends 10:25 AM',
+                  style: TextStyle(color: p.muted, fontSize: 15),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
             for (final app in apps)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
@@ -624,14 +840,10 @@ class _Preview extends StatelessWidget {
                     Expanded(
                       child: Text(
                         app.name,
-                        style: const TextStyle(color: ink, fontSize: 15),
+                        style: TextStyle(color: p.ink, fontSize: 15),
                       ),
                     ),
-                    const Icon(
-                      Icons.lock_rounded,
-                      color: Color(0xFF30D158),
-                      size: 18,
-                    ),
+                    Icon(Icons.lock_rounded, color: p.startInk, size: 18),
                   ],
                 ),
               ),
@@ -691,7 +903,14 @@ class _Row extends StatelessWidget {
           ),
           if (action != null && onAction != null) ...[
             const SizedBox(width: 8),
-            FilledButton.tonal(onPressed: onAction, child: Text(action!)),
+            FilledButton.tonal(
+              style: FilledButton.styleFrom(
+                backgroundColor: colors.primary.withValues(alpha: .14),
+                foregroundColor: colors.primary,
+              ),
+              onPressed: onAction,
+              child: Text(action!),
+            ),
           ],
         ],
       ),
