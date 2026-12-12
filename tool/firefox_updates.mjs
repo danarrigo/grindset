@@ -1,5 +1,5 @@
-// Writes the update manifest that signed Firefox installs poll through the
-// extension's gecko update_url: node tool/firefox_updates.mjs <version>
+// Writes the update manifest that sideloaded 1.6.34 installs poll through their
+// gecko update_url, moving them to the AMO listing: node tool/firefox_updates.mjs <version>
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 

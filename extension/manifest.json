@@ -61,7 +61,6 @@
     "gecko": {
       "id": "grindset-extension@grindset.app",
       "strict_min_version": "128.0",
-      "update_url": "https://grindset.now/firefox/updates.json",
       "data_collection_permissions": {
         "required": [
           "browsingActivity"
