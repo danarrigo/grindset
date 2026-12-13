@@ -57,6 +57,17 @@ jobs:
       - run: flutter test
       - run: node --test extension/*.test.js test/site/*.test.mjs
 
+  website:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   database:
     runs-on: ubuntu-latest
     services:
@@ -201,7 +212,7 @@ jobs:
   # Runs only when release-plan found an unreleased version on main, and only
   # after every check and build above has passed.
   publish:
-    needs: [release-plan, checks, database, android, windows, signed-android]
+    needs: [release-plan, checks, database, android, windows, signed-android, website]
     if: needs.release-plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -292,7 +303,8 @@ jobs:
         run: |
           set -euo pipefail
           git clone -q --depth 1 "https://x-access-token:$RELEASES_TOKEN@github.com/$RELEASES_REPOSITORY" "$RUNNER_TEMP/site"
-          cp -r site/. "$RUNNER_TEMP/site/"
+          # The website itself deploys on Vercel; GitHub Pages serves only the update feeds it forwards.
+          cp site/latest.json site/README.md "$RUNNER_TEMP/site/"
           mkdir -p "$RUNNER_TEMP/site/firefox"
           node tool/firefox_updates.mjs "$VERSION" > "$RUNNER_TEMP/site/firefox/updates.json"
           cd "$RUNNER_TEMP/site"
