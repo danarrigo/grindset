@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/latest.json", "destination": "https://danarrigo.github.io/grindset-releases/latest.json" },
+    { "source": "/firefox/updates.json", "destination": "https://danarrigo.github.io/grindset-releases/firefox/updates.json" }
+  ]
+}

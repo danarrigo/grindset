@@ -1,6 +1,8 @@
-export function confirmationState(search, hash) {
+export type Confirmation = { title: string; message: string };
+
+export function confirmationState(search: string, hash: string): Confirmation {
   const params = [new URLSearchParams(search), new URLSearchParams(hash.replace(/^#/, ""))];
-  const has = (name) => params.some((p) => p.has(name));
+  const has = (name: string) => params.some((p) => p.has(name));
   if (has("error") || has("error_code") || has("error_description")) {
     return {
       title: "This link could not be confirmed",
@@ -21,18 +23,6 @@ export function confirmationState(search, hash) {
 
 // A password reset link that landed here (the sign-in server's default page)
 // belongs to the reset page, which needs the one-time sign-in it carries.
-export function recoveryRedirect(hash) {
-  return new URLSearchParams(hash.replace(/^#/, "")).get("type") === "recovery"
-    ? `../reset-password/${hash}`
-    : null;
-}
-
-if (typeof window !== "undefined" && recoveryRedirect(window.location.hash)) {
-  window.location.replace(recoveryRedirect(window.location.hash));
-} else if (typeof window !== "undefined") {
-  const state = confirmationState(window.location.search, window.location.hash);
-  // Never persist, exchange, display or forward credentials from the callback.
-  window.history.replaceState(null, "", window.location.pathname);
-  document.getElementById("status-title").textContent = state.title;
-  document.getElementById("status-message").textContent = state.message;
+export function recoveryRedirect(hash: string): string | null {
+  return new URLSearchParams(hash.replace(/^#/, "")).get("type") === "recovery" ? `/reset-password/${hash}` : null;
 }
