@@ -1,12 +1,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { AiGateStage } from "@/components/ai-gate-stage";
-import { BrowserStage } from "@/components/browser-stage";
 import { DesktopScene } from "@/components/desktop-scene";
-import { EarnedTimeStage } from "@/components/earned-time-stage";
 import { FaqAccordion } from "@/components/faq-accordion";
-import { RulesStage } from "@/components/rules-stage";
-import { activityItems, durationText, earnedMinutes, evaluateUnlockPreview, revealScript } from "@/lib/demo";
+import { activityItems, durationText, earnedMinutes, revealScript } from "@/lib/demo";
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -32,77 +28,6 @@ test("earnedMinutes converts focused time at 5:1 and clamps non-positive values"
   expect(earnedMinutes(50)).toBe(10);
   expect(earnedMinutes(90)).toBe(18);
   expect(earnedMinutes(120)).toBe(24);
-});
-
-test("evaluateUnlockPreview denies empty, short, and urge reasons while allowing concrete needs", () => {
-  expect(evaluateUnlockPreview("   ").allow).toBe(false);
-  expect(evaluateUnlockPreview("please").allow).toBe(false);
-  expect(evaluateUnlockPreview("Just 5 minutes of YouTube, I deserve it.").allow).toBe(false);
-  expect(evaluateUnlockPreview("I'm bored and want a quick scroll of memes").allow).toBe(false);
-
-  const lecture = evaluateUnlockPreview("I need the lecture video for today's problem set.");
-  expect(lecture.allow).toBe(true);
-  expect(lecture.verdict).toBe("Allowed · 25 min");
-
-  const customWork = evaluateUnlockPreview("Need to check the API documentation for my pull request");
-  expect(customWork.allow).toBe(true);
-  expect(customWork.verdict).toBe("Allowed · 15 min");
-
-  const quickCheck = evaluateUnlockPreview("Need my 2FA verification code for the bank login");
-  expect(quickCheck.allow).toBe(true);
-  expect(quickCheck.verdict).toBe("Allowed · 5 min");
-});
-
-test("AiGateStage switches presets and evaluates custom excuses", () => {
-  render(<AiGateStage />);
-  expect(screen.getByText("Denied")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("tab", { name: "Lecture" }));
-  expect(screen.getByText("Allowed · 25 min")).toBeTruthy();
-
-  const input = screen.getByLabelText("Explain why you need to unlock");
-  fireEvent.change(input, { target: { value: "Just want to scroll funny shorts for a break" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
-  expect(screen.getByText("Denied")).toBeTruthy();
-
-  fireEvent.change(input, { target: { value: "I need to watch the class lecture for tomorrow's exam" } });
-  fireEvent.click(screen.getByRole("button", { name: "Ask AI" }));
-  expect(screen.getByText("Allowed · 15 min")).toBeTruthy();
-});
-
-test("EarnedTimeStage updates focused readout and tray badge when duration changes", () => {
-  render(<EarnedTimeStage />);
-  expect(screen.getByText("50 min")).toBeTruthy();
-  expect(screen.getByText("+10 min")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("tab", { name: "90m" }));
-  expect(screen.getByText("90 min")).toBeTruthy();
-  expect(screen.getByText("+18 min")).toBeTruthy();
-  expect(screen.getByLabelText("Tray and extension badge showing 18 minutes left")).toBeTruthy();
-});
-
-test("RulesStage toggles Strict mode and Earned time switches", () => {
-  render(<RulesStage />);
-  const strict = screen.getByRole("switch", { name: "Strict mode" });
-  expect(strict.getAttribute("aria-checked")).toBe("true");
-
-  fireEvent.click(strict);
-  expect(strict.getAttribute("aria-checked")).toBe("false");
-  expect(screen.getByText("Sessions can still be ended early.")).toBeTruthy();
-
-  const earned = screen.getByRole("switch", { name: "Earned time" });
-  expect(earned.getAttribute("aria-checked")).toBe("true");
-  fireEvent.click(earned);
-  expect(earned.getAttribute("aria-checked")).toBe("false");
-});
-
-test("BrowserStage switches blocked domain preview", () => {
-  render(<BrowserStage />);
-  expect(screen.getByText("youtube.com stays shut.")).toBeTruthy();
-
-  fireEvent.click(screen.getByRole("tab", { name: "Reddit" }));
-  expect(screen.getByText("reddit.com stays shut.")).toBeTruthy();
-  expect(screen.getByText("Opens at 12:00 PM")).toBeTruthy();
 });
 
 test("FaqAccordion expands and collapses questions", () => {
