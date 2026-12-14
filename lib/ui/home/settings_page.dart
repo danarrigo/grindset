@@ -434,7 +434,6 @@ extension _SettingsPage on _HomeState {
     String? notice,
     Widget? action,
     bool small = false,
-    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(vertical: 16),
   }) {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -466,7 +465,7 @@ extension _SettingsPage on _HomeState {
       ],
     );
     return Padding(
-      padding: padding,
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: LayoutBuilder(
         builder: (context, constraints) {
           // A small control such as a switch always fits beside.
@@ -510,29 +509,37 @@ extension _SettingsPage on _HomeState {
     String? notice,
     Widget? action,
   }) {
-    final row = MergeSemantics(
-      child: InkWell(
-        onTap: onChanged == null ? null : () => onChanged(!value),
-        borderRadius: BorderRadius.circular(8),
-        child: _settingRow(
-          title,
-          description,
-          notice: notice,
-          control: Switch(value: value, onChanged: onChanged),
-          small: true,
-          padding: action == null
-              ? const EdgeInsets.symmetric(vertical: 16)
-              : const EdgeInsets.fromLTRB(0, 16, 0, 4),
+    final toggle = onChanged == null ? null : () => onChanged(!value);
+    if (action == null) {
+      return MergeSemantics(
+        child: InkWell(
+          onTap: toggle,
+          borderRadius: BorderRadius.circular(8),
+          child: _settingRow(
+            title,
+            description,
+            notice: notice,
+            control: Switch(value: value, onChanged: onChanged),
+            small: true,
+          ),
         ),
+      );
+    }
+    return InkWell(
+      onTap: toggle,
+      borderRadius: BorderRadius.circular(8),
+      excludeFromSemantics: true,
+      child: _settingRow(
+        title,
+        description,
+        notice: notice,
+        action: action,
+        control: Semantics(
+          label: title,
+          child: Switch(value: value, onChanged: onChanged),
+        ),
+        small: true,
       ),
-    );
-    if (action == null) return row;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        row,
-        Padding(padding: const EdgeInsets.only(bottom: 16), child: action),
-      ],
     );
   }
 }
