@@ -1,0 +1,32 @@
+name: Regenerate Focus goldens (temporary)
+
+on:
+  push:
+    branches: [feat/focus-figures-green]
+
+permissions:
+  contents: read
+
+jobs:
+  goldens:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: 3.47.9
+          channel: stable
+          cache: true
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
+      - run: flutter pub get
+      - run: flutter test test/widget_test.dart --update-goldens --plain-name "active focus previews show an unadorned countdown"
+      - run: flutter test test/widget_test.dart --update-goldens --plain-name "a completed session waits for the next phase to be manually started"
+      - run: git status --short
+      - uses: actions/upload-artifact@v4
+        with:
+          name: focus-goldens
+          path: |
+            test/goldens/desktop-focus.png
+            test/goldens/mobile-focus.png
+            test/goldens/mobile-complete.png
+            test/goldens/mobile-break.png
