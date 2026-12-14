@@ -459,6 +459,15 @@ class FocusScreen extends StatelessWidget {
   }
 }
 
+/// Splits a Focus page fact into its leading figure, shown in green, and the
+/// rest. Lines without a figure, or with nothing left to count, have none.
+(String, String) factFigure(String text) {
+  final end = text.indexOf(' · ');
+  final figure = end < 0 ? text : text.substring(0, end);
+  if (!RegExp(r'^[1-9]').hasMatch(figure)) return ('', text);
+  return (figure, text.substring(figure.length));
+}
+
 /// A line above the action: a heading, then what it says.
 class _Fact extends StatelessWidget {
   const _Fact({
@@ -474,6 +483,7 @@ class _Fact extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final (figure, rest) = factFigure(text);
     final fact = Text.rich(
       TextSpan(
         children: [
@@ -481,7 +491,15 @@ class _Fact extends StatelessWidget {
             text: '$heading  ',
             style: TextStyle(color: palette.ink, fontWeight: FontWeight.w600),
           ),
-          TextSpan(text: text),
+          if (figure.isNotEmpty)
+            TextSpan(
+              text: figure,
+              style: TextStyle(
+                color: palette.startInk,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          TextSpan(text: rest),
           if (onTap != null)
             WidgetSpan(
               alignment: PlaceholderAlignment.middle,
