@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.6.35",
-  "notes": "The Firefox extension is now on addons.mozilla.org and updates from there. Copies installed from the 1.6.34 download move over by themselves."
+  "version": "1.6.36",
+  "notes": "Reliability and blocking fixes across Android, Windows, the browser extension, and cloud sync, plus green Focus page earned and focused totals."
 }
