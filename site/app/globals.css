@@ -18,8 +18,6 @@
   --on-go: #ffffff;
   --stop: #c81e2b;
   --stop-soft: rgba(200, 30, 43, 0.09);
-  --shadow-tile: 0 0 0 1px rgba(0, 0, 0, 0.055), inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 2px 6px rgba(0, 0, 0, 0.03), 0 30px 70px -34px rgba(16, 60, 32, 0.3);
-  --shadow-control: 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.05);
   --app-ground: #f7f7f9;
   --taskbar: rgba(243, 243, 246, 0.72);
   --taskbar-active: rgba(255, 255, 255, 0.85);
@@ -50,8 +48,6 @@
     --on-go: #04210b;
     --stop: #ff6961;
     --stop-soft: rgba(255, 105, 97, 0.15);
-    --shadow-tile: 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 30px 70px -34px rgba(0, 0, 0, 0.8), 0 40px 100px -40px rgba(48, 209, 88, 0.2);
-    --shadow-control: 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.09);
     --app-ground: #111113;
     --taskbar: rgba(24, 24, 27, 0.72);
     --taskbar-active: rgba(255, 255, 255, 0.12);
@@ -119,19 +115,6 @@ h1, h2, h3 {
 
 p {
   text-wrap: pretty;
-}
-
-.apple-tile {
-  box-shadow: var(--shadow-tile);
-}
-
-.apple-theater {
-  background: #0d0d0f;
-  color: #f5f5f7;
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08),
-    0 36px 80px -36px rgba(0, 0, 0, 0.45);
 }
 
 .hero-pad {
@@ -353,59 +336,6 @@ p {
     filter: brightness(0.98);
     transform: scale(0.97);
   }
-  .tile-lift {
-    transition: transform 280ms var(--ease-out), box-shadow 280ms var(--ease-out);
-  }
-  .tile-lift:hover {
-    transform: translateY(-2px);
-  }
-}
-
-.seg-track {
-  position: relative;
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--well);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05);
-}
-
-.seg-track-dark {
-  position: relative;
-  display: inline-grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
-}
-
-.seg-overlay {
-  position: absolute;
-  inset: 3px;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  border-radius: 999px;
-  pointer-events: none;
-  transition: clip-path 240ms var(--ease-out);
-}
-
-.verdict-morph {
-  transition:
-    opacity 180ms var(--ease-out),
-    transform 180ms var(--ease-out),
-    filter 180ms var(--ease-out),
-    background-color 220ms var(--ease-out);
-}
-
-.verdict-morph[data-morphing="true"] {
-  opacity: 0.4;
-  filter: blur(2px);
-  transform: scale(0.985);
 }
 
 .switch-track {
@@ -462,9 +392,6 @@ p {
     scroll-behavior: auto;
   }
   .pressable,
-  .tile-lift,
-  .seg-overlay,
-  .verdict-morph,
   .switch-track,
   .switch-thumb,
   .faq-panel,
