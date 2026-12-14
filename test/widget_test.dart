@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -11,7 +12,9 @@ import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/cloud_sync.dart';
 import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/browser_bridge.dart';
 import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/block_screen.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:grindset/ui/onboarding.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -1858,4 +1861,317 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets(
+    'Windows blocking during onboarding keeps the current onboarding step',
+    (tester) async {
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      expect(controller.onboarded, isFalse);
+      viewport(tester, const Size(1024, 768));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      // Advance onboarding from step 0 (welcome) to step 1 (pick apps/groups).
+      await tester.tap(find.text('Get started'));
+      await tester.pumpAndSettle();
+      expect(find.text('Social media'), findsOneWidget);
+
+      // A Windows block appears mid-onboarding, then clears.
+      controller.blockedSource = 'windows:discord.exe';
+      controller.blockMessage = 'Lock hours';
+      await controller.reloadUsage();
+      await tester.pumpAndSettle();
+      expect(find.text('Not now,\nDiscord.'), findsOneWidget);
+
+      controller.dismissBlock();
+      await tester.pumpAndSettle();
+      // Still on step 1, not reset back to "Get started".
+      expect(find.text('Social media'), findsOneWidget);
+      expect(find.text('Get started'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'Windows AI pass dialog closes automatically if the block clears externally',
+    (tester) async {
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      await controller.saveRule(
+        ActivityRule(
+          id: 'discord',
+          name: 'Discord',
+          sources: ['windows:discord.exe'],
+        ),
+      );
+      await controller.setFocusHours([
+        ScheduleWindow(
+          weekdays: [1, 2, 3, 4, 5],
+          startMinute: 9 * 60,
+          endMinute: 17 * 60,
+        ),
+      ]);
+      controller.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) async => (allow: false, message: 'No', minutes: null);
+      controller.blockedSource = 'windows:discord.exe';
+      controller.blockMessage = 'Lock hours';
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Need it? Ask AI for a few minutes'));
+      await tester.pumpAndSettle();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+
+      // Block expires externally: dialog closes instead of remaining stranded.
+      controller.dismissBlock();
+      await tester.pumpAndSettle();
+      expect(find.text('Why do you need this?'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'rejecting a timezone change in strict mode resets the displayed timezone',
+    (tester) async {
+      final (controller, _) = await open();
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+      await navigate(tester, 4);
+
+      final menu = find.byType(DropdownMenu<String>);
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final choice = find.text('America/New_York').last;
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+
+      expect(controller.timezone, 'UTC');
+      expect(
+        tester.widget<DropdownMenu<String>>(menu).initialSelection,
+        'UTC',
+      );
+      // Editable text inside DropdownMenu reverted back to UTC.
+      final field = find.descendant(of: menu, matching: find.byType(TextField));
+      expect(tester.widget<TextField>(field).controller?.text, 'UTC');
+    },
+  );
+
+  testWidgets('sub-second usage on Activity page renders without NaN errors', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 11, 10, 10);
+    final (controller, store) = await open(clock: () => now);
+    await store.putUsage(
+      UsageInterval(
+        id: 'tiny',
+        deviceId: controller.deviceId,
+        source: 'windows:notepad.exe',
+        start: now.subtract(const Duration(milliseconds: 400)),
+        end: now,
+      ),
+    );
+    await controller.reloadUsage();
+    viewport(tester, const Size(1120, 900));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 1);
+
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator).first,
+    );
+    expect(bar.value, 1.0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'cancelling a Windows AI pass mid-request does not strand the block screen',
+    (tester) async {
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.saveRule(
+        ActivityRule(
+          id: 'chat',
+          name: 'Discord',
+          sources: ['windows:discord.exe'],
+        ),
+      );
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final decision =
+          Completer<({bool allow, String message, int? minutes})>();
+      controller.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) => decision.future;
+      controller.blockedSource = 'windows:discord.exe';
+      controller.blockMessage = 'Focus session';
+
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Need it? Ask AI for a few minutes'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Quick check',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pump();
+      expect(find.text('Asking AI…'), findsOneWidget);
+      await tester.tap(find.text('Never mind'));
+      await tester.pumpAndSettle();
+
+      decision.complete((allow: true, message: 'Okay', minutes: 5));
+      await tester.pumpAndSettle();
+      expect(controller.blockedSource, isNull);
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    },
+  );
+
+  testWidgets(
+    'BlockScreen handles a zero-length span and short landscape screen without crashing or overflowing',
+    (tester) async {
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final (controller, _) = await open(clock: () => now);
+      await controller.saveRule(
+        ActivityRule(
+          id: 'chat',
+          name: 'Discord',
+          sources: ['windows:discord.exe'],
+        ),
+      );
+      controller.session = FocusSession(
+        id: 'subsecond',
+        phase: SessionPhase.focus,
+        start: now,
+        end: now.add(const Duration(milliseconds: 200)),
+      );
+      viewport(tester, const Size(640, 300));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlockScreen(
+            controller: controller,
+            source: 'windows:discord.exe',
+            onBack: () {},
+            onNeedTime: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(find.text('Back to work'));
+      expect(find.text('Back to work'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Settings enforces strict mode on browser Disconnect and keeps Earned rate action outside MergeSemantics',
+    (tester) async {
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await store.saveSetting('browser_pair_token', 'paired-token');
+      final bridge = BrowserBridge(
+        store: store,
+        now: () => now,
+        trackingEnabled: () => controller.trackingEnabled,
+        restrictions: controller.websiteRestrictions,
+      );
+      controller.browserBridge = bridge;
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.setEarnedTime(enabled: true, focusMinutes: 5);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+      await navigate(tester, 4);
+
+      // Earned rate action button is not swallowed by MergeSemantics.
+      final rateButton = find.byKey(const ValueKey('earned-rate'));
+      expect(
+        find.ancestor(of: rateButton, matching: find.byType(MergeSemantics)),
+        findsNothing,
+      );
+
+      // Browser Disconnect is blocked by strict mode.
+      await tester.ensureVisible(find.text('Disconnect'));
+      await tester.tap(find.text('Disconnect'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('disconnect the browser extension'),
+        findsOneWidget,
+      );
+      expect(await store.setting('browser_pair_token'), 'paired-token');
+    },
+  );
 }

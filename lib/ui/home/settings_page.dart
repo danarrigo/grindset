@@ -99,7 +99,12 @@ extension _SettingsPage on _HomeState {
                         TextButton(
                           onPressed: _busy
                               ? null
-                              : () => _run(c.browserBridge!.disconnect),
+                              : () => _run(() async {
+                                  c.requireUnlocked(
+                                    'disconnect the browser extension',
+                                  );
+                                  await c.browserBridge!.disconnect();
+                                }),
                           child: const Text('Disconnect'),
                         ),
                         OutlinedButton(
@@ -236,6 +241,7 @@ extension _SettingsPage on _HomeState {
                 'Timezone',
                 'Daily limits reset at midnight here. Schedules use it too.',
                 control: DropdownMenu<String>(
+                  key: ValueKey('${c.timezone}:$_timezoneMenuKey'),
                   width: 300,
                   initialSelection: c.timezone,
                   enableFilter: true,
@@ -247,8 +253,12 @@ extension _SettingsPage on _HomeState {
                           ..sort()))
                       DropdownMenuEntry(value: zone, label: zone),
                   ],
-                  onSelected: (zone) {
-                    if (zone != null) _run(() => c.setTimezone(zone));
+                  onSelected: (zone) async {
+                    if (zone == null) return;
+                    await _run(() => c.setTimezone(zone));
+                    if (mounted && c.timezone != zone) {
+                      _update(() => _timezoneMenuKey++);
+                    }
                   },
                 ),
               ),
@@ -424,6 +434,7 @@ extension _SettingsPage on _HomeState {
     String? notice,
     Widget? action,
     bool small = false,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(vertical: 16),
   }) {
     final text = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -455,7 +466,7 @@ extension _SettingsPage on _HomeState {
       ],
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: padding,
       child: LayoutBuilder(
         builder: (context, constraints) {
           // A small control such as a switch always fits beside.
@@ -498,18 +509,30 @@ extension _SettingsPage on _HomeState {
     required ValueChanged<bool>? onChanged,
     String? notice,
     Widget? action,
-  }) => MergeSemantics(
-    child: InkWell(
-      onTap: onChanged == null ? null : () => onChanged(!value),
-      borderRadius: BorderRadius.circular(8),
-      child: _settingRow(
-        title,
-        description,
-        notice: notice,
-        action: action,
-        control: Switch(value: value, onChanged: onChanged),
-        small: true,
+  }) {
+    final row = MergeSemantics(
+      child: InkWell(
+        onTap: onChanged == null ? null : () => onChanged(!value),
+        borderRadius: BorderRadius.circular(8),
+        child: _settingRow(
+          title,
+          description,
+          notice: notice,
+          control: Switch(value: value, onChanged: onChanged),
+          small: true,
+          padding: action == null
+              ? const EdgeInsets.symmetric(vertical: 16)
+              : const EdgeInsets.fromLTRB(0, 16, 0, 4),
+        ),
       ),
-    ),
-  );
+    );
+    if (action == null) return row;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        row,
+        Padding(padding: const EdgeInsets.only(bottom: 16), child: action),
+      ],
+    );
+  }
 }

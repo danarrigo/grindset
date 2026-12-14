@@ -321,6 +321,7 @@ class AppController extends ChangeNotifier {
     String source, {
     required String name,
     required String reason,
+    bool Function()? holdWindowsBlock,
   }) async {
     final judge = askAi;
     final trimmed = reason.trim();
@@ -347,12 +348,17 @@ class AppController extends ChangeNotifier {
     if (!verdict.allow) return verdict;
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
     await _logUnlock(now, 'open $name for $minutes min', trimmed);
-    await _grantPass(source, name, minutes);
+    await _grantPass(source, name, minutes, holdWindowsBlock: holdWindowsBlock);
     return (allow: true, message: verdict.message, minutes: minutes);
   }
 
   /// Opens [source] for [minutes]: a pass that lifts its rules until then.
-  Future<void> _grantPass(String source, String name, int minutes) async {
+  Future<void> _grantPass(
+    String source,
+    String name,
+    int minutes, {
+    bool Function()? holdWindowsBlock,
+  }) async {
     final at = now;
     // Recorded for the account first: every device leaves this time uncounted.
     await store.putAiPasses([
@@ -377,10 +383,26 @@ class AppController extends ChangeNotifier {
           ?.showPass(name, minutes, passes[source]!)
           .catchError((_) {}),
     );
-    if (blockedSource != null && restrictionForSource(blockedSource!) == null) {
+    final hold =
+        holdWindowsBlock?.call() == true &&
+        tracker.isWindows &&
+        blockedSource == source;
+    if (hold) {
+      _holdingWindowsBlock = true;
+    } else if (blockedSource != null &&
+        restrictionForSource(blockedSource!) == null) {
       dismissBlock();
     }
     _changed();
+    if (!hold) requestForegroundCheck();
+  }
+
+  void releaseWindowsBlock() {
+    if (!_holdingWindowsBlock) return;
+    _holdingWindowsBlock = false;
+    if (blockedSource != null && restrictionForSource(blockedSource!) == null) {
+      dismissBlock();
+    }
     requestForegroundCheck();
   }
 
@@ -398,30 +420,23 @@ class AppController extends ChangeNotifier {
   int get earnedToday => _earningFocus.inMinutes ~/ focusPerEarnedMinute;
 
   /// Today's focus that earns minutes.
-  Duration get _earningFocus {
-    final (start, end) = accountDay(now, location);
-    final until = now.isBefore(end) ? now : end;
-    var focused = Duration.zero;
-    for (final s in history) {
-      if (s.phase != SessionPhase.focus) continue;
-      final from = s.start.isAfter(start) ? s.start : start;
-      final to = s.end.isBefore(until) ? s.end : until;
-      if (to.isAfter(from)) focused += to.difference(from);
-    }
-    return focused;
-  }
+  Duration get _earningFocus => focusedToday;
 
   /// The earned minutes to show, or null while no rule blocks anything and
   /// so nothing needs them.
-  EarnedBalance? get earnedBalance => !earnedTimeEnabled || _gatingRules.isEmpty
-      ? null
-      : EarnedBalance(
-          left: earnedLeft,
-          earned: earnedToday,
-          nextIn:
-              focusPerEarnedMinute -
-              _earningFocus.inMinutes % focusPerEarnedMinute,
-        );
+  EarnedBalance? get earnedBalance {
+    if (!earnedTimeEnabled || _gatingRules.isEmpty) return null;
+    final balance = _earnedStatus();
+    final focusedMinutes = _earningFocus.inMinutes;
+    final nextIn = balance.left > 0
+        ? focusPerEarnedMinute - focusedMinutes % focusPerEarnedMinute
+        : (balance.usedMinutes + 1) * focusPerEarnedMinute - focusedMinutes;
+    return EarnedBalance(
+      left: balance.left,
+      earned: earnedToday,
+      nextIn: nextIn < 1 ? 1 : nextIn,
+    );
+  }
 
   /// Rules that block something. A rule that only tracks stays open without
   /// earned time.
@@ -436,6 +451,7 @@ class AppController extends ChangeNotifier {
     Object history,
     Object aiPasses,
     int usageCount,
+    int usedMinutes,
     int left,
   })?
   _earnedLeftCache;
@@ -447,7 +463,9 @@ class AppController extends ChangeNotifier {
   /// spent in the apps and sites of blocking rules on any device, overlapping
   /// time counted once. Time under an AI pass is not counted: the AI allowed
   /// it, so nothing is owed for it.
-  int get earnedLeft {
+  int get earnedLeft => _earnedStatus().left;
+
+  ({int left, int usedMinutes}) _earnedStatus() {
     final cached = _earnedLeftCache;
     final at = now;
     if (cached != null &&
@@ -457,7 +475,7 @@ class AppController extends ChangeNotifier {
         identical(cached.history, history) &&
         identical(cached.aiPasses, aiPasses) &&
         cached.usageCount == usage.length) {
-      return cached.left;
+      return (left: cached.left, usedMinutes: cached.usedMinutes);
     }
     final gating = _gatingRules.toList();
     var used = Duration.zero;
@@ -477,7 +495,8 @@ class AppController extends ChangeNotifier {
         until: at.isBefore(end) ? at : end,
       );
     }
-    final left = (earnedToday - used.inMinutes).clamp(0, 24 * 60);
+    final usedMinutes = used.inMinutes;
+    final left = (earnedToday - usedMinutes).clamp(0, 24 * 60);
     _earnedLeftCache = (
       at: at,
       rules: rules,
@@ -485,9 +504,10 @@ class AppController extends ChangeNotifier {
       history: history,
       aiPasses: aiPasses,
       usageCount: usage.length,
+      usedMinutes: usedMinutes,
       left: left,
     );
-    return left;
+    return (left: left, usedMinutes: usedMinutes);
   }
 
   Future<void> _savePasses() async {
@@ -630,8 +650,18 @@ class AppController extends ChangeNotifier {
   }
 
   /// Minute of the day the current Focus hours end, or null outside them.
-  int? get focusHoursEnd =>
-      focusHours.where((w) => w.contains(now, location)).firstOrNull?.endMinute;
+  int? get focusHoursEnd {
+    (DateTime, DateTime)? found;
+    int? endMinute;
+    for (final window in focusHours) {
+      final span = window.span(now, location);
+      if (span != null && (found == null || span.$2.isAfter(found.$2))) {
+        found = span;
+        endMinute = window.endMinute;
+      }
+    }
+    return endMinute;
+  }
 
   /// Minute of the day Focus hours next start today, or null if not today.
   int? get focusHoursNextStart {
@@ -696,6 +726,7 @@ class AppController extends ChangeNotifier {
   bool _foregroundCheckPending = false;
   Completer<void>? _refreshDone;
   bool _resetting = false;
+  bool accountDeleted = false;
   bool _disposed = false;
   int _ticks = 0;
   DateTime? _previousObservation;
@@ -746,6 +777,7 @@ class AppController extends ChangeNotifier {
   String? _notifiedTrackingError;
   String? blockedSource;
   String? blockMessage;
+  bool _holdingWindowsBlock = false;
   Future<void> Function()? showBlock;
 
   /// Website logos, when the app was started with somewhere to keep them.
@@ -959,6 +991,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> reloadSharedState() async {
+    if (_disposed || _resetting) return;
     await store.transaction(() async {
       rules = await store.rules();
       timezone = await store.setting('timezone') ?? timezone;
@@ -981,7 +1014,9 @@ class AppController extends ChangeNotifier {
           .toList();
       await _loadSharedRevisions();
     });
+    if (_disposed || _resetting) return;
     await _updateCompletionAlerts();
+    if (_disposed || _resetting) return;
     await reloadUsage();
   }
 
@@ -1352,7 +1387,7 @@ class AppController extends ChangeNotifier {
     requireUnlocked('delete a rule');
     await store.transaction(() async {
       await store.saveRules((await store.rules()).where((r) => r.id != id));
-      await sharedState.queue('rule', id, null, baseRevision: ruleRevision(id));
+      await sharedState.queue('rule', id, null);
     });
     rules = await store.rules();
     _changed();
@@ -1492,9 +1527,12 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> disableTracking({bool notifyNative = true}) async {
+  Future<void> disableTracking({
+    bool notifyNative = true,
+    bool checkUnlock = true,
+  }) async {
     // Android stopping on its own is reported with notifyNative false.
-    if (notifyNative) requireUnlocked('stop tracking');
+    if (notifyNative && checkUnlock) requireUnlocked('stop tracking');
     if (tracker.isAndroid && notifyNative) {
       await tracker.setAndroidTracking(false);
     }
@@ -1528,6 +1566,7 @@ class AppController extends ChangeNotifier {
   }
 
   void dismissBlock() {
+    _holdingWindowsBlock = false;
     if (tracker.isAndroid && blockedSource != null) {
       unawaited(
         tracker.hideAndroidBlock().catchError((Object error) {
@@ -1542,17 +1581,33 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> prepareForReset() async {
-    requireUnlocked('reset this device');
+    if (!accountDeleted) requireUnlocked('reset this device');
+    final hadTimer = _timer != null;
     _resetting = true;
     _timer?.cancel();
-    await disableTracking();
-    await _refreshDone?.future;
-    await _updates?.close();
-    completionAlertsEnabled = false;
-    await store.saveSetting('completion_alerts_enabled', 'false');
-    await completionAlerts?.synchronize(enabled: false);
-    await browserBridge?.disconnect();
-    await browserBridge?.close();
+    _timer = null;
+    _passTimer?.cancel();
+    _passTimer = null;
+    try {
+      await disableTracking(checkUnlock: !accountDeleted);
+      await _refreshDone?.future;
+      await _updates?.close();
+      completionAlertsEnabled = false;
+      await store.saveSetting('completion_alerts_enabled', 'false');
+      await completionAlerts?.synchronize(enabled: false);
+      await browserBridge?.disconnect();
+      await browserBridge?.close();
+    } catch (_) {
+      _resetting = false;
+      if (hadTimer && !_disposed) {
+        _timer = Timer.periodic(
+          const Duration(seconds: 1),
+          (_) => unawaited(refresh()),
+        );
+      }
+      _schedulePassEnd();
+      rethrow;
+    }
   }
 
   void requestForegroundCheck() {
@@ -1575,9 +1630,14 @@ class AppController extends ChangeNotifier {
       final listener = onStrictLockChanged;
       if (locked != _strictLocked || listener != _strictLockListener) {
         if (tracker.isAndroid) await tracker.setAndroidStrictLock(locked);
-        await listener?.call(locked);
         _strictLocked = locked;
         _strictLockListener = listener;
+        try {
+          await listener?.call(locked);
+        } catch (error) {
+          trackingError =
+              'Strict mode background protection unavailable: $error';
+        }
       }
       AndroidTrackingStatus? android;
       if (tracker.isAndroid) {
@@ -1602,8 +1662,11 @@ class AppController extends ChangeNotifier {
             _foregroundSource = current?.source;
             _foregroundSince = now;
           }
-          if (current == null && blockedSource != null) dismissBlock();
+          if (current == null && blockedSource != null && !_holdingWindowsBlock) {
+            dismissBlock();
+          }
           if (blockedSource != null &&
+              !_holdingWindowsBlock &&
               restrictionForSource(blockedSource!) == null) {
             dismissBlock();
           }
@@ -1616,6 +1679,7 @@ class AppController extends ChangeNotifier {
               current.processId,
               browser: browser,
             );
+            if (!trackingEnabled || _disposed || _resetting) return;
             _addressBar = browser && activity.current && activity.host != null
                 ? (source: current.source, host: activity.host!)
                 : null;
@@ -1624,17 +1688,20 @@ class AppController extends ChangeNotifier {
             } else if (_addressBar != null &&
                 restrictWindowsApp != null &&
                 await _closeBlockedSite(current)) {
+              if (!trackingEnabled || _disposed || _resetting) return;
               current = null;
             } else if (current.source != 'windows:grindset.exe' &&
                 restrictWindowsApp != null) {
+              if (!trackingEnabled || _disposed || _resetting) return;
               final reason = restrictionForSource(current.source);
               if (reason == null) {
-                dismissBlock();
+                if (!_holdingWindowsBlock) dismissBlock();
               } else {
                 blockedSource = current.source;
                 blockMessage = reason;
                 _changed();
                 final presented = await restrictWindowsApp!(current);
+                if (!trackingEnabled || _disposed || _resetting) return;
                 if (presented) {
                   lastVerifiedWindowsBlockAt = now;
                   lastVerifiedWindowsBlockSource = current.source;
@@ -1651,9 +1718,10 @@ class AppController extends ChangeNotifier {
                 (activity.idleKnown &&
                     activity.mediaAvailable &&
                     activity.idle >= const Duration(minutes: 3) &&
-                    !(browserBridge
-                            ?.observationFor(current.source)
-                            ?.mediaPlaying ??
+                    !((browserBridge
+                                ?.observationFor(current.source)
+                                ?.mediaPlaying ??
+                            false) ||
                         activity.mediaPlaying))) {
               current = null;
             }
@@ -1709,6 +1777,7 @@ class AppController extends ChangeNotifier {
               from,
               until,
             );
+            if (_disposed || _resetting) return;
             await store.transaction(() async {
               for (final interval in intervals) {
                 await store.putUsage(interval);
@@ -1724,6 +1793,7 @@ class AppController extends ChangeNotifier {
           final source = androidBlockingEnabled
               ? await tracker.androidForegroundSource()
               : null;
+          if (_disposed || _resetting) return;
           if (source == null || !trackingEnabled) {
             if (blockedSource != null) dismissBlock();
           } else {
@@ -1731,11 +1801,13 @@ class AppController extends ChangeNotifier {
           }
         }
       }
+      if (_disposed || _resetting) return;
       if (tick % 5 == 0) await reloadUsage();
       await _checkBudgetWarnings();
       if (tracker.isWindows && trackingEnabled) runtimeCheckedAt = now;
       trackingError = android?.error;
     } catch (error) {
+      if (_disposed || _resetting) return;
       trackingError = 'Tracking interrupted: $error';
       _webInterval = null;
       _lastWebObservation = null;
@@ -1746,7 +1818,7 @@ class AppController extends ChangeNotifier {
       _refreshing = false;
       _refreshDone?.complete();
       _refreshDone = null;
-      _changed();
+      if (!_disposed) _changed();
       if (_foregroundCheckPending) requestForegroundCheck();
     }
   }
@@ -1862,13 +1934,7 @@ class AppController extends ChangeNotifier {
     String source, {
     Map<ActivityRule, String?>? reasons,
   }) {
-    // Only these checks need the lock, and working it out visits every rule.
-    final lock = uninstallers.contains(source) || source.startsWith('windows:')
-        ? strictLock
-        : null;
-    if (lock != null && uninstallers.contains(source)) {
-      return 'Strict mode: uninstalling apps is paused $lock.';
-    }
+    final lock = source.startsWith('windows:') ? strictLock : null;
     if (lock != null && _browserWithoutExtension(source)) {
       return BrowserBridge.supports(source)
           ? 'Strict mode: turn on the Grindset extension in this browser to use it $lock.'
@@ -1943,7 +2009,10 @@ class AppController extends ChangeNotifier {
     // On Windows a tracking problem is a notification, once when it starts,
     // not a notice on every page.
     final error = trackingError;
-    if (tracker.isWindows && error != null && _notifiedTrackingError == null) {
+    if (!_disposed &&
+        tracker.isWindows &&
+        error != null &&
+        _notifiedTrackingError == null) {
       unawaited(
         completionAlerts?.showTrackingProblem(error).catchError((_) {}),
       );

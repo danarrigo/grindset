@@ -39,6 +39,8 @@ class _CloudServer {
   final revoked = <String>{};
   Completer<void>? uploadGate;
   Completer<void>? uploadArrived;
+  Completer<void>? earnedGate;
+  Completer<void>? earnedArrived;
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -206,6 +208,8 @@ class _CloudServer {
         revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
         request.response.statusCode = 204;
       } else if (path == '/rest/v1/earned_time' && request.method == 'POST') {
+        if (!(earnedArrived?.isCompleted ?? true)) earnedArrived!.complete();
+        await earnedGate?.future;
         final decoded = jsonDecode(body);
         earnedTime = Map<String, dynamic>.from(
           (decoded is List ? decoded.single : decoded) as Map,
@@ -949,4 +953,99 @@ void main() {
     expect(client.auth.currentUser, isNull);
     expect(server.uploads, uploadsBefore, reason: 'nothing more is uploaded');
   });
+
+  test(
+    'partial sync failure still reloads shared state committed to SQLite',
+    () async {
+      server.sharedRows.add({
+        'kind': 'setting',
+        'id': 'strict_mode',
+        'revision': ++server.sharedRevision,
+        'value': {'enabled': true},
+      });
+      await store.putUsage(interval('pending-usage'));
+      server.failUploads = true;
+      final controller = AppController(store: store, tracker: NativeTracker());
+      await controller.initialize(poll: false);
+      addTearDown(controller.dispose);
+      final reloaded = Completer<void>();
+      await sync.startAutomatic(
+        deviceId: 'desktop',
+        platform: 'Windows',
+        since: () => since,
+        onDownloaded: () async {
+          await controller.reloadSharedState();
+          if (!reloaded.isCompleted) reloaded.complete();
+        },
+      );
+      await reloaded.future.timeout(const Duration(seconds: 5));
+      expect(controller.strictMode, isTrue);
+      expect(sync.lastError, isNotNull);
+    },
+  );
+
+  test(
+    'a local earned-time edit during first sync stays pending and uploads next',
+    () async {
+      final controller = AppController(store: store, tracker: NativeTracker());
+      await controller.initialize(poll: false);
+      addTearDown(controller.dispose);
+      await controller.setEarnedTime(enabled: true, focusMinutes: 8);
+      server.earnedArrived = Completer<void>();
+      server.earnedGate = Completer<void>();
+      final firstSync = sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      await server.earnedArrived!.future.timeout(const Duration(seconds: 5));
+      // Edit again while the first upload is in flight.
+      await controller.setEarnedTime(enabled: false, focusMinutes: 12);
+      server.earnedGate!.complete();
+      await firstSync;
+      expect(await store.setting('earned_time_pending'), 'true');
+      expect(await store.setting('earned_time_synced'), 'true');
+      // Next sync uploads the newer local edit instead of clobbering it.
+      server.earnedArrived = null;
+      server.earnedGate = null;
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      expect(server.earnedTime, containsPair('enabled', false));
+      expect(server.earnedTime, containsPair('focus_minutes', 12));
+    },
+  );
+
+  test(
+    'deleteRule uses the authoritative SQLite revision when in-memory cache is stale',
+    () async {
+      final controller = AppController(store: store, tracker: NativeTracker());
+      await controller.initialize(poll: false);
+      addTearDown(controller.dispose);
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      // Do NOT call reloadSharedState(): controller._ruleRevisions still has 0,
+      // while SQLite sync_entities has revision 1.
+      expect(controller.ruleRevision('games'), 0);
+      await controller.deleteRule('games');
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      expect(sync.conflicts, isEmpty);
+      expect(
+        server.sharedRows.singleWhere((r) => r['id'] == 'games')['value'],
+        isNull,
+      );
+    },
+  );
 }

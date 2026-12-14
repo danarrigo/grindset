@@ -53,11 +53,20 @@ class SiteLogos {
     }
     await _slot();
     var reached = false;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 8)
+      ..userAgent = 'Mozilla/5.0 (compatible; Grindset)';
     try {
       // A slow or stalling site gives up quickly and keeps its letter tile.
-      (logo, reached) = await _fetch(host)
-          .timeout(const Duration(seconds: 20), onTimeout: () => (null, false));
+      (logo, reached) = await _fetch(host, client).timeout(
+        const Duration(seconds: 20),
+        onTimeout: () {
+          client.close(force: true);
+          return (null, false);
+        },
+      );
     } finally {
+      client.close(force: true);
       _release();
     }
     // Offline or the site did not answer: try again next time Grindset
@@ -95,10 +104,7 @@ class SiteLogos {
   }
 
   /// The logo, and whether the site answered at all.
-  Future<(Uint8List?, bool)> _fetch(String host) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 8)
-      ..userAgent = 'Mozilla/5.0 (compatible; Grindset)';
+  Future<(Uint8List?, bool)> _fetch(String host, HttpClient client) async {
     var reached = false;
     Future<(Uint8List, Uri)?> get(Uri uri, {bool start = false}) =>
         _get(client, uri, start: start, answered: () => reached = true);
@@ -136,8 +142,6 @@ class SiteLogos {
       return (bestWidth >= 16 ? best : null, reached);
     } catch (_) {
       return (null, reached);
-    } finally {
-      client.close(force: true);
     }
   }
 
@@ -160,7 +164,10 @@ class SiteLogos {
       answered();
       if (response.statusCode != 200 ||
           (!start && response.contentLength > _maxBytes)) {
-        await response.drain<void>().catchError((_) {});
+        await response
+            .drain<void>()
+            .timeout(const Duration(seconds: 5))
+            .catchError((_) {});
         return null;
       }
       final bytes = BytesBuilder(copy: false);
@@ -171,10 +178,10 @@ class SiteLogos {
           break;
         }
       }
-      final redirects = response.redirects;
-      final at = redirects.isEmpty
-          ? uri
-          : uri.resolveUri(redirects.last.location);
+      var at = uri;
+      for (final redirect in response.redirects) {
+        at = at.resolveUri(redirect.location);
+      }
       return (bytes.takeBytes(), at);
     } catch (_) {
       return null;
@@ -221,16 +228,24 @@ class SiteLogos {
   /// The image's width, or 0 when it cannot be shown or would be invisible
   /// on the white tile (a white logo on a transparent background).
   static Future<int> _width(Uint8List bytes) async {
+    ui.ImmutableBuffer? buffer;
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    ui.Image? image;
     try {
-      final codec = await ui.instantiateImageCodec(bytes);
+      buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      final width = descriptor.width;
+      final height = descriptor.height;
+      if (width <= 0 || height <= 0 || width > 4096 || height > 4096) return 0;
+      codec = await descriptor.instantiateCodec(
+        targetWidth: width > 128 ? 128 : width,
+      );
       final frame = await codec.getNextFrame();
-      final image = frame.image;
-      final width = image.width;
+      image = frame.image;
       final pixels = await image.toByteData(
         format: ui.ImageByteFormat.rawStraightRgba,
       );
-      image.dispose();
-      codec.dispose();
       if (pixels == null) return 0;
       var visible = 0;
       var opaque = 0;
@@ -246,6 +261,11 @@ class SiteLogos {
       return opaque > 0 && visible >= opaque * .05 ? width : 0;
     } catch (_) {
       return 0;
+    } finally {
+      image?.dispose();
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer?.dispose();
     }
   }
 }

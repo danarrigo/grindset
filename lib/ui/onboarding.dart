@@ -127,6 +127,7 @@ class _OnboardingState extends State<Onboarding> {
         if (mounted) setState(() => _saving = false);
       }
     }
+    if (!mounted) return;
     if (_step == _steps - 1) {
       widget.onDone();
     } else {

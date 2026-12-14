@@ -196,4 +196,13 @@ void main() {
     );
     expect(checksForUpdates(windows: false, android: false), isFalse);
   });
+
+  test('corrupt cached release JSON does not wedge update checks', () async {
+    await store.saveSetting('update_release', '{not-json');
+    final updates = watch();
+    await updates.load();
+    expect(updates.available, isNull);
+    await updates.checkIfDue();
+    expect(updates.available?.version, published);
+  });
 }

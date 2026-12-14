@@ -47,7 +47,12 @@ object ExportFile {
         executor.execute {
             try {
                 job.first.inputStream().use { input ->
-                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { output -> input.copyTo(output) }
+                    val stream = try {
+                        context.contentResolver.openOutputStream(uri, "wt")
+                    } catch (_: Exception) {
+                        context.contentResolver.openOutputStream(uri, "w")
+                    }
+                    checkNotNull(stream).use { output -> input.copyTo(output) }
                 }
                 main.post { job.second.success(true) }
             } catch (_: Exception) {

@@ -9,6 +9,7 @@ import '../core/activity.dart';
 import '../data/cloud_sync.dart';
 import '../data/shared_state.dart';
 import '../platform/app_links.dart';
+import 'unlock_pause_dialog.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -196,7 +197,31 @@ class _CloudPanelState extends State<CloudPanel> {
       ),
     );
     if (retry == null || !mounted) return;
+    if (retry) {
+      if (widget.controller.strictLock != null) {
+        return _run(
+          () async => widget.controller.requireUnlocked('apply an offline edit'),
+        );
+      }
+      if (widget.controller.needsUnlockPause) {
+        final reason = await showDialog<String>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => UnlockPauseDialog(
+            what: 'apply an offline edit',
+            seconds: widget.controller.unlockPause,
+            because: widget.controller.blockingNow ?? 'right now',
+          ),
+        );
+        if (reason == null || !mounted) return;
+        await _run(
+          () => widget.controller.recordUnlock('apply an offline edit', reason),
+        );
+        if (!mounted || widget.controller.needsUnlockPause) return;
+      }
+    }
     await _run(() async {
+      if (retry) widget.controller.requireUnlocked('apply an offline edit');
       final cloud = widget.cloud!;
       await cloud.resolveConflict(
         conflict.change.mutationId,
@@ -209,6 +234,27 @@ class _CloudPanelState extends State<CloudPanel> {
   }
 
   Future<void> _deleteAccount() async {
+    if (widget.controller.strictLock != null) {
+      return _run(
+        () async => widget.controller.requireUnlocked('delete your account'),
+      );
+    }
+    if (widget.controller.needsUnlockPause) {
+      final reason = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => UnlockPauseDialog(
+          what: 'delete your account',
+          seconds: widget.controller.unlockPause,
+          because: widget.controller.blockingNow ?? 'right now',
+        ),
+      );
+      if (reason == null || !mounted) return;
+      await _run(
+        () => widget.controller.recordUnlock('delete your account', reason),
+      );
+      if (!mounted || widget.controller.needsUnlockPause) return;
+    }
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -235,7 +281,9 @@ class _CloudPanelState extends State<CloudPanel> {
     );
     if (confirmed != true || !mounted) return;
     await _run(() async {
+      widget.controller.requireUnlocked('delete your account');
       await widget.cloud!.client.rpc<dynamic>('delete_account');
+      widget.controller.accountDeleted = true;
       await widget.resetDevice!();
     });
   }
@@ -313,17 +361,20 @@ class _CloudPanelState extends State<CloudPanel> {
                 onPressed: _busy || cloud.syncing
                     ? null
                     : () => _run(() async {
-                        await cloud.synchronize(
-                          deviceId: widget.controller.deviceId,
-                          platform: widget.controller.tracker.isWindows
-                              ? 'Windows'
-                              : 'Android',
-                          since: accountDay(
-                            widget.controller.now,
-                            widget.controller.location,
-                          ).$1,
-                        );
-                        await widget.controller.reloadSharedState();
+                        try {
+                          await cloud.synchronize(
+                            deviceId: widget.controller.deviceId,
+                            platform: widget.controller.tracker.isWindows
+                                ? 'Windows'
+                                : 'Android',
+                            since: accountDay(
+                              widget.controller.now,
+                              widget.controller.location,
+                            ).$1,
+                          );
+                        } finally {
+                          await widget.controller.reloadSharedState();
+                        }
                         if (mounted) {
                           setState(
                             () => _message =

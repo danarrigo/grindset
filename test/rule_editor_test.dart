@@ -360,4 +360,35 @@ void main() {
     expect(find.textContaining('earned'), findsNothing);
     expect(find.textContaining('Distractions is blocked'), findsOneWidget);
   });
+
+  testWidgets(
+    'pasted URLs normalize to hosts, invalid Android IDs are rejected, and unsyncable sources are hidden',
+    (tester) async {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(
+          sources: const {'windows:not_an_exe', 'android:not_a_package'},
+          recentUse: const [
+            (source: 'windows:weird_bin', duration: Duration(minutes: 20)),
+          ],
+        ),
+        (value) => saved = value,
+      );
+      expect(find.text('not_an_exe'), findsNothing);
+      expect(find.text('weird_bin'), findsNothing);
+
+      final search = find.widgetWithText(TextField, 'Search apps and websites');
+      await tester.enterText(search, 'android:youtube');
+      await tester.pumpAndSettle();
+      expect(find.text('Android app'), findsNothing);
+
+      await tester.enterText(search, 'https://www.x.com/home?tab=1#top');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, 'Add x.com').first);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Save rule');
+      expect(saved!.sources, {'web:x.com'});
+    },
+  );
 }

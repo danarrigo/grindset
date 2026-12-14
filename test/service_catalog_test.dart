@@ -69,4 +69,16 @@ void main() {
     expect(sourceName('android:com.netflix.mediaclient'), 'Netflix');
     expect(sourceName('web:example.com'), 'example.com');
   });
+
+  test('game services resolve to their own logos', () {
+    expect(logoHost('android:com.supercell.clashroyale'), 'clashroyale.com');
+    expect(logoHost('android:com.supercell.brawlstars'), 'brawlstars.com');
+    expect(logoHost('android:com.king.candycrushsaga'), 'king.com');
+    expect(logoHost('android:com.nianticlabs.pokemongo'), 'pokemongolive.com');
+    expect(logoHost('windows:cod.exe'), 'callofduty.com');
+    expect(logoHost('windows:among us.exe'), 'innersloth.com');
+    expect(logoHost('android:com.kiloo.subwaysurf'), 'subwaysurfers.com');
+    expect(logoHost('windows:dota2.exe'), 'dota2.com');
+    expect(logoHost('windows:cs2.exe'), 'counter-strike.net');
+  });
 }

@@ -54,3 +54,33 @@ test("the toolbar badge shows the earned minutes in grey, and an AI pass keeps i
   assert.equal(badge({enabled: true}, now).text, "");
   assert.equal(badge({...config, enabled: false}, now).text, "OFF");
 });
+
+test("active AI passes unblock matching hosts and subdomains in both rules and open tabs", () => {
+  const now = Date.parse("2026-11-10T10:00:00Z");
+  const active = "2026-11-10T10:05:00Z";
+  const expired = "2026-11-10T09:59:00Z";
+  const config = {
+    enabled: true,
+    blocked: [{domain: "google.com", reason: "Focus"}, {domain: "youtube.com", reason: "Focus"}],
+    passes: [
+      {domain: "docs.google.com", until: active},
+      {domain: "youtube.com", until: active},
+      {domain: "expired.google.com", until: expired},
+    ],
+  };
+  assert.equal(restrictionForHost(config, "docs.google.com", now), null);
+  assert.equal(restrictionForHost(config, "sub.docs.google.com", now), null);
+  assert.equal(restrictionForHost(config, "youtube.com", now), null);
+  assert.equal(restrictionForHost(config, "mail.google.com", now)?.reason, "Focus");
+  assert.equal(restrictionForHost(config, "expired.google.com", now)?.reason, "Focus");
+
+  const rules = buildRules(config, "chrome-extension://fixture/blocked.html", now);
+  assert.equal(rules.length, 1);
+  assert.deepEqual(rules[0].condition.requestDomains, ["google.com"]);
+  assert.deepEqual(rules[0].condition.excludedRequestDomains, ["docs.google.com"]);
+});
+
+test("malformed percent-encoding in blocked page hash does not throw", () => {
+  assert.deepEqual(blockedTarget("%E0%A4%A|https://youtube.com/"), {domain: null, back: null});
+  assert.deepEqual(blockedTarget("youtube.com|https://youtube.com/%E0%A4%A"), {domain: "youtube.com", back: "https://youtube.com/%E0%A4%A"});
+});

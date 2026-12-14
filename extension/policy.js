@@ -12,27 +12,52 @@ export function hostFromUrl(value) {
   } catch { return null; }
 }
 
-export function restrictionForHost(config, value) {
+function activePasses(config, now = Date.now()) {
+  return [...new Set((config.passes ?? [])
+    .filter(pass => !pass.until || Date.parse(pass.until) > now)
+    .map(pass => websiteHost(pass.domain))
+    .filter(Boolean))].sort();
+}
+
+export function restrictionForHost(config, value, now = Date.now()) {
   const host = websiteHost(value);
   const matches = domain => { const root = websiteHost(domain); return root && (host === root || host?.endsWith(`.${root}`)); };
   if (!config.enabled || !host) return null;
+  if (activePasses(config, now).some(matches)) return null;
   return (config.blocked ?? []).find(entry => matches(entry.domain)) ?? null;
 }
 
-export function buildRules(config, blockedPage) {
+export function buildRules(config, blockedPage, now = Date.now()) {
   if (!config.enabled) return [];
+  const passes = activePasses(config, now);
   const blocked = [...new Set((config.blocked ?? []).map(entry => websiteHost(entry.domain)).filter(Boolean))].sort();
   let id = 1;
-  return [
+  const rules = [];
+  for (const domain of blocked) {
+    if (passes.some(pass => domain === pass || domain.endsWith(`.${pass}`))) continue;
+    const excluded = passes.filter(pass => pass.endsWith(`.${domain}`));
+    const condition = {
+      regexFilter: "^https?://.*$",
+      requestDomains: [domain],
+      ...(excluded.length ? {excludedRequestDomains: excluded} : {}),
+      resourceTypes: ["main_frame"],
+    };
     // The blocked page keeps the address, to go back to if an AI allows a few minutes.
-    ...blocked.map(domain => ({id: id++, priority: 1, action: {type: "redirect", redirect: {regexSubstitution: `${blockedPage}#${encodeURIComponent(domain)}|\\0`}}, condition: {regexFilter: "^https?://.*$", requestDomains: [domain], resourceTypes: ["main_frame"]}})),
-  ];
+    rules.push({id: id++, priority: 1, action: {type: "redirect", redirect: {regexSubstitution: `${blockedPage}#${encodeURIComponent(domain)}|\\0`}}, condition});
+  }
+  return rules;
 }
 
 /** The blocked page's hash: the site, then the address it was going to. */
 export function blockedTarget(hash) {
   const split = hash.indexOf("|");
-  const domain = websiteHost(decodeURIComponent(split < 0 ? hash : hash.slice(0, split)));
+  let rawDomain;
+  try {
+    rawDomain = decodeURIComponent(split < 0 ? hash : hash.slice(0, split));
+  } catch {
+    return {domain: null, back: null};
+  }
+  const domain = websiteHost(rawDomain);
   const wanted = split < 0 ? null : hash.slice(split + 1);
   // Only ever back to the blocked site itself.
   const same = domain && restrictionForHost({enabled: true, blocked: [{domain}]}, hostFromUrl(wanted));

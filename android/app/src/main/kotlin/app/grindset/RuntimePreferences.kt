@@ -42,8 +42,9 @@ object RuntimePreferences {
                     is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
                 }
             }
-            editor.commit()
-            legacy.edit().clear().commit()
+            if (editor.commit()) {
+                legacy.edit().clear().commit()
+            }
         }
         if (Build.VERSION.SDK_INT >= 26) {
             val manager = context.getSystemService(NotificationManager::class.java)

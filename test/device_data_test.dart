@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
@@ -7,6 +8,7 @@ import 'package:grindset/data/device_auth_storage.dart';
 import 'package:grindset/data/device_data.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/platform/site_logos.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -83,4 +85,37 @@ void main() {
     expect(next.history, isEmpty);
     expect(next.rules, isEmpty);
   });
+
+  test(
+    'device reset removes cached site logos and completes after account deletion under strict mode',
+    () async {
+      final logosDir = await Directory.systemTemp.createTemp(
+        'grindset-logos-reset-',
+      );
+      addTearDown(() async {
+        if (await logosDir.exists()) await logosDir.delete(recursive: true);
+      });
+      await File(
+        '${logosDir.path}${Platform.pathSeparator}example.com',
+      ).writeAsBytes([1, 2, 3]);
+      final store = LocalStore.memory();
+      addTearDown(store.close);
+      final controller = AppController(store: store, tracker: NativeTracker());
+      addTearDown(controller.dispose);
+      await controller.initialize(poll: false);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+      await expectLater(
+        controller.prepareForReset(),
+        throwsA(isA<StrictModeLocked>()),
+      );
+      controller.accountDeleted = true;
+      controller.siteLogos = SiteLogos(logosDir);
+      await DeviceData(controller: controller).reset();
+      expect(await logosDir.exists(), isFalse);
+    },
+  );
 }

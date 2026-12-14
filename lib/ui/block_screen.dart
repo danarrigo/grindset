@@ -33,13 +33,12 @@ class BlockScreen extends StatelessWidget {
         TimeOfDay.fromDateTime(tz.TZDateTime.from(at, c.location))
             .format(context);
     final from = span?.from;
+    final total = from == null ? 0 : span!.until.difference(from).inMicroseconds;
     final progress = span == null
         ? null
-        : from == null
+        : from == null || total <= 0
         ? 1.0
-        : (c.now.difference(from).inSeconds /
-                  span.until.difference(from).inSeconds)
-              .clamp(0.0, 1.0);
+        : (c.now.difference(from).inMicroseconds / total).clamp(0.0, 1.0);
     final left = span?.until.difference(c.now);
     final detail = span == null
         ? null
@@ -49,103 +48,113 @@ class BlockScreen extends StatelessWidget {
     return Material(
       color: Theme.of(context).scaffoldBackgroundColor,
       child: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Spacer(flex: 3),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: SourceIcon(
-                      controller: c,
-                      sources: [source],
-                      name: name,
-                      size: 52,
-                    ),
-                  ),
-                  const SizedBox(height: 28),
-                  Text(
-                    'Not now,\n$name.',
-                    maxLines: 4,
-                    style: TextStyle(
-                      fontSize: name.length > 14 ? 38 : 48,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: name.length > 14 ? -1.3 : -1.8,
-                      height: 1.04,
-                      color: colors.onSurface,
-                    ),
-                  ),
-                  const SizedBox(height: 32),
-                  if (span != null) ...[
-                    _Bar(progress: progress!),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      spacing: 12,
-                      runSpacing: 4,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: 440,
+                  minHeight: constraints.maxHeight,
+                ),
+                child: IntrinsicHeight(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          span.label,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+                        const Spacer(flex: 3),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SourceIcon(
+                            controller: c,
+                            sources: [source],
+                            name: name,
+                            size: 52,
                           ),
                         ),
+                        const SizedBox(height: 28),
                         Text(
-                          detail!,
+                          'Not now,\n$name.',
+                          maxLines: 4,
                           style: TextStyle(
-                            fontSize: 15,
-                            color: colors.onSurfaceVariant,
+                            fontSize: name.length > 14 ? 38 : 48,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: name.length > 14 ? -1.3 : -1.8,
+                            height: 1.04,
+                            color: colors.onSurface,
                           ),
+                        ),
+                        const SizedBox(height: 32),
+                        if (span != null) ...[
+                          _Bar(progress: progress!),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            spacing: 12,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                span.label,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                detail!,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: colors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ] else
+                          Text(
+                            c.blockMessage ??
+                                'An active rule is blocking this app.',
+                            style: TextStyle(
+                              fontSize: 15,
+                              height: 1.45,
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        const Spacer(flex: 4),
+                        FilledButton(
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(54),
+                            textStyle: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onPressed: onBack,
+                          child: const Text('Back to work'),
+                        ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          height: 48,
+                          child: onNeedTime == null
+                              ? null
+                              : TextButton(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: colors.onSurfaceVariant,
+                                    textStyle: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                  onPressed: onNeedTime,
+                                  child: const Text(
+                                    'Need it? Ask AI for a few minutes',
+                                  ),
+                                ),
                         ),
                       ],
                     ),
-                  ] else
-                    Text(
-                      c.blockMessage ?? 'An active rule is blocking this app.',
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.45,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                  const Spacer(flex: 4),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size.fromHeight(54),
-                      textStyle: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    onPressed: onBack,
-                    child: const Text('Back to work'),
                   ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    height: 48,
-                    child: onNeedTime == null
-                        ? null
-                        : TextButton(
-                            style: TextButton.styleFrom(
-                              foregroundColor: colors.onSurfaceVariant,
-                              textStyle: const TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 14,
-                              ),
-                            ),
-                            onPressed: onNeedTime,
-                            child: const Text(
-                              'Need it? Ask AI for a few minutes',
-                            ),
-                          ),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -163,9 +172,10 @@ class _Bar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final done = (progress * 1000).round();
+    final clamped = progress.isFinite ? progress.clamp(0.0, 1.0) : 0.0;
+    final done = (clamped * 1000).round();
     return Semantics(
-      label: '${(progress * 100).round()} percent through',
+      label: '${(clamped * 100).round()} percent through',
       child: SizedBox(
         height: 10,
         child: Row(

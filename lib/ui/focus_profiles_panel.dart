@@ -4,6 +4,7 @@ import 'package:uuid/uuid.dart';
 import '../app_controller.dart';
 import '../core/activity.dart';
 import '../core/focus_profile.dart';
+import 'unlock_pause_dialog.dart';
 
 class FocusProfilesPanel extends StatefulWidget {
   const FocusProfilesPanel({super.key, required this.controller});
@@ -15,13 +16,33 @@ class FocusProfilesPanel extends StatefulWidget {
 class _FocusProfilesPanelState extends State<FocusProfilesPanel> {
   bool _busy = false;
   String? _error;
+  Future<bool> _passUnlockPause(String what) async {
+    final c = widget.controller;
+    final reason = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => UnlockPauseDialog(
+        what: what,
+        seconds: c.unlockPause,
+        because: c.blockingNow ?? 'right now',
+      ),
+    );
+    if (reason == null || !mounted) return false;
+    await c.recordUnlock(what, reason);
+    return true;
+  }
+
   Future<void> _run(Future<void> Function() action) async {
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await action();
+      try {
+        await action();
+      } on UnlockPauseNeeded catch (pause) {
+        if (await _passUnlockPause(pause.what)) await action();
+      }
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     } finally {

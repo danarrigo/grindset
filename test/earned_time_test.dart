@@ -36,13 +36,16 @@ void main() {
   }
 
   void focused(int minutes) {
+    final start = c.history.isEmpty
+        ? DateTime.utc(2026, 11, 10, 1)
+        : c.history.last.end;
     c.history = [
       ...c.history,
       FocusSession(
         id: 'f${ids++}',
         phase: SessionPhase.focus,
-        start: DateTime.utc(2026, 11, 10, 1),
-        end: DateTime.utc(2026, 11, 10, 1, minutes),
+        start: start,
+        end: start.add(Duration(minutes: minutes)),
       ),
     ];
   }
@@ -377,5 +380,35 @@ void main() {
     );
     expect(c.earnedTimeEnabled, isTrue);
     expect(c.focusPerEarnedMinute, 10);
+  });
+
+  test('overlapping focus sessions across devices are not double-counted', () {
+    c.history = [
+      FocusSession(
+        id: 'pc-focus',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 10, 2, 0),
+        end: DateTime.utc(2026, 11, 10, 2, 25),
+      ),
+      FocusSession(
+        id: 'phone-focus',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 10, 2, 10),
+        end: DateTime.utc(2026, 11, 10, 2, 35),
+      ),
+    ];
+    // 2:00-2:35 is 35 unique minutes -> 7 earned minutes (not 50 min -> 10).
+    expect(c.focusedToday, const Duration(minutes: 35));
+    expect(c.earnedToday, 7);
+    expect(c.earnedLeft, 7);
+  });
+
+  test('in deficit, nextIn reports total focus needed for a usable minute', () async {
+    focused(7);
+    await use('web:youtube.com', 8 * 60, 2);
+    // 7 min focused (1 earned), 2 min used -> need (2 + 1) * 5 - 7 = 8 more min.
+    expect(c.earnedLeft, 0);
+    expect(c.earnedBalance!.nextIn, 8);
+    expect(c.earnedBalance!.line, '0 min · focus 8 more min to earn 1');
   });
 }

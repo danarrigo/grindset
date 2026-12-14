@@ -583,9 +583,10 @@ class _Bar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final done = (part.clamp(0.0, 1.0) * 1000).round();
+    final clamped = part.isFinite ? part.clamp(0.0, 1.0) : 0.0;
+    final done = (clamped * 1000).round();
     return Semantics(
-      label: '${(part * 100).round()} percent through',
+      label: '${(clamped * 100).round()} percent through',
       child: SizedBox(
         height: 10,
         child: Row(

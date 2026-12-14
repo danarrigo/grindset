@@ -134,16 +134,30 @@ class _RuleEditorState extends State<RuleEditor> {
           return id;
         }
         if (source.startsWith('android:')) {
-          if (!RegExp(r'^android:[^\s/:]+$').hasMatch(source)) {
+          if (!syncableSource(source)) {
             throw ArgumentError(
               'Use an Android app ID such as android:com.google.android.youtube.',
             );
           }
           return source;
         }
-        final host = websiteHost(
-          source.startsWith('web:') ? source.substring(4) : source,
-        );
+        var candidate = source.startsWith('web:')
+            ? source.substring(4)
+            : source;
+        if (candidate.contains('://')) {
+          final parsed = Uri.tryParse(candidate);
+          if (parsed == null ||
+              (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+              parsed.host.isEmpty) {
+            throw ArgumentError('Type a website such as example.com.');
+          }
+          candidate = parsed.host;
+        } else {
+          candidate = candidate.split(RegExp(r'[/?#]')).first;
+          final colon = candidate.indexOf(':');
+          if (colon >= 0) candidate = candidate.substring(0, colon);
+        }
+        final host = websiteHost(candidate);
         if (host == null) {
           throw ArgumentError('Type a website such as example.com.');
         }
@@ -199,6 +213,11 @@ class _RuleEditorState extends State<RuleEditor> {
       }
       if (sources.length > 256) {
         throw ArgumentError('Choose up to 256 apps and websites.');
+      }
+      if (sources.any((s) => !syncableSource(s))) {
+        throw ArgumentError(
+          'Use valid website domains, Android app IDs or Windows .exe names.',
+        );
       }
       final rule = ActivityRule(
         id: widget.rule?.id ?? const Uuid().v4(),
@@ -268,7 +287,9 @@ class _RuleEditorState extends State<RuleEditor> {
       ..._windowsApps.keys,
       ..._installed.keys,
       ...?widget.rule?.sources,
-    }.map((s) => s.startsWith('windows:') ? s.toLowerCase() : s);
+    }
+        .map((s) => s.startsWith('windows:') ? s.toLowerCase() : s)
+        .where(syncableSource);
     return [
       for (final MapEntry(:key, :value) in _group(observed).entries)
         if (serviceNamed(key) case final service?)
@@ -292,6 +313,7 @@ class _RuleEditorState extends State<RuleEditor> {
     final totals = <String, (Duration, Set<String>)>{};
     for (final (:source, :duration) in widget.recentUse) {
       if (duration < const Duration(minutes: 1) ||
+          !syncableSource(source) ||
           serviceFor(source)?.category == 'Whole browser') {
         continue;
       }

@@ -276,13 +276,19 @@ class SharedState {
         [record['revision'], change.kind, change.id, change.baseRevision],
       );
     }
-    await _receive(record);
+    await _receive(
+      record,
+      trimUnconfirmedFocus: same && !applied && change.kind == 'focus',
+    );
   });
 
   Future<void> receive(Map<String, dynamic> record) =>
       store.transaction(() => _receive(record));
 
-  Future<void> _receive(Map<String, dynamic> record) async {
+  Future<void> _receive(
+    Map<String, dynamic> record, {
+    bool trimUnconfirmedFocus = false,
+  }) async {
     final kind = record['kind'] as String;
     final id = record['id'] as String;
     final remoteRevision = record['revision'] as int;
@@ -313,7 +319,14 @@ class SharedState {
           variables: [Variable(kind), Variable(id)],
         )
         .getSingleOrNull();
-    if (pending == null) await _apply(kind, id, value);
+    if (pending == null) {
+      await _apply(
+        kind,
+        id,
+        value,
+        trimUnconfirmedFocus: trimUnconfirmedFocus,
+      );
+    }
   }
 
   Future<FocusSession> _history(FocusSession session) async {
@@ -343,8 +356,9 @@ class SharedState {
   Future<void> _apply(
     String kind,
     String id,
-    Map<String, dynamic>? value,
-  ) async {
+    Map<String, dynamic>? value, {
+    bool trimUnconfirmedFocus = false,
+  }) async {
     switch (kind) {
       case 'rule':
         final rules = await store.rules();
@@ -399,7 +413,10 @@ class SharedState {
         final oldValue = _decode(await store.setting('active_session'));
         final old = oldValue == null ? null : FocusSession.fromJson(oldValue);
         final next = value == null ? null : FocusSession.fromJson(value);
-        if (old != null && old.id != next?.id && old.end.isAfter(_now)) {
+        if (trimUnconfirmedFocus &&
+            old != null &&
+            old.id != next?.id &&
+            old.end.isAfter(_now)) {
           if (_now.isAfter(old.start)) {
             final stopped = old.finish(_now);
             await _history(stopped);

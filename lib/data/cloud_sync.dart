@@ -28,6 +28,7 @@ class CloudSync extends ChangeNotifier {
   String? notice;
   static const _requestTimeout = Duration(seconds: 20);
   Future<void>? _inFlight;
+  Future<void>? _reloading;
 
   /// Past days rarely change: the last 7 days are fetched on the first sync
   /// and hourly after, for weekly insights across devices; today every sync.
@@ -38,6 +39,7 @@ class CloudSync extends ChangeNotifier {
   bool _busy = false;
   bool _disposed = false;
   bool _automaticRunning = false;
+  bool _pendingReload = false;
   bool _queued = false;
   VoidCallback? _wake;
 
@@ -91,7 +93,6 @@ class CloudSync extends ChangeNotifier {
               platform: platform,
               since: since(),
             );
-            if (!_disposed) await onDownloaded();
             _failures = 0;
           }
         } catch (error) {
@@ -99,6 +100,20 @@ class CloudSync extends ChangeNotifier {
           lastError = error.toString();
           _changed();
         } finally {
+          if (_pendingReload && !_disposed) {
+            _pendingReload = false;
+            late final Future<void> reload;
+            reload = onDownloaded().whenComplete(() {
+              if (identical(_reloading, reload)) _reloading = null;
+            });
+            _reloading = reload;
+            try {
+              await reload;
+            } catch (error) {
+              lastError = error.toString();
+              _changed();
+            }
+          }
           _automaticRunning = false;
           schedule(
             _queued
@@ -192,6 +207,7 @@ class CloudSync extends ChangeNotifier {
           }, onConflict: 'user_id,id')
           .select()
           .timeout(_requestTimeout);
+      _checkActive(user.id);
       if (registered.any(
         (row) => row['id'] == deviceId && row['revoked_at'] != null,
       )) {
@@ -199,7 +215,9 @@ class CloudSync extends ChangeNotifier {
         return;
       }
       await _synchronizeShared(user.id, deviceId);
+      _pendingReload = true;
       await _synchronizeEarnedTime(user.id);
+      _pendingReload = true;
       final zone = tz.getLocation(await store.setting('timezone') ?? 'UTC');
       final canonicalDay = accountDay(DateTime.now().toUtc(), zone).$1;
       final fetchWeek =
@@ -253,9 +271,11 @@ class CloudSync extends ChangeNotifier {
             await store.putUsage(UsageInterval.fromJson(row), pending: false);
           }
         });
+        _pendingReload = true;
         if (rows.length < 500) break;
       }
       await _downloadPasses(user.id, usageSince);
+      _pendingReload = true;
       final confirmedDevices = await client
           .from('devices')
           .select()
@@ -286,7 +306,13 @@ class CloudSync extends ChangeNotifier {
   Future<void> _removedHere() async {
     removed = true;
     devices = [];
-    await client.auth.signOut(scope: SignOutScope.local);
+    try {
+      await client.auth
+          .signOut(scope: SignOutScope.local)
+          .timeout(const Duration(seconds: 10));
+    } catch (_) {
+      // Local sign-out clears in-memory state first; never hang shutdown.
+    }
   }
 
   /// Removes another device from the account: it is signed out and can no
@@ -332,19 +358,26 @@ class CloudSync extends ChangeNotifier {
       _checkActive(owner);
     }
     // A change made here meanwhile stays pending for the next sync.
-    if (await store.setting('earned_time') != local) return;
-    final row = rows.firstOrNull;
-    if (!upload && row?['enabled'] is bool && row?['focus_minutes'] is int) {
-      await store.saveSetting(
-        'earned_time',
-        encodeEarnedTime((
-          enabled: row!['enabled'] as bool,
-          focusMinutes: row['focus_minutes'] as int,
-        )),
-      );
-    }
-    await store.saveSetting('earned_time_pending', 'false');
-    await store.saveSetting('earned_time_synced', 'true');
+    await store.transaction(() async {
+      if (await store.setting('earned_time') != local) {
+        if (upload || joined || rows.isEmpty) {
+          await store.saveSetting('earned_time_synced', 'true');
+        }
+        return;
+      }
+      final row = rows.firstOrNull;
+      if (!upload && row?['enabled'] is bool && row?['focus_minutes'] is int) {
+        await store.saveSetting(
+          'earned_time',
+          encodeEarnedTime((
+            enabled: row!['enabled'] as bool,
+            focusMinutes: row['focus_minutes'] as int,
+          )),
+        );
+      }
+      await store.saveSetting('earned_time_pending', 'false');
+      await store.saveSetting('earned_time_synced', 'true');
+    });
   }
 
   Future<void> _uploadPasses(String owner) async {
@@ -579,6 +612,9 @@ class CloudSync extends ChangeNotifier {
     } catch (_) {
       /* Pending observations remain retryable. */
     }
+    try {
+      await _reloading;
+    } catch (_) {}
   }
 
   @override

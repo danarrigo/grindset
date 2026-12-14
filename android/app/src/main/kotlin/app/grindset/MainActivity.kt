@@ -32,7 +32,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        ExportFile.cancelPending()
+        if (isFinishing) ExportFile.cancelPending()
         super.onDestroy()
         TrackingRuntime.detach(this)
     }

@@ -3,6 +3,7 @@ const {domain, back} = blockedTarget(location.hash.slice(1));
 const $ = id => document.querySelector(`#${id}`);
 let entry;
 let asking = false;
+let passed = false;
 
 function update() {
   $("send").disabled = !$("why").value.trim() || asking;
@@ -13,7 +14,7 @@ $("why").addEventListener("input", update);
 $("need").addEventListener("click", () => { $("need").hidden = true; $("ask").hidden = false; $("why").focus(); });
 // Once the block is over, the same button opens the site instead.
 let ended = false;
-$("back").addEventListener("click", () => ended ? location.replace(back) : chrome.runtime.sendMessage({type: "close"}));
+$("back").addEventListener("click", () => ended && back ? location.replace(back) : chrome.runtime.sendMessage({type: "close"}));
 
 $("ask").addEventListener("submit", async event => {
   event.preventDefault();
@@ -29,6 +30,7 @@ $("ask").addEventListener("submit", async event => {
 
 // Says how long before going there.
 function opened(minutes, message) {
+  passed = true;
   const until = new Date(Date.now() + minutes * 60000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
   for (const id of ["ask", "need", "span"]) $(id).hidden = true;
   $("title").textContent = `Open for\n${minutes} min.`;
@@ -37,7 +39,7 @@ function opened(minutes, message) {
   $("back").textContent = "Opening…";
   $("back").disabled = true;
   clearInterval(refreshing);
-  setTimeout(() => location.replace(back), 2500);
+  if (back) setTimeout(() => location.replace(back), 2500);
 }
 
 function minutesLeft(until) {
@@ -57,7 +59,8 @@ function draw() {
   $("span").hidden = !entry?.label || Number.isNaN(until);
   $("reason").hidden = !$("span").hidden;
   if (!$("span").hidden) {
-    const part = Number.isNaN(from) ? 1 : Math.min(Math.max((Date.now() - from) / (until - from), 0), 1);
+    const total = until - from;
+    const part = Number.isNaN(from) || total <= 0 ? 1 : Math.min(Math.max((Date.now() - from) / total, 0), 1);
     $("done").style.flexGrow = part;
     $("rest").style.flexGrow = 1 - part;
     $("bar").classList.toggle("whole", part <= 0.001 || part >= 0.999);
@@ -69,14 +72,16 @@ function draw() {
 }
 
 async function refresh() {
+  if (passed) return;
   const result = await chrome.runtime.sendMessage({type: "refresh"});
+  if (passed) return;
   if (!result.ok) { $("status").textContent = result.error; return; }
   $("status").textContent = "";
   entry = restrictionForHost(result.config, domain);
   const canAsk = Boolean(entry && result.config.askAi);
   if (!canAsk) { $("need").hidden = true; $("ask").hidden = true; }
   else if ($("ask").hidden) $("need").hidden = false;
-  ended = !entry;
+  ended = !entry && Boolean(back);
   $("back").textContent = ended ? "Open the site" : "Back to work";
   draw();
 }

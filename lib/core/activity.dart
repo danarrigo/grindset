@@ -392,15 +392,45 @@ bool isStricter(ActivityRule old, ActivityRule next) =>
             next.dailyMinutes! <= old.dailyMinutes!)) &&
     coversWindows(next.schedules, old.schedules);
 
+List<(int, int)> _weeklySegments(Iterable<ScheduleWindow> windows) {
+  final raw = <(int, int)>[];
+  for (final w in windows) {
+    for (final day in w.weekdays) {
+      final offset = (day - 1) * 1440;
+      if (w.startMinute < w.endMinute) {
+        raw.add((offset + w.startMinute, offset + w.endMinute));
+      } else {
+        raw.add((offset + w.startMinute, offset + 1440));
+        final nextOffset = (day % 7) * 1440;
+        if (w.endMinute > 0) raw.add((nextOffset, nextOffset + w.endMinute));
+      }
+    }
+  }
+  if (raw.isEmpty) return const [];
+  raw.sort(
+    (a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2),
+  );
+  final merged = <(int, int)>[raw.first];
+  for (final seg in raw.skip(1)) {
+    final last = merged.last;
+    if (seg.$1 <= last.$2) {
+      if (seg.$2 > last.$2) merged[merged.length - 1] = (last.$1, seg.$2);
+    } else {
+      merged.add(seg);
+    }
+  }
+  return merged;
+}
+
 /// Whether [next] still blocks every time [old] did.
 bool coversWindows(
   Iterable<ScheduleWindow> next,
   Iterable<ScheduleWindow> old,
-) => old.every(
-  (window) => next.any(
-    (w) =>
-        w.startMinute == window.startMinute &&
-        w.endMinute == window.endMinute &&
-        w.weekdays.containsAll(window.weekdays),
-  ),
-);
+) {
+  final required = _weeklySegments(old);
+  if (required.isEmpty) return true;
+  final covered = _weeklySegments(next);
+  return required.every(
+    (need) => covered.any((have) => have.$1 <= need.$1 && have.$2 >= need.$2),
+  );
+}

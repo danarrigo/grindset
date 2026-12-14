@@ -51,36 +51,40 @@ class LocalStore extends GeneratedDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onCreate: (_) async {
-      await customStatement(
-        'CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
-      );
-      await customStatement('''CREATE TABLE intervals (
-      id TEXT PRIMARY KEY, device_id TEXT NOT NULL, source TEXT NOT NULL,
-      start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
-      dirty INTEGER NOT NULL DEFAULT 1, CHECK (end_ms > start_ms))''');
-      await customStatement(
-        'CREATE INDEX intervals_time ON intervals(end_ms, start_ms)',
-      );
-      await customStatement(
-        'CREATE TABLE sessions (id TEXT PRIMARY KEY, value TEXT NOT NULL)',
-      );
-      await _createSharedTables();
+      await transaction(() async {
+        await customStatement(
+          'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+        );
+        await customStatement('''CREATE TABLE IF NOT EXISTS intervals (
+        id TEXT PRIMARY KEY, device_id TEXT NOT NULL, source TEXT NOT NULL,
+        start_ms INTEGER NOT NULL, end_ms INTEGER NOT NULL,
+        dirty INTEGER NOT NULL DEFAULT 1, CHECK (end_ms > start_ms))''');
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS intervals_time ON intervals(end_ms, start_ms)',
+        );
+        await customStatement(
+          'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, value TEXT NOT NULL)',
+        );
+        await _createSharedTables();
+      });
       await customStatement('PRAGMA journal_mode=WAL');
     },
     onUpgrade: (_, from, to) async {
-      if (from < 2) await _createSharedTables();
+      if (from < 2) {
+        await transaction(_createSharedTables);
+      }
     },
   );
 
   Future<void> _createSharedTables() async {
-    await customStatement('''CREATE TABLE sync_entities (
+    await customStatement('''CREATE TABLE IF NOT EXISTS sync_entities (
       kind TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
       value TEXT, PRIMARY KEY(kind,id))''');
-    await customStatement('''CREATE TABLE sync_outbox (
+    await customStatement('''CREATE TABLE IF NOT EXISTS sync_outbox (
       kind TEXT NOT NULL, id TEXT NOT NULL, mutation_id TEXT NOT NULL UNIQUE,
       base_revision INTEGER NOT NULL, value TEXT, bootstrap INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY(kind,id))''');
-    await customStatement('''CREATE TABLE sync_conflicts (
+    await customStatement('''CREATE TABLE IF NOT EXISTS sync_conflicts (
       mutation_id TEXT PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL,
       value TEXT, remote_revision INTEGER NOT NULL)''');
   }
@@ -98,24 +102,28 @@ class LocalStore extends GeneratedDatabase {
     [key, value],
   );
 
-  Future<void> putUsage(UsageInterval interval, {bool pending = true}) =>
-      customStatement(
-        '''
+  Future<void> putUsage(UsageInterval interval, {bool pending = true}) {
+    final startMs = interval.start.millisecondsSinceEpoch;
+    final endMs = interval.end.millisecondsSinceEpoch;
+    if (endMs <= startMs) return Future.value();
+    return customStatement(
+      '''
     INSERT INTO intervals(id,device_id,source,start_ms,end_ms,dirty) VALUES (?,?,?,?,?,?)
     ON CONFLICT(id) DO UPDATE SET
       end_ms=MAX(intervals.end_ms,excluded.end_ms),
       dirty=CASE WHEN excluded.end_ms > intervals.end_ms
         THEN MAX(intervals.dirty,excluded.dirty) ELSE intervals.dirty END
     ''',
-        [
-          interval.id,
-          interval.deviceId,
-          interval.source,
-          interval.start.millisecondsSinceEpoch,
-          interval.end.millisecondsSinceEpoch,
-          pending ? 1 : 0,
-        ],
-      );
+      [
+        interval.id,
+        interval.deviceId,
+        interval.source,
+        startMs,
+        endMs,
+        pending ? 1 : 0,
+      ],
+    );
+  }
 
   Future<List<UsageInterval>> usage({
     DateTime? from,

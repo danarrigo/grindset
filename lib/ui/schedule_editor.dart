@@ -89,7 +89,7 @@ class ScheduleWindowsEditor extends StatelessWidget {
           ? TimePickerEntryMode.input
           : TimePickerEntryMode.dial,
     );
-    if (value == null) return;
+    if (value == null || !context.mounted) return;
     if (start) {
       draft.from = value;
     } else {
