@@ -1,23 +1,23 @@
-import Image from "next/image";
-import { ArrowIcon, DownloadButton, SiteFooter, SiteHeader } from "@/components/chrome";
+import Link from "next/link";
+import { AppVideo } from "@/components/app-video";
+import { ChevronIcon, DownloadButton, Logo, SiteFooter } from "@/components/chrome";
+import { DesktopScene } from "@/components/desktop-scene";
+import { FaqAccordion, type FaqItem } from "@/components/faq-accordion";
 import { FocusTimer } from "@/components/focus-timer";
-import { UnlockExchange } from "@/components/unlock-exchange";
 import { firefoxAddon, releasesPage } from "@/lib/release";
-import rules from "@/public/screens/desktop-rules.png";
-import settings from "@/public/screens/desktop-settings.png";
 
-const faq = [
+const faq: readonly FaqItem[] = [
   {
     q: "Is it really free?",
     a: "Yes. Download it and use everything, with or without an account.",
   },
   {
     q: "Why does Windows say it protected my PC?",
-    a: "The installer isn't code-signed yet, so Windows SmartScreen warns about it on first run. Choose More info, then Run anyway. Only do this with the installer from this site or the official releases page.",
+    a: "The installer isn’t code-signed yet, so Windows SmartScreen warns about it on first run. Choose More info, then Run anyway. Only do this with the installer from this site or the official releases page.",
   },
   {
-    q: "Can't I just quit Grindset?",
-    a: "You can. Grindset is not a tamper-proof lock, and blocking works only while the app and tracking run. It's built to stop the reflex, not to fight you.",
+    q: "Can’t I just quit Grindset?",
+    a: "You can. Grindset is not a tamper-proof lock, and blocking works only while the app and tracking run. It’s built to stop the reflex, not to fight you.",
   },
   {
     q: "Do I need an account?",
@@ -25,170 +25,241 @@ const faq = [
   },
   {
     q: "What does the AI see?",
-    a: "Only when you ask to unlock: your reason, the app or site's name, why it's blocked, your local time and how many times you unlocked today. Never your email, activity or rules. Reasons aren't stored.",
+    a: "Only when you ask to unlock: your reason, the app or site’s name, why it’s blocked, your local time and how many times you unlocked today. Never your email, activity or rules. Reasons aren’t stored.",
   },
   {
     q: "What about Android and Mac?",
-    a: "Android is coming soon. There's no Mac version yet.",
+    a: "Android is coming soon. There’s no Mac version yet.",
   },
 ];
+
+const privacyPillars = [
+  {
+    title: "Names and times only",
+    body: "Which app or website was in front, and for how long. Never screen contents, keystrokes, page titles or full web addresses.",
+  },
+  {
+    title: "Local first",
+    body: "Timers, rules and usage stay on your device unless you sign in to sync.",
+  },
+  {
+    title: "No ads, honest limits",
+    body: "Your data isn’t sold or shared for advertising. Grindset stops the reflex, not a deliberate quit.",
+  },
+] as const;
+
+function Chapter({
+  id,
+  tone,
+  flip = false,
+  title,
+  lede,
+  after,
+  children,
+}: {
+  id?: string;
+  tone: "ground" | "band" | "night";
+  flip?: boolean;
+  title: string;
+  lede: React.ReactNode;
+  after?: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  const night = tone === "night";
+  return (
+    <section
+      id={id}
+      className={`relative overflow-hidden ${night ? "chapter-night" : tone === "band" ? "bg-band" : "bg-ground"}`}
+    >
+      <div
+        className={`chapter-pad mx-auto grid max-w-[1240px] items-center gap-12 px-5 sm:px-8 lg:gap-16 ${
+          flip ? "lg:grid-cols-[7fr_5fr]" : "lg:grid-cols-[5fr_7fr]"
+        }`}
+      >
+        <div className={flip ? "lg:order-2" : ""}>
+          <h2
+            className={`chapter-title max-w-[13ch] font-bold leading-[0.98] tracking-[-0.04em] ${
+              night ? "text-[#f5f5f7]" : "text-ink"
+            }`}
+          >
+            {title}
+          </h2>
+          <p
+            className={`mt-5 max-w-[34ch] text-[18px] leading-[1.5] sm:text-[20px] ${
+              night ? "text-[#a1a1a6]" : "text-muted"
+            }`}
+          >
+            {lede}
+          </p>
+          {after}
+        </div>
+        <div className="relative">
+          {night && <div aria-hidden="true" className="ai-beam" />}
+          <div className="relative z-10">{children}</div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 export default function Home() {
   return (
     <>
-      <SiteHeader />
       <main>
-        <section className="mx-auto max-w-[1240px] px-5 pt-2 sm:px-8 sm:pt-4">
-          <FocusTimer />
-          <div className="grid items-start gap-12 pb-24 pt-10 sm:pt-12 lg:grid-cols-[1.15fr_1fr] lg:gap-20">
+        <section className="hero-stage relative overflow-hidden bg-ground">
+          <div className="hero-pad relative mx-auto flex min-h-svh max-w-[1240px] flex-col px-5 sm:px-8">
             <div>
-              <h1 className="max-w-[12ch] text-[clamp(38px,5.6vw,72px)] font-bold leading-[0.98] tracking-[-0.04em]">
-                You can’t talk your way out of focus.
-              </h1>
-              <p className="mt-5 max-w-[34em] text-[18px] leading-[1.55] text-muted sm:text-[20px]">
-                Grindset blocks the apps and sites that eat your day. There’s no override button. To loosen a block you explain
-                why, and an AI decides if it’s a real need or just an urge.
+              <Logo />
+            </div>
+            <div className="my-auto pt-[clamp(20px,4svh,48px)]">
+              <FocusTimer />
+              <div className="mt-[clamp(28px,5svh,64px)] grid items-end gap-8 lg:grid-cols-[1.1fr_1fr] lg:gap-16">
+                <h1 className="hero-title max-w-[13ch] font-bold leading-[0.96] tracking-[-0.04em] text-ink">
+                  You can’t talk your way out of focus.
+                </h1>
+                <div className="lg:pb-1">
+                  <p className="max-w-[34em] text-[17px] leading-[1.5] text-muted sm:text-[19px]">
+                    Grindset blocks the apps and sites that eat your day. To loosen a block you explain why, and an
+                    AI decides if it’s a real need or just an urge.
+                  </p>
+                  <div className="mt-[clamp(18px,3svh,28px)] flex flex-wrap items-center gap-x-6 gap-y-3">
+                    <DownloadButton large />
+                    <a
+                      href={firefoxAddon}
+                      className="inline-flex items-center gap-1 text-[16px] font-semibold text-go no-underline hover:underline"
+                    >
+                      Firefox extension
+                      <ChevronIcon />
+                    </a>
+                  </div>
+                  <p className="mt-4 text-[14px] text-faint">Free · Windows 10 and 11 · Android coming soon</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section id="try" className="scene-section relative bg-ground">
+          <div className="mx-auto max-w-[1240px] px-5 pb-[clamp(64px,12svh,140px)] pt-[clamp(40px,8svh,96px)] sm:px-8">
+            <div className="mx-auto mb-[clamp(24px,4svh,44px)] max-w-[44rem] text-center">
+              <h2 className="chapter-title font-bold leading-[0.98] tracking-[-0.04em] text-ink">
+                Go on, try to open YouTube.
+              </h2>
+              <p className="mx-auto mt-4 max-w-[46ch] text-[17px] leading-[1.5] text-muted sm:text-[19px]">
+                This is Grindset mid-session. Click the tabs, flip the rules, and ask the AI for a few minutes.
               </p>
-              <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-4">
-                <DownloadButton large />
-                <a href={firefoxAddon} className="inline-flex items-center gap-1.5 text-[16px] font-semibold text-go no-underline hover:underline">
-                  Firefox extension <ArrowIcon />
-                </a>
-              </div>
-              <p className="mt-4 text-[14px] text-faint">Free · Windows 10 and 11 · Android coming soon</p>
             </div>
-            <UnlockExchange />
+            <div className="scene-fit mx-auto">
+              <DesktopScene />
+            </div>
+            <p className="mt-6 text-center text-[14px] text-faint">
+              Websites are blocked by the{" "}
+              <a href={firefoxAddon} className="font-medium text-go no-underline hover:underline">
+                Firefox and Zen add-on
+              </a>{" "}
+              or the{" "}
+              <a href={releasesPage} className="font-medium text-go no-underline hover:underline">
+                Chrome and Edge extension
+              </a>
+              , paired with the Windows app.
+            </p>
           </div>
         </section>
 
-        <section id="how" className="border-t border-line">
-          <div className="mx-auto max-w-[1240px] px-5 py-24 sm:px-8 sm:py-32">
-            <h2 className="max-w-[16ch] text-[clamp(34px,4.6vw,56px)] font-bold leading-[1.02] tracking-[-0.035em]">
-              Decide once. Then stop deciding.
-            </h2>
-            <div className="mt-16 grid items-center gap-12 lg:grid-cols-[1fr_1.35fr] lg:gap-20">
-              <div className="max-w-[30em]">
-                <h3 className="text-[24px] font-semibold tracking-[-0.02em]">Set the rules while you’re calm</h3>
-                <p className="mt-3 text-[18px] leading-[1.6] text-muted">
-                  Give distracting apps and sites a daily budget, block them while you focus, or schedule focus hours that run by
-                  themselves. Pick from suggestions or choose <span className="text-ink">All social media</span> for one shared
-                  budget across 17 services.
-                </p>
-              </div>
-              <Shot src={rules} alt="Grindset's Rules screen on Windows, with Discord blocked while you focus and 30 minutes left today." />
-            </div>
-            <div className="mt-24 grid items-center gap-12 lg:grid-cols-[1.35fr_1fr] lg:gap-20">
-              <Shot
-                src={settings}
-                alt="Grindset's Settings on Windows, showing Strict mode and Earned time turned on: every 5 focused minutes earn 1 minute."
-                className="lg:order-first"
-              />
-              <div className="max-w-[30em]">
-                <h3 className="text-[24px] font-semibold tracking-[-0.02em]">Earn your scroll time</h3>
-                <p className="mt-3 text-[18px] leading-[1.6] text-muted">
-                  With earned time on, blocked apps open only on minutes you earn by focusing. Every 5 focused minutes earn 1. The
-                  balance resets at midnight, and your minutes left show in the tray and on the extension’s badge.
-                </p>
-              </div>
-            </div>
-            <div className="mt-24 grid gap-x-20 gap-y-10 border-t border-line pt-16 md:grid-cols-3">
-              <Fact title="No override">A block lasts until its session, schedule or day ends. The only way through is a reason the AI accepts.</Fact>
-              <Fact title="Windows and your browser">The Windows app covers blocked apps; the extension blocks sites in Firefox, Zen, Chrome and Edge.</Fact>
-              <Fact title="Synced if you want">Sign in to share rules, budgets and usage across devices. Without an account, nothing leaves your PC.</Fact>
-            </div>
-          </div>
-        </section>
+        <Chapter
+          id="ai-gate"
+          tone="night"
+          title="No override button."
+          lede="Hit a block and you have to make your case. Urges stay shut. Real work gets just enough minutes."
+        >
+          <AppVideo name="unlock" width={1240} height={1000} label="Recording of Grindset: asking the AI to open Discord during a focus session, first refused, then allowed for a team call" />
+          <p className="mt-4 text-center text-[13px] text-[#a1a1a6]">Recorded in the app. The AI’s replies are examples.</p>
+        </Chapter>
 
-        <section id="privacy" className="bg-panel">
-          <div className="mx-auto grid max-w-[1240px] gap-12 px-5 py-24 sm:px-8 sm:py-28 lg:grid-cols-[1fr_1.2fr] lg:gap-20">
-            <h2 className="max-w-[14ch] text-[clamp(34px,4.6vw,56px)] font-bold leading-[1.02] tracking-[-0.035em]">
+        <Chapter
+          tone="ground"
+          flip
+          title="Earn your scroll time."
+          lede="Every 5 focused minutes earn 1 in your blocked apps. It resets at midnight."
+        >
+          <AppVideo name="earned" width={1720} height={1120} label="Recording of Grindset: a 25 minute focus session, sped up, earning 5 minutes for blocked apps" />
+        </Chapter>
+
+        <Chapter
+          tone="band"
+          title="Set rules while you’re calm."
+          lede={
+            <>
+              Daily budgets, focus blocks and Lock hours. Or one shared budget for all 17 social media services.
+            </>
+          }
+        >
+          <AppVideo name="rules" width={1720} height={1120} label="Recording of Grindset: adding one shared daily limit for social media" />
+        </Chapter>
+
+        <section id="privacy" className="bg-band">
+          <div className="mx-auto max-w-[1240px] px-5 py-24 sm:px-8 sm:py-36">
+            <h2 className="mx-auto max-w-[16ch] text-center text-[clamp(40px,6.4vw,88px)] font-bold leading-[0.98] tracking-[-0.04em] text-ink">
               It tracks time, not you.
             </h2>
-            <ul className="divide-y divide-line text-[18px] leading-[1.55]">
-              {[
-                ["Names and times only", "Grindset records which app or website was in front, and for how long. Never screen contents, keystrokes, page titles or full web addresses."],
-                ["Local first", "Everything stays on your device unless you sign in to sync."],
-                ["No ads, never sold", "Your data isn’t sold or shared for advertising."],
-              ].map(([t, d]) => (
-                <li key={t} className="py-5 first:pt-0">
-                  <span className="font-semibold">{t}.</span> <span className="text-muted">{d}</span>
-                </li>
+            <div className="mt-16 grid gap-x-12 gap-y-12 sm:mt-20 md:grid-cols-3">
+              {privacyPillars.map((pillar) => (
+                <div key={pillar.title}>
+                  <h3 className="text-[24px] font-bold tracking-[-0.025em] text-ink">{pillar.title}</h3>
+                  <p className="mt-3 text-[17px] leading-[1.6] text-muted">{pillar.body}</p>
+                </div>
               ))}
-              <li className="py-5 text-[16px]">
-                <a href="/privacy/" className="font-semibold text-go">Read the privacy policy</a>
-              </li>
-            </ul>
+            </div>
+            <div className="mt-14 text-center">
+              <Link
+                href="/privacy/"
+                className="inline-flex items-center gap-1 text-[16px] font-semibold text-go no-underline hover:underline"
+              >
+                Read the privacy policy
+                <ChevronIcon />
+              </Link>
+            </div>
           </div>
         </section>
 
-        <section id="faq" className="mx-auto max-w-[1240px] px-5 py-24 sm:px-8 sm:py-32">
-          <h2 className="text-[clamp(34px,4.6vw,56px)] font-bold leading-[1.02] tracking-[-0.035em]">Questions</h2>
-          <div className="mt-12 grid gap-x-20 md:grid-cols-2">
-            {faq.map((f) => (
-              <details key={f.q} className="group border-t border-line py-5">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-6 text-[19px] font-semibold tracking-[-0.01em] [&::-webkit-details-marker]:hidden">
-                  {f.q}
-                  <svg className="shrink-0 text-faint transition-transform duration-200 group-open:rotate-45" width="18" height="18" viewBox="0 0 20 20" aria-hidden="true">
-                    <path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                </summary>
-                <p className="mt-3 max-w-[38em] text-[17px] leading-[1.6] text-muted">{f.a}</p>
-              </details>
-            ))}
+        <section id="faq" className="bg-ground">
+          <div className="mx-auto max-w-[820px] px-5 py-24 sm:px-8 sm:py-36">
+            <h2 className="text-center text-[clamp(40px,5.6vw,72px)] font-bold leading-[1] tracking-[-0.04em] text-ink">
+              Questions
+            </h2>
+            <FaqAccordion items={faq} />
           </div>
         </section>
 
-        <section id="download" className="border-t border-line">
-          <div className="mx-auto max-w-[1240px] px-5 py-24 sm:px-8 sm:py-32">
-            <h2 className="max-w-[14ch] text-[clamp(40px,6vw,80px)] font-bold leading-[0.98] tracking-[-0.045em]">
+        <section id="download" className="bg-band">
+          <div className="mx-auto max-w-[1240px] px-5 py-[clamp(80px,14svh,160px)] text-center sm:px-8">
+            <div aria-hidden="true" className="app-icon-3d mx-auto mb-12">
+              <svg viewBox="0 0 32 32" className="size-full">
+                <g fill="#fff">
+                  <rect x="8" y="7" width="16" height="4" />
+                  <rect x="8" y="7" width="4" height="18" />
+                  <rect x="8" y="21" width="16" height="4" />
+                  <rect x="20" y="15" width="4" height="10" />
+                </g>
+                <rect x="15" y="15" width="9" height="4" fill="#30d158" />
+              </svg>
+            </div>
+            <h2 className="mx-auto max-w-[12ch] text-[clamp(48px,8vw,96px)] font-bold leading-[0.96] tracking-[-0.04em] text-ink">
               Start your first session.
             </h2>
-            <div className="mt-12 grid gap-12 lg:grid-cols-[auto_1fr] lg:items-start lg:gap-20">
-              <div>
-                <DownloadButton large />
-                <p className="mt-4 text-[14px] text-faint">Free · Windows 10 and 11 (64-bit)</p>
-              </div>
-              <ol className="grid max-w-[44em] gap-4 text-[17px] leading-[1.55] text-muted sm:grid-cols-3 sm:gap-8">
-                <li>
-                  <span className="block font-semibold text-ink">If Windows warns you</span>
-                  The installer isn’t signed yet. Choose <span className="text-ink">More info</span>, then{" "}
-                  <span className="text-ink">Run anyway</span>.
-                </li>
-                <li>
-                  <span className="block font-semibold text-ink">Add the extension</span>
-                  <a href={firefoxAddon} className="text-go">Firefox and Zen</a> from Mozilla. Chrome and Edge load it from the{" "}
-                  <a href={releasesPage} className="text-go">release files</a>.
-                </li>
-                <li>
-                  <span className="block font-semibold text-ink">Android</span>
-                  Coming soon.
-                </li>
-              </ol>
+            <div className="mt-12 flex justify-center">
+              <DownloadButton large />
             </div>
+            <p className="mt-5 text-[15px] text-faint">Free · Windows 10 and 11 (64-bit)</p>
+            <p className="mx-auto mt-10 max-w-[52ch] text-[15px] leading-[1.6] text-muted">
+              The installer isn’t signed yet. If Windows warns you, choose{" "}
+              <span className="font-medium text-ink">More info</span>, then{" "}
+              <span className="font-medium text-ink">Run anyway</span>. Android is coming soon.
+            </p>
           </div>
         </section>
       </main>
       <SiteFooter />
     </>
-  );
-}
-
-function Shot({ src, alt, className = "" }: { src: typeof rules; alt: string; className?: string }) {
-  return (
-    <Image
-      src={src}
-      alt={alt}
-      sizes="(min-width: 1024px) 680px, 100vw"
-      className={`h-auto w-full rounded-[18px] border border-line shadow-[0_2px_4px_rgb(0_0_0/0.04),0_30px_60px_-30px_rgb(0_0_0/0.3)] ${className}`}
-    />
-  );
-}
-
-function Fact({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div>
-      <h3 className="text-[19px] font-semibold tracking-[-0.01em]">{title}</h3>
-      <p className="mt-2 text-[17px] leading-[1.6] text-muted">{children}</p>
-    </div>
   );
 }
