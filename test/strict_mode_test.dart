@@ -132,12 +132,8 @@ void main() {
   );
 
   test(
-    'a reached daily limit locks, and Android uninstalling is paused',
+    'a reached daily limit locks without covering Android uninstall screens',
     () async {
-      expect(
-        controller.restrictionForSource('android:com.android.packageinstaller'),
-        isNull,
-      );
       await store.putUsage(
         UsageInterval(
           id: 'u',
@@ -152,12 +148,12 @@ void main() {
       await expectLater(controller.deleteRule('games'), throwsA(locked));
       expect(
         controller.restrictionForSource('android:com.android.packageinstaller'),
-        contains('uninstalling apps is paused'),
+        isNull,
       );
     },
   );
 
-  test('Focus hours can grow but not shrink while locked', () async {
+  test('Focus hours can grow or widen but not shrink while locked', () async {
     final weekdays = ScheduleWindow(
       weekdays: [1, 2, 3, 4, 5],
       startMinute: 9 * 60,
@@ -171,6 +167,41 @@ void main() {
       endMinute: 12 * 60,
     );
     await controller.setFocusHours([weekdays, weekend]);
+    // Widening an existing window blocks strictly more time and is allowed.
+    final wider = ScheduleWindow(
+      weekdays: [1, 2, 3, 4, 5],
+      startMinute: 8 * 60,
+      endMinute: 18 * 60,
+    );
+    await controller.setFocusHours([wider, weekend]);
+    // Overlapping windows report the latest end time.
+    final shorter = ScheduleWindow(
+      weekdays: [2],
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+    );
+    await controller.setFocusHours([shorter, wider, weekend]);
+    expect(controller.focusHoursEnd, 18 * 60);
+    // Overnight window containment works too.
+    expect(
+      coversWindows(
+        [
+          ScheduleWindow(
+            weekdays: [1, 2, 3, 4, 5],
+            startMinute: 21 * 60,
+            endMinute: 7 * 60,
+          ),
+        ],
+        [
+          ScheduleWindow(
+            weekdays: [1, 2, 3, 4, 5],
+            startMinute: 22 * 60,
+            endMinute: 6 * 60,
+          ),
+        ],
+      ),
+      isTrue,
+    );
     await expectLater(controller.setFocusHours([weekend]), throwsA(locked));
     await expectLater(controller.setFocusHours([]), throwsA(locked));
   });

@@ -72,7 +72,7 @@ Future<void> main(List<String> args) async {
     // Isolated native acceptance must not reuse a real account's auth storage.
     if (!args.contains('--local-only') && url.isNotEmpty && key.isNotEmpty) {
       try {
-        authStorage = DeviceAuthStorage(
+        final storage = DeviceAuthStorage(
           SharedPreferencesLocalStorage(
             persistSessionKey:
                 'sb-${Uri.parse(url).host.split('.').first}-auth-token',
@@ -81,8 +81,9 @@ Future<void> main(List<String> args) async {
         await Supabase.initialize(
           url: url,
           publishableKey: key,
-          authOptions: FlutterAuthClientOptions(localStorage: authStorage),
+          authOptions: FlutterAuthClientOptions(localStorage: storage),
         );
+        authStorage = storage;
         cloud = CloudSync(client: Supabase.instance.client, store: store);
         await cloud.startAutomatic(
           deviceId: controller.deviceId,
@@ -138,7 +139,7 @@ Future<void> main(List<String> args) async {
                       const Text('Reset could not finish'),
                       const SizedBox(height: 16),
                       SelectableText(
-                        'Some steps may have completed. Close and reopen Grindset before retrying. Cloud records were not deleted.\n\n$error',
+                        '${controller.accountDeleted ? 'Your cloud account was deleted, though local cleanup did not finish.' : 'Some steps may have completed. Cloud records were not deleted.'} Close and reopen Grindset before retrying.\n\n$error',
                       ),
                       const SizedBox(height: 24),
                       FilledButton(

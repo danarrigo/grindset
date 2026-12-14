@@ -79,7 +79,8 @@ class NativeTracker {
   static final _closeDesktop = DynamicLibrary.open(
     'user32.dll',
   ).lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseDesktop');
-  bool get isWindows => Platform.isWindows;
+  bool get isWindows =>
+      Platform.isWindows && !Platform.environment.containsKey('FLUTTER_TEST');
   bool get isAndroid => Platform.isAndroid;
   bool get supported => isWindows || isAndroid;
 
@@ -230,16 +231,21 @@ class NativeTracker {
   Future<Map<String, ({String label, Uint8List icon})>> androidAppDetails(
     List<String> packages,
   ) async {
-    final value = await channel
-        .invokeMapMethod<String, dynamic>('appDetails', {'packages': packages})
-        .timeout(const Duration(seconds: 20));
-    return {
-      for (final MapEntry(:key, :value) in (value ?? {}).entries)
-        key: (
+    final details = <String, ({String label, Uint8List icon})>{};
+    for (var i = 0; i < packages.length; i += 32) {
+      final value = await channel
+          .invokeMapMethod<String, dynamic>('appDetails', {
+            'packages': packages.sublist(i, math.min(i + 32, packages.length)),
+          })
+          .timeout(const Duration(seconds: 20));
+      for (final MapEntry(:key, :value) in (value ?? {}).entries) {
+        details[key] = (
           label: (value as Map)['label'] as String,
           icon: value['icon'] as Uint8List,
-        ),
-    };
+        );
+      }
+    }
+    return details;
   }
 
   /// Icons and names of Windows apps that are running or registered, keyed

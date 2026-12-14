@@ -290,4 +290,107 @@ void main() {
       expect(controller.deviceUsage(controller.deviceId), Duration.zero);
     },
   );
+
+  test(
+    'disabling tracking while windowsActivity is awaiting does not block or record',
+    () async {
+      final gate = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.windowsChannel, (call) async {
+            if (call.method == 'activityState') {
+              await gate.future;
+              return {
+                'current': true,
+                'idleMs': 0,
+                'idleKnown': true,
+                'mediaAvailable': true,
+                'mediaPlaying': false,
+              };
+            }
+            return true;
+          });
+      await controller.saveRule(
+        ActivityRule(
+          id: 'player',
+          name: 'Player',
+          sources: ['windows:player.exe'],
+        ),
+      );
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      var restricted = 0;
+      controller.restrictWindowsApp = (_) async {
+        restricted++;
+        return true;
+      };
+      final pending = controller.refresh();
+      await controller.disableTracking(notifyNative: false);
+      gate.complete();
+      await pending;
+      expect(restricted, 0);
+      expect(controller.blockedSource, isNull);
+      expect(controller.deviceUsage(controller.deviceId), Duration.zero);
+    },
+  );
+
+  test(
+    'disposing mid-refresh does not fire a post-dispose tracking alert',
+    () async {
+      controller.dispose();
+      final alerts = _Alerts();
+      final gate = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.windowsChannel, (call) async {
+            if (call.method == 'activityState') {
+              await gate.future;
+              throw StateError('closed');
+            }
+            return true;
+          });
+      controller = AppController(
+        store: store,
+        tracker: _Windows(),
+        clock: () => now,
+        completionAlerts: alerts,
+      );
+      await controller.initialize(poll: false);
+      final pending = controller.refresh();
+      controller.dispose();
+      gate.complete();
+      await pending;
+      expect(alerts.problems, isEmpty);
+    },
+  );
+
+  test(
+    'prepareForReset recovers if disableTracking fails',
+    () async {
+      controller.dispose();
+      var failWatchOff = true;
+      final tracker = _FailingWatchOff(() => failWatchOff);
+      controller = AppController(
+        store: store,
+        tracker: tracker,
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      await expectLater(controller.prepareForReset(), throwsStateError);
+      // Controller is not wedged in _resetting: tracking & refresh work again.
+      failWatchOff = false;
+      await controller.enableTracking();
+      expect(controller.runtimeCheckedAt, now);
+    },
+  );
+}
+
+class _FailingWatchOff extends _Windows {
+  _FailingWatchOff(this.shouldFail);
+  final bool Function() shouldFail;
+  @override
+  Future<bool> setWindowsForegroundWatch(bool enabled) async {
+    if (!enabled && shouldFail()) throw StateError('watch off failed');
+    return true;
+  }
 }

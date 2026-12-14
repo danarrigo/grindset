@@ -108,28 +108,39 @@ class DesktopLifecycle with WindowListener, TrayListener {
     final epoch = ++_restrictionEpoch;
     _restrictionRequested = true;
     var shown = false;
-    await _serializeRestriction(() async {
-      if (epoch != _restrictionEpoch) return;
-      final status = await NativeTracker.windowsChannel
-          .invokeMethod<String>('presentRestriction', {
-            'pid': app.processId,
-            'source': app.source,
-          })
-          .timeout(const Duration(seconds: 5));
-      _restrictionVisible = shown = status == 'shown';
-    });
+    try {
+      await _serializeRestriction(() async {
+        if (epoch != _restrictionEpoch) return;
+        final status = await NativeTracker.windowsChannel
+            .invokeMethod<String>('presentRestriction', {
+              'pid': app.processId,
+              'source': app.source,
+            })
+            .timeout(const Duration(seconds: 5));
+        _restrictionVisible = shown = status == 'shown';
+        if (shown) visible.value = true;
+      });
+    } finally {
+      if (!shown && epoch == _restrictionEpoch) _restrictionRequested = false;
+    }
     return shown && epoch == _restrictionEpoch;
   }
 
   Future<void> dismissRestriction() {
     if (!_restrictionRequested && !_restrictionVisible) return Future.value();
-    ++_restrictionEpoch;
+    final epoch = ++_restrictionEpoch;
     _restrictionRequested = false;
     return _serializeRestriction(() async {
-      _restrictionVisible = false;
-      await NativeTracker.windowsChannel
-          .invokeMethod<void>('dismissRestriction')
-          .timeout(const Duration(seconds: 5));
+      if (epoch != _restrictionEpoch) return;
+      try {
+        await NativeTracker.windowsChannel
+            .invokeMethod<void>('dismissRestriction')
+            .timeout(const Duration(seconds: 5));
+        _restrictionVisible = false;
+      } catch (_) {
+        _restrictionVisible = true;
+        rethrow;
+      }
     });
   }
 

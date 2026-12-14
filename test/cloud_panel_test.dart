@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/cloud_sync.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/data/shared_state.dart';
@@ -249,6 +251,245 @@ void main() {
             .map((text) => text.data)
             .join('\n'),
       );
+    },
+  );
+
+  testWidgets(
+    'deleting an account checks strict mode and unlock pause before calling the server',
+    (tester) async {
+      tzdata.initializeTimeZones();
+      final rpcs = <String>[];
+      final network = MockClient((request) async {
+        if (request.url.path.endsWith('/token')) {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fixture-access',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'fixture-refresh',
+              'user': {
+                'id': '11111111-1111-4111-8111-111111111111',
+                'aud': 'authenticated',
+                'email': 'fixture@example.test',
+                'created_at': '2026-11-14T00:00:00Z',
+                'app_metadata': <String, Object>{},
+                'user_metadata': <String, Object>{},
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/rpc/delete_account')) {
+          rpcs.add('delete_account');
+          return http.Response('', 204, request: request);
+        }
+        return http.Response('{}', 200);
+      });
+      late final SupabaseClient client;
+      await tester.runAsync(() async {
+        client = SupabaseClient(
+          'https://fixture.supabase.co',
+          'public-test-key',
+          httpClient: network,
+          authOptions: AuthClientOptions(
+            autoRefreshToken: false,
+            pkceAsyncStorage: _PkceStorage(),
+          ),
+        );
+        await client.auth.signInWithPassword(
+          email: 'fixture@example.test',
+          password: 'fixture-password',
+        );
+      });
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+      final cloud = CloudSync(client: client, store: store);
+      var resets = 0;
+      addTearDown(() async {
+        await cloud.close();
+        controller.dispose();
+        await tester.runAsync(client.dispose);
+        await store.close();
+        network.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CloudPanel(
+                controller: controller,
+                cloud: cloud,
+                onChanged: () {},
+                resetDevice: () async => resets++,
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Strict mode blocks account deletion before touching the server.
+      await tester.tap(find.text('Delete account'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Strict mode'), findsOneWidget);
+      expect(rpcs, isEmpty);
+      expect(resets, 0);
+
+      // With unlock pause instead of strict mode, cancelling keeps the account.
+      controller.strictMode = false;
+      await controller.setUnlockPause(30);
+      await tester.tap(find.text('Delete account'));
+      await tester.pump();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+      await tester.tap(find.text('Never mind'));
+      await tester.pumpAndSettle();
+      expect(rpcs, isEmpty);
+      expect(resets, 0);
+
+      // Passing the pause unlocks the confirmation and deletes cleanly.
+      await tester.tap(find.text('Delete account'));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Switching accounts',
+      );
+      await tester.pump(const Duration(seconds: 30));
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete your account?'), findsOneWidget);
+      await tester.tap(find.text('Delete account').last);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      expect(rpcs, ['delete_account']);
+      expect(resets, 1);
+    },
+  );
+
+  testWidgets(
+    'applying a saved offline conflict checks strict mode and unlock pause',
+    (tester) async {
+      tzdata.initializeTimeZones();
+      final network = MockClient((request) async {
+        if (request.url.path.endsWith('/token')) {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fixture-access',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'fixture-refresh',
+              'user': {
+                'id': '11111111-1111-4111-8111-111111111111',
+                'aud': 'authenticated',
+                'email': 'fixture@example.test',
+                'created_at': '2026-11-14T00:00:00Z',
+                'app_metadata': <String, Object>{},
+                'user_metadata': <String, Object>{},
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+      late final SupabaseClient client;
+      await tester.runAsync(() async {
+        client = SupabaseClient(
+          'https://fixture.supabase.co',
+          'public-test-key',
+          httpClient: network,
+          authOptions: AuthClientOptions(
+            autoRefreshToken: false,
+            pkceAsyncStorage: _PkceStorage(),
+          ),
+        );
+        await client.auth.signInWithPassword(
+          email: 'fixture@example.test',
+          password: 'fixture-password',
+        );
+      });
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      final shared = SharedState(store, clock: () => now);
+      await shared.queue('rule', 'games', {
+        'id': 'games',
+        'name': 'Games',
+        'sources': ['web:game.test'],
+        'daily_minutes': 90,
+        'schedules': [],
+      });
+      final pending = (await shared.pending()).single;
+      await shared.accept(
+        pending,
+        applied: false,
+        record: {
+          'kind': 'rule',
+          'id': 'games',
+          'revision': 2,
+          'value': {
+            'id': 'games',
+            'name': 'Games',
+            'sources': ['web:game.test'],
+            'daily_minutes': 15,
+            'schedules': [],
+          },
+        },
+      );
+      await controller.reloadSharedState();
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+      final cloud = CloudSync(client: client, store: store);
+      cloud.conflicts = await shared.conflicts();
+      addTearDown(() async {
+        await cloud.close();
+        controller.dispose();
+        await tester.runAsync(client.dispose);
+        await store.close();
+        network.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CloudPanel(
+                controller: controller,
+                cloud: cloud,
+                onChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use saved edit'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Strict mode'), findsOneWidget);
+      expect(cloud.conflicts, hasLength(1));
+      expect(controller.rules.single.dailyMinutes, 15);
     },
   );
 }

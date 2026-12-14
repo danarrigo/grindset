@@ -132,6 +132,7 @@ class _HomeState extends State<_Home> {
   String? _activityDevice;
   final _pageScroll = ScrollController();
   final _focusMenuKey = GlobalKey();
+  int _timezoneMenuKey = 0;
   static const _pages = ['Focus', 'Activity', 'Rules', 'Devices', 'Settings'];
   static const _icons = [
     Icons.timelapse_outlined,
@@ -214,7 +215,8 @@ class _HomeState extends State<_Home> {
   /// Asks an AI for a few minutes in the blocked [source].
   Future<void> _askForPass(String source, {ThemeData? theme}) async {
     final name = displayName(c, source);
-    final reason = await showDialog<String>(
+    var dialogOpen = true;
+    final route = DialogRoute<String>(
       context: context,
       barrierDismissible: false,
       builder: (_) => Theme(
@@ -224,7 +226,12 @@ class _HomeState extends State<_Home> {
           // The AI is the check here; no wait on top of it.
           seconds: 0,
           because: c.blockedBecause(source),
-          judge: (reason) => c.requestPass(source, name: name, reason: reason),
+          judge: (reason) => c.requestPass(
+            source,
+            name: name,
+            reason: reason,
+            holdWindowsBlock: c.tracker.isWindows ? () => dialogOpen : null,
+          ),
           opened: (minutes) {
             final until = c.passUntil(source);
             return (
@@ -240,6 +247,26 @@ class _HomeState extends State<_Home> {
         ),
       ),
     );
+    void closeWhenUnblocked() {
+      if (c.blockedSource == source || !route.isActive) return;
+      if (route.isCurrent) {
+        route.navigator?.pop();
+      } else {
+        route.navigator?.removeRoute(route);
+      }
+    }
+
+    if (c.tracker.isWindows) c.addListener(closeWhenUnblocked);
+    final String? reason;
+    try {
+      reason = await Navigator.of(context, rootNavigator: true).push(route);
+    } finally {
+      dialogOpen = false;
+      if (c.tracker.isWindows) {
+        c.removeListener(closeWhenUnblocked);
+        c.releaseWindowsBlock();
+      }
+    }
     if (reason == null || !mounted) return;
     if (c.tracker.isAndroid && source.startsWith('android:')) {
       try {
@@ -630,16 +657,10 @@ class _HomeState extends State<_Home> {
           if (mounted) _askForPass(asked);
         });
       }
-      if (c.tracker.isWindows && c.blockedSource != null) {
-        return Theme(
-          data: grindsetTheme(Brightness.dark),
-          child: Builder(
-            builder: (context) => Scaffold(body: _blocked(context)),
-          ),
-        );
-      }
+      final showingWindowsBlock =
+          c.tracker.isWindows && c.blockedSource != null;
       if (!c.onboarded) {
-        return Onboarding(
+        final onboarding = Onboarding(
           controller: c,
           onTracking: _enableTracking,
           onAppBlocking: c.tracker.isAndroid ? _enableAndroidBlocking : null,
@@ -659,6 +680,27 @@ class _HomeState extends State<_Home> {
           onHaveAccount: widget.cloud == null ? null : _signInFromOnboarding,
           signedIn: widget.cloud?.client.auth.currentUser != null,
           onDone: () => _run(c.finishOnboarding),
+        );
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Offstage(offstage: showingWindowsBlock, child: onboarding),
+            if (showingWindowsBlock)
+              Theme(
+                data: grindsetTheme(Brightness.dark),
+                child: Builder(
+                  builder: (context) => Scaffold(body: _blocked(context)),
+                ),
+              ),
+          ],
+        );
+      }
+      if (showingWindowsBlock) {
+        return Theme(
+          data: grindsetTheme(Brightness.dark),
+          child: Builder(
+            builder: (context) => Scaffold(body: _blocked(context)),
+          ),
         );
       }
       final desktop = _desktopLayout;
@@ -1019,8 +1061,12 @@ class _HomeState extends State<_Home> {
     String at(DateTime time) =>
         TimeOfDay.fromDateTime(tz.TZDateTime.from(time, c.location))
             .format(context);
-    double part(DateTime from, DateTime until) =>
-        now.difference(from).inSeconds / until.difference(from).inSeconds;
+    double part(DateTime from, DateTime until) {
+      final total = until.difference(from).inMicroseconds;
+      return total <= 0
+          ? 1.0
+          : (now.difference(from).inMicroseconds / total).clamp(0.0, 1.0);
+    }
     final shut = shutWhileFocusing(c);
     final dayStart = accountDay(now, c.location).$1;
     final sessionsToday = c.history

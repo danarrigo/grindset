@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../app_controller.dart';
@@ -30,5 +32,13 @@ class DeviceData {
     }
     await authStorage?.clearForReset();
     await controller.store.clearLocalData();
+    final logos = controller.siteLogos?.directory;
+    if (logos != null) {
+      try {
+        if (await logos.exists()) await logos.delete(recursive: true);
+      } on FileSystemException {
+        // Cached icons are non-sensitive if locked; local DB is already wiped.
+      }
+    }
   }
 }

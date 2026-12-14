@@ -28,11 +28,19 @@ function apply(config) {
     await chrome.action.setBadgeBackgroundColor({color: icon.color});
     await chrome.action.setBadgeText({text: icon.text});
     await chrome.action.setTitle({title: icon.title});
-    const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
-    const window = tab ? await chrome.windows.get(tab.windowId) : null;
-    const domain = hostFromUrl(tab?.url);
-    if (window?.focused && restrictionForHost(config, domain)) {
-      await chrome.tabs.update(tab.id, {url: `${chrome.runtime.getURL("blocked.html")}#${encodeURIComponent(domain)}|${tab.url}`});
+    if (config.enabled) {
+      try {
+        const tabs = await chrome.tabs.query({});
+        const blockedUrl = chrome.runtime.getURL("blocked.html");
+        for (const tab of tabs) {
+          const domain = hostFromUrl(tab?.url);
+          if (tab?.id != null && restrictionForHost(config, domain)) {
+            await chrome.tabs.update(tab.id, {url: `${blockedUrl}#${encodeURIComponent(domain)}|${tab.url}`}).catch(() => {});
+          }
+        }
+      } catch {
+        // Tab or window closed mid-update; blocking rules stay active.
+      }
     }
   });
   return policyUpdate;
@@ -57,11 +65,22 @@ async function refresh() {
 }
 
 async function report(sender, message = {}) {
-  const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
-  const window = tab ? await chrome.windows.get(tab.windowId) : null;
-  const locked = await chrome.idle.queryState(180) === "locked";
+  let tab = null;
+  let window = null;
+  let locked = false;
+  try {
+    [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
+    if (tab) window = await chrome.windows.get(tab.windowId);
+    locked = await chrome.idle.queryState(180) === "locked";
+  } catch {
+    // A tab or window closing mid-query is not a Grindset disconnect.
+    return;
+  }
   const accepted = !sender?.tab || (sender.tab.id === tab?.id && sender.frameId === 0);
   if (!accepted) return;
+  // Unfocused profile timers must not send focused:false every 5s and clobber
+  // another focused browser profile's active observation.
+  if (sender?.tab && !window?.focused) return;
   const domain = tab?.url ? hostFromUrl(tab.url) : null;
   const focused = Boolean(domain && window?.focused && !locked && message.focused !== false);
   await request("/heartbeat", {browser, domain: focused ? domain : null, focused, mediaPlaying: focused && message.mediaPlaying === true});
@@ -75,6 +94,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (!/^\d{6}$/.test(message.code)) throw new Error("Enter the six-digit code shown by Grindset.");
       const {token} = await request("/pair", {code: message.code}, false);
       await chrome.storage.local.set({token});
+      await syncing?.catch(() => {});
       await refresh();
       return {ok: true};
     }

@@ -227,7 +227,7 @@ void main() {
   });
 
   test(
-    'strict mode tells Android when it locks, so uninstalling is blocked',
+    'strict mode tells Android when it locks without covering uninstall screens',
     () async {
       records = [
         {
@@ -257,8 +257,7 @@ void main() {
       foreground = 'android:com.google.android.packageinstaller';
       await controller.refresh();
       expect(locks(), [false, true]);
-      expect(controller.blockedSource, foreground);
-      expect(controller.blockMessage, contains('uninstalling apps is paused'));
+      expect(controller.blockedSource, isNull);
     },
   );
 

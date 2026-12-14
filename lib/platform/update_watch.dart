@@ -51,20 +51,29 @@ class UpdateWatch {
   Uri downloadUrl(AppRelease release) => release.downloadUrl(android: android);
 
   Future<void> load() => _loaded ??= () async {
-    _checked = DateTime.tryParse(
-      await store.setting('update_checked_at') ?? '',
-    );
-    _dismissed = await store.setting('update_dismissed');
-    final saved = await store.setting('update_release');
-    if (saved == null || saved.isEmpty) return;
-    final data = jsonDecode(saved) as Map<String, dynamic>;
-    final release = AppRelease(
-      version: data['version'] as String,
-      notes: data['notes'] as String,
-    );
-    // Gone once this installation has caught up.
-    if (release.isNewerThan(installed)) _newer = release;
-    onChange?.call();
+    try {
+      _checked = DateTime.tryParse(
+        await store.setting('update_checked_at') ?? '',
+      );
+      _dismissed = await store.setting('update_dismissed');
+      final saved = await store.setting('update_release');
+      if (saved == null || saved.isEmpty) return;
+      try {
+        final data = jsonDecode(saved) as Map<String, dynamic>;
+        final release = AppRelease(
+          version: data['version'] as String,
+          notes: data['notes'] as String,
+        );
+        // Gone once this installation has caught up.
+        if (release.isNewerThan(installed)) _newer = release;
+        onChange?.call();
+      } catch (_) {
+        // Ignore a corrupt cached release so future checks can refresh it.
+      }
+    } catch (_) {
+      _loaded = null;
+      rethrow;
+    }
   }();
 
   bool _due(DateTime time) {

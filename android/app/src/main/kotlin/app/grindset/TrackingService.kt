@@ -31,39 +31,61 @@ class TrackingService : Service() {
         }
     }
 
+    private val startEngine = Runnable {
+        if (foreground === this && TrackingRuntime.enabled(this)) {
+            TrackingRuntime.engine(this)
+        }
+    }
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
         if (foreground === this) foreground = null
         handler.removeCallbacks(permissionCheck)
+        handler.removeCallbacks(startEngine)
         super.onDestroy()
     }
 
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Background activity tracking", NotificationManager.IMPORTANCE_LOW))
+        }
+    }
+
+    private fun startInForeground(): Boolean {
+        ensureChannel()
+        val notification = notification()
+        return try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else startForeground(NOTIFICATION_ID, notification)
+            true
+        } catch (error: Exception) {
+            TrackingRuntime.suspendCollection(this, "Background tracking could not start: ${error.message}")
+            false
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Strict mode keeps tracking running until it unlocks.
-        if (intent?.action == STOP && AppBlocker.strictLocked) return START_STICKY
+        val expectsForeground = Build.VERSION.SDK_INT >= 26 &&
+            intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true &&
+            foreground == null
         if (intent?.action == STOP || !TrackingRuntime.enabled(this)) {
+            if (expectsForeground) startInForeground()
             TrackingRuntime.stop(this)
             stopSelf()
             return START_NOT_STICKY
         }
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            manager.createNotificationChannel(NotificationChannel(CHANNEL, "Background activity tracking", NotificationManager.IMPORTANCE_LOW))
-        }
+        ensureChannel()
         val issue = TrackingRuntime.permissionError(this)
         if (issue != null) {
+            if (expectsForeground) startInForeground()
             TrackingRuntime.suspendCollection(this, issue)
             stopSelf()
             return START_NOT_STICKY
         }
-        val notification = notification()
-        try {
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            } else startForeground(NOTIFICATION_ID, notification)
-        } catch (error: Exception) {
-            TrackingRuntime.suspendCollection(this, "Background tracking could not start: ${error.message}")
+        if (!startInForeground()) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -72,12 +94,15 @@ class TrackingService : Service() {
         handler.removeCallbacks(permissionCheck)
         handler.postDelayed(permissionCheck, 1_000L)
         // Post after startForeground: engine startup must not delay the service deadline.
-        handler.post { TrackingRuntime.engine(this) }
+        handler.removeCallbacks(startEngine)
+        handler.post(startEngine)
         return START_STICKY
     }
 
     private fun notification(): Notification {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val openIntent = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val open = PendingIntent.getActivity(this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, TrackingService::class.java).setAction(STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else {
             @Suppress("DEPRECATION")
@@ -96,6 +121,7 @@ class TrackingService : Service() {
 
     companion object {
         const val CHANNEL = "grindset_tracking"
+        const val EXTRA_FOREGROUND = "app.grindset.FOREGROUND"
         private const val NOTIFICATION_ID = 4301
         private const val STOP = "app.grindset.STOP_TRACKING"
 

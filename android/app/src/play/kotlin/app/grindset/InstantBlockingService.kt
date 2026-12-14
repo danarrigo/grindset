@@ -30,8 +30,9 @@ class InstantBlockingService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         // Grindset's own block screen must not trigger another check.
         if (pkg == packageName) return
-        AppBlocker.noteForeground(this, pkg)
-        TrackingRuntime.foregroundChanged()
+        if (AppBlocker.noteForeground(this, pkg)) {
+            TrackingRuntime.foregroundChanged()
+        }
     }
 
     override fun onInterrupt() = Unit

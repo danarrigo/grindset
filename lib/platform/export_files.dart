@@ -41,7 +41,11 @@ class ExportFiles {
       await archive.copy(location.path);
       return true;
     } finally {
-      await directory.delete(recursive: true);
+      try {
+        if (await directory.exists()) await directory.delete(recursive: true);
+      } on FileSystemException {
+        // Temp cache cleanup must not mask a completed export.
+      }
     }
   }
 }

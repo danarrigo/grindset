@@ -54,13 +54,21 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   MONITORINFO display{sizeof(MONITORINFO)};
   if (!GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &display)) return "refused";
   DWORD_PTR ignored = 0;
-  if (!SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
-                          SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored) || !IsIconic(target)) return "refused";
+  const bool responded = SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
+                                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored) != FALSE;
+  if (!responded) return "refused";
+  bool hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+  if (!hidden) {
+    ShowWindow(target, SW_MINIMIZE);
+    hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+  }
+  if (!hidden) return "refused";
   target_ = target;
   if (!active_) {
     was_visible_ = IsWindowVisible(window_) != FALSE;
     was_minimized_ = IsIconic(window_) != FALSE;
     if (was_minimized_) ShowWindow(window_, SW_RESTORE);
+    placement_.length = sizeof(WINDOWPLACEMENT);
     GetWindowPlacement(window_, &placement_);
     style_ = GetWindowLongPtrW(window_, GWL_STYLE);
     ex_style_ = GetWindowLongPtrW(window_, GWL_EXSTYLE);
@@ -85,20 +93,49 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
 void RestrictionWindow::CoverMonitor() {
   if (!active_ || positioning_) return;
   positioning_ = true;
-  SetWindowPos(window_, HWND_TOPMOST, monitor_.left, monitor_.top,
-               monitor_.right - monitor_.left, monitor_.bottom - monitor_.top,
+  const int width = monitor_.right - monitor_.left;
+  const int height = monitor_.bottom - monitor_.top;
+  if (!IsWindowVisible(window_)) ShowWindow(window_, SW_SHOW);
+  SetWindowPos(window_, HWND_TOPMOST, monitor_.left, monitor_.top, width, height,
                SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+  // Crossing to a monitor with another DPI can adjust size once; re-pin to the monitor rect.
+  RECT covered{};
+  if (!GetWindowRect(window_, &covered) || !EqualRect(&covered, &monitor_)) {
+    SetWindowPos(window_, HWND_TOPMOST, monitor_.left, monitor_.top, width, height,
+                 SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+  }
   positioning_ = false;
 }
 
 void RestrictionWindow::Dismiss() {
   if (!active_) return;
   active_ = false;
+  if (!was_visible_) {
+    // Hide before stripping WS_VISIBLE so WM_SHOWWINDOW(FALSE) reaches Flutter.
+    ShowWindow(window_, SW_HIDE);
+    SetWindowLongPtrW(window_, GWL_STYLE, style_ & ~WS_VISIBLE);
+    SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
+    auto placement = placement_;
+    placement.showCmd = SW_HIDE;
+    SetWindowPlacement(window_, &placement);
+    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 bounds_.left, bounds_.top, bounds_.right - bounds_.left,
+                 bounds_.bottom - bounds_.top,
+                 SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+    return;
+  }
+  SetWindowLongPtrW(window_, GWL_STYLE, style_);
+  SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
+  if (placement_.showCmd == SW_SHOWMAXIMIZED) {
+    SetWindowPlacement(window_, &placement_);
+    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
+                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
+    return;
+  }
   auto placement = placement_;
   placement.showCmd = SW_SHOWNOACTIVATE;
   SetWindowPlacement(window_, &placement);
-  SetWindowLongPtrW(window_, GWL_STYLE, style_);
-  SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
   if (!MonitorFromRect(&bounds_, MONITOR_DEFAULTTONULL)) {
     MONITORINFO display{sizeof(MONITORINFO)};
     if (GetMonitorInfoW(MonitorFromRect(&bounds_, MONITOR_DEFAULTTONEAREST), &display)) {
@@ -108,12 +145,16 @@ void RestrictionWindow::Dismiss() {
   SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
                bounds_.left, bounds_.top, bounds_.right - bounds_.left,
                bounds_.bottom - bounds_.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
-  if (!was_visible_) ShowWindow(window_, SW_HIDE);
-  else if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
+  if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
 }
 
 std::optional<LRESULT> RestrictionWindow::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
   if (!active_) return std::nullopt;
+  if (message == WM_DPICHANGED) {
+    // Keep the physical monitor rect instead of letting Win32Window restore a normal scaled frame.
+    CoverMonitor();
+    return 0;
+  }
   if (message == WM_DISPLAYCHANGE) {
     MONITORINFO display{sizeof(MONITORINFO)};
     if (GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTONEAREST), &display)) {

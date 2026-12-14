@@ -11,24 +11,47 @@
 #include <winrt/Windows.Media.Control.h>
 #include <flutter/standard_method_codec.h>
 #include <algorithm>
+#include <condition_variable>
+#include <cstdint>
 #include <cwctype>
 #include <iterator>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 #include <thread>
 
 using MediaManager = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager;
 using PlaybackStatus = winrt::Windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus;
 
+struct PendingActivity {
+  std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result;
+  flutter::EncodableMap payload;
+  HWND target_window = nullptr;
+  DWORD pid = 0;
+};
+
 struct ActivityProbeState {
   std::mutex mutex;
+  std::condition_variable bar_cv;
   MediaManager manager{nullptr};
   bool alive = true;
+  uint64_t next_id = 1;
   std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> catalog_result;
   std::optional<flutter::EncodableList> catalog_apps;
-  // Finished icon lookups, answered on the UI thread.
-  std::vector<std::pair<std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>, flutter::EncodableMap>> details;
+  // Finished icon lookups, answered on the UI thread; results stay owned here.
+  std::unordered_map<uint64_t, std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>> pending_details;
+  std::vector<std::pair<uint64_t, flutter::EncodableMap>> details;
+  // Async UIA address-bar reads run on a single MTA worker thread.
+  bool bar_started = false;
+  bool bar_busy = false;
+  HWND bar_request_window = nullptr;
+  uint64_t bar_request_id = 0;
+  HWND bar_host_window = nullptr;
+  std::string cached_host;
+  HWND cached_window = nullptr;
+  std::unordered_map<uint64_t, PendingActivity> pending_activity;
+  std::vector<std::pair<uint64_t, std::string>> ready_hosts;
 };
 
 namespace {
@@ -158,9 +181,10 @@ std::wstring BrowserHost(AddressBar& state, HWND window) {
   if (!state.bar) return L"";
   // While someone types in the bar it holds their text, not the page's site.
   VARIANT focused{};
-  if (SUCCEEDED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused)) &&
-      focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE) {
-    return state.host;
+  if (SUCCEEDED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
+    const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
+    VariantClear(&focused);
+    if (has_focus) return state.host;
   }
   VARIANT value{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value))) {
@@ -180,11 +204,53 @@ std::string Utf8(const std::wstring& text) {
   return result;
 }
 
-AddressBar address_bar;
-
 constexpr UINT kForegroundChanged = WM_APP + 173;
 constexpr UINT kCatalogReady = WM_APP + 174;
 constexpr UINT kDetailsReady = WM_APP + 175;
+constexpr UINT kActivityReady = WM_APP + 176;
+
+void RunAddressBarWorker(std::shared_ptr<ActivityProbeState> state) {
+  const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+  {
+    AddressBar address_bar;
+    while (true) {
+      HWND target = nullptr;
+      HWND host = nullptr;
+      uint64_t request_id = 0;
+      {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        state->bar_cv.wait(lock, [&] {
+          return !state->alive || state->bar_request_id != 0;
+        });
+        if (!state->alive) break;
+        target = state->bar_request_window;
+        host = state->bar_host_window;
+        request_id = state->bar_request_id;
+        state->bar_request_id = 0;
+        state->bar_request_window = nullptr;
+        state->bar_busy = true;
+      }
+      std::string resolved;
+      try {
+        if (SUCCEEDED(com) || com == RPC_E_CHANGED_MODE) {
+          resolved = Utf8(BrowserHost(address_bar, target));
+        }
+      } catch (...) {
+        resolved.clear();
+      }
+      {
+        const std::lock_guard<std::mutex> guard(state->mutex);
+        state->bar_busy = false;
+        if (!state->alive) break;
+        state->cached_window = target;
+        state->cached_host = resolved;
+        state->ready_hosts.emplace_back(request_id, std::move(resolved));
+        PostMessageW(host, kActivityReady, 0, 0);
+      }
+    }
+  }
+  if (SUCCEEDED(com)) CoUninitialize();
+}
 // OUTOFCONTEXT callbacks are delivered on the registering UI thread. The runner
 // owns exactly one Flutter window per process; no other-app titles are queried.
 HWND foreground_notification_window = nullptr;
@@ -236,12 +302,18 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
         if (const auto* name = std::get_if<std::string>(&value)) executables.push_back(*name);
       }
       const HWND host = window_;
-      std::thread([state, host, executables, response = std::move(result)]() mutable {
+      uint64_t request_id = 0;
+      {
+        const std::lock_guard<std::mutex> guard(state->mutex);
+        request_id = state->next_id++;
+        state->pending_details.emplace(request_id, std::move(result));
+      }
+      std::thread([state, host, request_id, executables = std::move(executables)]() {
         flutter::EncodableMap details;
         try { details = WindowsAppDetails(executables); } catch (...) { /* Unknown apps keep letter icons. */ }
         const std::lock_guard<std::mutex> guard(state->mutex);
         if (!state->alive) return;
-        state->details.emplace_back(std::move(response), std::move(details));
+        state->details.emplace_back(request_id, std::move(details));
         PostMessageW(host, kDetailsReady, 0, 0);
       }).detach();
       return;
@@ -296,15 +368,25 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       DWORD foreground = 0;
       GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
       if (pid == 0 || pid != foreground) { result->Success(flutter::EncodableValue(false)); return; }
-      INPUT keys[4]{};
-      for (auto& key : keys) key.type = INPUT_KEYBOARD;
-      keys[0].ki.wVk = VK_CONTROL;
-      keys[1].ki.wVk = 'W';
-      keys[2].ki.wVk = 'W';
-      keys[2].ki.dwFlags = KEYEVENTF_KEYUP;
-      keys[3].ki.wVk = VK_CONTROL;
-      keys[3].ki.dwFlags = KEYEVENTF_KEYUP;
-      result->Success(flutter::EncodableValue(SendInput(4, keys, sizeof(INPUT)) == 4));
+      std::vector<INPUT> keys;
+      auto push = [&](WORD vk, DWORD flags = 0) {
+        INPUT in{};
+        in.type = INPUT_KEYBOARD;
+        in.ki.wVk = vk;
+        in.ki.dwFlags = flags;
+        keys.push_back(in);
+      };
+      // Release held Shift/Alt so Ctrl+W does not become Ctrl+Shift+W (close window).
+      constexpr WORD mods[] = {VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU};
+      for (const WORD mod : mods) {
+        if (GetAsyncKeyState(mod) & 0x8000) push(mod, KEYEVENTF_KEYUP);
+      }
+      push(VK_CONTROL);
+      push('W');
+      push('W', KEYEVENTF_KEYUP);
+      push(VK_CONTROL, KEYEVENTF_KEYUP);
+      const UINT count = static_cast<UINT>(keys.size());
+      result->Success(flutter::EncodableValue(SendInput(count, keys.data(), sizeof(INPUT)) == count));
       return;
     }
     if (call.method_name() != "activityState") { result->NotImplemented(); return; }
@@ -322,8 +404,6 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
     const auto browser = arguments->find(flutter::EncodableValue("browser"));
     const bool read_host = browser != arguments->end() &&
         std::get_if<bool>(&browser->second) && std::get<bool>(browser->second);
-    const std::string host = read_host && pid != 0 && pid == foreground
-        ? Utf8(BrowserHost(address_bar, foreground_window)) : "";
     LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
     const bool idle_known = GetLastInputInfo(&input) != FALSE;
     const DWORD idle = static_cast<DWORD>(GetTickCount64()) - input.dwTime;
@@ -335,14 +415,42 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       try { playing = IsPlaying(manager, pid); }
       catch (const winrt::hresult_error&) { available = false; }
     }
-    result->Success(flutter::EncodableMap{
+    flutter::EncodableMap payload{
         {flutter::EncodableValue("current"), flutter::EncodableValue(pid != 0 && pid == foreground)},
         {flutter::EncodableValue("idleMs"), flutter::EncodableValue(static_cast<int64_t>(idle))},
         {flutter::EncodableValue("idleKnown"), flutter::EncodableValue(idle_known)},
         {flutter::EncodableValue("mediaAvailable"), flutter::EncodableValue(available)},
         {flutter::EncodableValue("mediaPlaying"), flutter::EncodableValue(playing)},
-        {flutter::EncodableValue("host"), flutter::EncodableValue(host)},
-    });
+        {flutter::EncodableValue("host"), flutter::EncodableValue(std::string())},
+    };
+    if (read_host && pid != 0 && pid == foreground) {
+      std::string fallback_host;
+      bool dispatch = false;
+      {
+        const std::lock_guard<std::mutex> guard(state->mutex);
+        if (!state->bar_started) {
+          state->bar_started = true;
+          std::thread(RunAddressBarWorker, state).detach();
+        }
+        if (state->bar_busy || state->bar_request_id != 0) {
+          if (state->cached_window == foreground_window) fallback_host = state->cached_host;
+        } else {
+          const uint64_t request_id = state->next_id++;
+          state->bar_request_id = request_id;
+          state->bar_request_window = foreground_window;
+          state->bar_host_window = window_;
+          state->pending_activity.emplace(
+              request_id, PendingActivity{std::move(result), std::move(payload), foreground_window, pid});
+          dispatch = true;
+        }
+      }
+      if (dispatch) {
+        state->bar_cv.notify_one();
+        return;
+      }
+      payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::move(fallback_host));
+    }
+    result->Success(flutter::EncodableValue(std::move(payload)));
   });
 }
 
@@ -377,12 +485,43 @@ std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam,
     return 0;
   }
   if (message == kDetailsReady) {
-    decltype(state_->details) ready;
+    std::vector<std::pair<std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>, flutter::EncodableMap>> ready;
     {
       const std::lock_guard<std::mutex> guard(state_->mutex);
-      ready.swap(state_->details);
+      for (auto& [id, details] : state_->details) {
+        if (const auto it = state_->pending_details.find(id); it != state_->pending_details.end()) {
+          ready.emplace_back(std::move(it->second), std::move(details));
+          state_->pending_details.erase(it);
+        }
+      }
+      state_->details.clear();
     }
     for (auto& [response, details] : ready) response->Success(flutter::EncodableValue(std::move(details)));
+    return 0;
+  }
+  if (message == kActivityReady) {
+    std::vector<PendingActivity> ready;
+    {
+      const std::lock_guard<std::mutex> guard(state_->mutex);
+      for (auto& [id, host] : state_->ready_hosts) {
+        if (const auto it = state_->pending_activity.find(id); it != state_->pending_activity.end()) {
+          it->second.payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::move(host));
+          ready.push_back(std::move(it->second));
+          state_->pending_activity.erase(it);
+        }
+      }
+      state_->ready_hosts.clear();
+    }
+    DWORD current_pid = 0;
+    const HWND current_window = GetForegroundWindow();
+    GetWindowThreadProcessId(current_window, &current_pid);
+    for (auto& item : ready) {
+      if (current_window != item.target_window || current_pid != item.pid) {
+        item.payload[flutter::EncodableValue("current")] = flutter::EncodableValue(false);
+        item.payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::string());
+      }
+      item.result->Success(flutter::EncodableValue(std::move(item.payload)));
+    }
     return 0;
   }
   if (message == kForegroundChanged) {
@@ -397,8 +536,12 @@ ActivityProbe::~ActivityProbe() {
     const std::lock_guard<std::mutex> guard(state_->mutex);
     state_->alive = false;
     state_->catalog_result.reset();
+    state_->pending_details.clear();
     state_->details.clear();
+    state_->pending_activity.clear();
+    state_->ready_hosts.clear();
   }
+  state_->bar_cv.notify_all();
   SetForegroundWatch(false);
   channel_->SetMethodCallHandler(nullptr);
 }

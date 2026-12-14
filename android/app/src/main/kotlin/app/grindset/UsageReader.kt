@@ -40,6 +40,7 @@ object UsageReader {
         val records = mutableListOf<Map<String, Any>>()
         val system = AppBlocker.systemPackages(context)
         val blocked = AppBlocker.blockedPeriods(context)
+        val resumed = LinkedHashMap<String, String>()
         var foreground: String? = null
         var began = from
         var unlocked = true
@@ -66,30 +67,58 @@ object UsageReader {
             }
             foreground = null
         }
+        fun syncForeground(at: Long) {
+            val next = if (unlocked && interactive) resumed.values.lastOrNull() else null
+            if (next != foreground) {
+                close(at)
+                if (next != null) {
+                    foreground = next
+                    began = at
+                }
+            }
+        }
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val activity = "${event.packageName}/${event.className}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    close(event.timeStamp)
-                    if (unlocked && interactive) {
-                        foreground = event.packageName
-                        began = event.timeStamp
+                    val pkg = event.packageName
+                    if (pkg != null) {
+                        resumed.remove(activity)
+                        resumed[activity] = pkg
                     }
+                    syncForeground(event.timeStamp)
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    if (event.packageName == foreground) close(event.timeStamp)
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+                    resumed.remove(activity)
+                    syncForeground(event.timeStamp)
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                    close(event.timeStamp)
                     interactive = false
+                    syncForeground(event.timeStamp)
                 }
                 UsageEvents.Event.KEYGUARD_SHOWN -> {
-                    close(event.timeStamp)
                     unlocked = false
+                    syncForeground(event.timeStamp)
                 }
-                UsageEvents.Event.SCREEN_INTERACTIVE -> interactive = true
-                UsageEvents.Event.KEYGUARD_HIDDEN -> unlocked = true
-                UsageEvents.Event.DEVICE_SHUTDOWN -> close(event.timeStamp)
+                UsageEvents.Event.SCREEN_INTERACTIVE -> {
+                    interactive = true
+                    syncForeground(event.timeStamp)
+                }
+                UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                    unlocked = true
+                    syncForeground(event.timeStamp)
+                }
+                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                    resumed.clear()
+                    syncForeground(event.timeStamp)
+                }
+                UsageEvents.Event.DEVICE_STARTUP -> {
+                    resumed.clear()
+                    interactive = true
+                    unlocked = true
+                    syncForeground(event.timeStamp)
+                }
             }
         }
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager

@@ -19,16 +19,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   // the installed one; a shared data folder is still guarded by its journal.
   const bool isolated = wcsstr(command_line, L"--local-only") != nullptr ||
                         wcsstr(command_line, L"--data-dir") != nullptr;
-  ::CreateMutexW(nullptr, TRUE, L"Local\\Grindset.SingleInstance");
-  if (!isolated && ::GetLastError() == ERROR_ALREADY_EXISTS) {
-    if (!wcsstr(command_line, L"--background")) {
-      if (HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Grindset")) {
-        ::ShowWindow(existing, SW_SHOW);
-        ::ShowWindow(existing, SW_RESTORE);
-        ::SetForegroundWindow(existing);
+  HANDLE single_instance = nullptr;
+  if (!isolated) {
+    single_instance = ::CreateMutexW(nullptr, TRUE, L"Local\\Grindset.SingleInstance");
+    if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+      if (!wcsstr(command_line, L"--background")) {
+        if (HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Grindset")) {
+          ::ShowWindow(existing, SW_SHOW);
+          if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);
+          ::SetForegroundWindow(existing);
+        }
       }
+      if (single_instance) ::CloseHandle(single_instance);
+      return EXIT_SUCCESS;
     }
-    return EXIT_SUCCESS;
   }
 
   // Initialize COM, so that it is available for use in the library and/or
@@ -57,5 +61,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
 
   ::CoUninitialize();
+  if (single_instance) ::CloseHandle(single_instance);
   return EXIT_SUCCESS;
 }

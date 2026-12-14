@@ -68,8 +68,54 @@ begin
     delete from public.devices where id='phone';
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'A revoked device deleted its row'; end if;
+  denied := false;
+  begin
+    delete from public.usage_intervals where id='u1';
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device deleted usage history'; end if;
+  denied := false;
+  begin
+    insert into public.earned_time(user_id,enabled,focus_minutes) values(auth.uid(),false,1);
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device changed earned time'; end if;
+  denied := false;
+  begin
+    perform public.revoke_device('pc');
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device revoked another device'; end if;
+  denied := false;
+  begin
+    perform public.delete_account();
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device deleted the account'; end if;
+  -- A revoked device cannot spoof an active sibling device's ID either.
+  denied := false;
+  begin
+    insert into public.usage_intervals(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'u-spoof','pc','web:example.com',now()-interval '2 minutes',now()-interval '1 minute');
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device spoofed another device for usage'; end if;
+  denied := false;
+  begin
+    insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'p-spoof','pc','web:example.com',now(),now()+interval '5 minutes');
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device spoofed another device for AI passes'; end if;
+  denied := false;
+  begin
+    perform public.apply_shared_changes('pc','[{"kind":"setting","id":"strict_mode","mutation_id":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3","base_revision":0,"value":{"enabled":false}}]');
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device spoofed another device for shared state'; end if;
 end;
 $$;
+-- Active device saves earned_time; revoked device cannot update it either.
+select set_config('request.jwt.claims','{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"}',false);
+insert into public.earned_time(user_id,enabled,focus_minutes) values(auth.uid(),true,5);
+select set_config('request.jwt.claims','{"session_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"}',false);
+do $$ begin
+  update public.earned_time set enabled=false, focus_minutes=1 where user_id=auth.uid();
+  if found then raise exception 'A revoked device updated earned time'; end if;
+end $$;
 -- Signing in again on the phone starts a newer session and restores it.
 reset role;
 do $$ begin
@@ -85,7 +131,11 @@ do $$ begin
     values(auth.uid(),'u3','phone','web:example.com',now()-interval '2 minutes',now()-interval '1 minute');
 end $$;
 -- Another account cannot revoke this one's devices.
+reset role;
+insert into auth.sessions(id,user_id) values('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1','22222222-2222-4222-8222-222222222222');
+set role authenticated;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"}',false);
 select public.revoke_device('pc');
 reset role;
 do $$ begin

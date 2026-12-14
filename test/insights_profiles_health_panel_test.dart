@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/app.dart';
 import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_profile.dart';
+import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/ui/focus_profiles_panel.dart';
@@ -341,6 +343,50 @@ void main() {
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'applying a focus profile during blocking opens the unlock pause dialog',
+    (tester) async {
+      await c.saveRule(
+        ActivityRule(
+          id: 'social',
+          name: 'Social',
+          sources: ['windows:discord.exe'],
+          focusBlock: false,
+        ),
+      );
+      await c.saveRule(
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: ['web:youtube.com'],
+          focusBlock: true,
+        ),
+      );
+      await c.saveFocusProfile(
+        FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),
+      );
+      await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+      await c.setUnlockPause(30);
+
+      await show(tester, FocusProfilesPanel(controller: c));
+      await tester.tap(find.text('Use Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use profile'));
+      await tester.pump();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Switching task',
+      );
+      await tester.pump(const Duration(seconds: 30));
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pumpAndSettle();
+      expect(c.selectedFocusProfile?.id, 'work');
+      expect(find.textContaining('Give a reason'), findsNothing);
     },
   );
 }

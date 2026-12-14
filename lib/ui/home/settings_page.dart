@@ -99,7 +99,12 @@ extension _SettingsPage on _HomeState {
                         TextButton(
                           onPressed: _busy
                               ? null
-                              : () => _run(c.browserBridge!.disconnect),
+                              : () => _run(() async {
+                                  c.requireUnlocked(
+                                    'disconnect the browser extension',
+                                  );
+                                  await c.browserBridge!.disconnect();
+                                }),
                           child: const Text('Disconnect'),
                         ),
                         OutlinedButton(
@@ -236,6 +241,7 @@ extension _SettingsPage on _HomeState {
                 'Timezone',
                 'Daily limits reset at midnight here. Schedules use it too.',
                 control: DropdownMenu<String>(
+                  key: ValueKey('${c.timezone}:$_timezoneMenuKey'),
                   width: 300,
                   initialSelection: c.timezone,
                   enableFilter: true,
@@ -247,8 +253,12 @@ extension _SettingsPage on _HomeState {
                           ..sort()))
                       DropdownMenuEntry(value: zone, label: zone),
                   ],
-                  onSelected: (zone) {
-                    if (zone != null) _run(() => c.setTimezone(zone));
+                  onSelected: (zone) async {
+                    if (zone == null) return;
+                    await _run(() => c.setTimezone(zone));
+                    if (mounted && c.timezone != zone) {
+                      _update(() => _timezoneMenuKey++);
+                    }
                   },
                 ),
               ),
@@ -498,18 +508,38 @@ extension _SettingsPage on _HomeState {
     required ValueChanged<bool>? onChanged,
     String? notice,
     Widget? action,
-  }) => MergeSemantics(
-    child: InkWell(
-      onTap: onChanged == null ? null : () => onChanged(!value),
+  }) {
+    final toggle = onChanged == null ? null : () => onChanged(!value);
+    if (action == null) {
+      return MergeSemantics(
+        child: InkWell(
+          onTap: toggle,
+          borderRadius: BorderRadius.circular(8),
+          child: _settingRow(
+            title,
+            description,
+            notice: notice,
+            control: Switch(value: value, onChanged: onChanged),
+            small: true,
+          ),
+        ),
+      );
+    }
+    return InkWell(
+      onTap: toggle,
       borderRadius: BorderRadius.circular(8),
+      excludeFromSemantics: true,
       child: _settingRow(
         title,
         description,
         notice: notice,
         action: action,
-        control: Switch(value: value, onChanged: onChanged),
+        control: Semantics(
+          label: title,
+          child: Switch(value: value, onChanged: onChanged),
+        ),
         small: true,
       ),
-    ),
-  );
+    );
+  }
 }

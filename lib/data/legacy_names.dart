@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 /// an update keeps it.
 const databaseName = 'grindset.sqlite';
 const _legacyDatabaseName = 'lockin.sqlite';
-const _databaseSuffixes = ['', '-wal', '-shm', '-journal'];
+const _databaseSuffixes = ['-wal', '-shm', '-journal', ''];
 
 /// Moves a Windows data folder from `%APPDATA%\app.lockin\lockin` next to
 /// [directory], unless [directory] already holds a database.
@@ -15,7 +15,17 @@ Future<void> moveLegacyWindowsData(Directory directory) async {
   final legacy = Directory(p.join(appData, 'app.lockin', 'lockin'));
   if (!await legacy.exists() || _hasDatabase(directory)) return;
   await directory.create(recursive: true);
-  await for (final entry in legacy.list()) {
+  final entries = await legacy.list().toList();
+  // Move the main database file last: its presence marks migration done.
+  entries.sort((a, b) {
+    int rank(FileSystemEntity e) {
+      final name = p.basename(e.path);
+      return name == _legacyDatabaseName || name == databaseName ? 1 : 0;
+    }
+
+    return rank(a).compareTo(rank(b));
+  });
+  for (final entry in entries) {
     final target = p.join(directory.path, p.basename(entry.path));
     if (await FileSystemEntity.type(target) != FileSystemEntityType.notFound) {
       continue;

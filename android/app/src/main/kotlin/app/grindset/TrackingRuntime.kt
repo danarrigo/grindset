@@ -26,6 +26,7 @@ object TrackingRuntime {
     private var activity = WeakReference<Activity>(null)
     private var channel: MethodChannel? = null
     private val executor = Executors.newSingleThreadExecutor()
+    private val metadataExecutor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
     fun engine(context: Context, shellArgs: Array<String>? = null): FlutterEngine {
@@ -44,14 +45,18 @@ object TrackingRuntime {
         activity = WeakReference(host)
     }
 
-    fun detach(host: Activity) {
-        if (activity.get() === host) activity.clear()
-        // A foreground service, not an invisible activity, owns background work.
-        if (!enabled(host) && activity.get() == null) {
+    private fun destroyEngineIfIdle(context: Context) {
+        if (!enabled(context) && activity.get() == null) {
             cachedEngine?.destroy()
             cachedEngine = null
             channel = null
         }
+    }
+
+    fun detach(host: Activity) {
+        if (activity.get() === host) activity.clear()
+        // A foreground service, not an invisible activity, owns background work.
+        destroyEngineIfIdle(host)
     }
 
     private fun preferences(context: Context) =
@@ -140,8 +145,10 @@ object TrackingRuntime {
         if (serviceRunning(context)) return
         try {
             val intent = Intent(context, TrackingService::class.java)
-            if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
-            else context.startService(intent)
+            if (Build.VERSION.SDK_INT >= 26) {
+                intent.putExtra(TrackingService.EXTRA_FOREGROUND, true)
+                context.startForegroundService(intent)
+            } else context.startService(intent)
             setError(context, null)
         } catch (error: Exception) {
             suspendCollection(context, "Background tracking could not start: ${error.message}")
@@ -149,12 +156,37 @@ object TrackingRuntime {
     }
 
     fun stop(context: Context) {
-        val prefs = preferences(context)
+        val app = context.applicationContext
+        val prefs = preferences(app)
         prefs.edit().putBoolean("enabled", false).remove("error").remove("enabled_since")
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
-        AppBlocker.hideBlock(context)
-        TrackingService.halt(context)
-        channel?.invokeMethod("trackingStopped", null)
+        AppBlocker.hideBlock(app)
+        TrackingService.halt(app)
+        val activeChannel = channel
+        if (activeChannel == null) {
+            destroyEngineIfIdle(app)
+            return
+        }
+        val cleanup = Runnable { destroyEngineIfIdle(app) }
+        if (activity.get() == null) main.postDelayed(cleanup, 2_000L)
+        activeChannel.invokeMethod(
+            "trackingStopped",
+            null,
+            object : MethodChannel.Result {
+                override fun success(result: Any?) {
+                    main.removeCallbacks(cleanup)
+                    destroyEngineIfIdle(app)
+                }
+                override fun error(code: String, message: String?, details: Any?) {
+                    main.removeCallbacks(cleanup)
+                    destroyEngineIfIdle(app)
+                }
+                override fun notImplemented() {
+                    main.removeCallbacks(cleanup)
+                    destroyEngineIfIdle(app)
+                }
+            },
+        )
     }
 
     private fun status(context: Context) = mapOf(
@@ -225,9 +257,14 @@ object TrackingRuntime {
                 "trackingStatus" -> result.success(status(context))
                 "requestUsageAccess" -> {
                     val host = checkNotNull(activity.get()) { "Open Grindset to review permissions." }
-                    host.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                    val scoped = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
                         data = android.net.Uri.parse("package:${context.packageName}")
-                    })
+                    }
+                    try {
+                        host.startActivity(scoped)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        host.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                    }
                     result.success(null)
                 }
                 "openInstantBlocking" -> {
@@ -237,9 +274,14 @@ object TrackingRuntime {
                 }
                 "requestBlockingAccess" -> {
                     val host = checkNotNull(activity.get()) { "Open Grindset to enable app blocking." }
-                    host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                    val scoped = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
                         data = android.net.Uri.parse("package:${context.packageName}")
-                    })
+                    }
+                    try {
+                        host.startActivity(scoped)
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                    }
                     result.success(null)
                 }
                 "setEarnedTitle" -> {
@@ -247,25 +289,32 @@ object TrackingRuntime {
                     result.success(null)
                 }
                 "setStrictLock" -> {
-                    AppBlocker.strictLocked = call.argument<Boolean>("locked") == true
                     result.success(null)
                 }
-                "installedApps" -> executor.execute {
-                    // Apps with a home-screen icon, by name, for picking in Rules.
-                    // Launchers, keyboards and Grindset itself are never blocked.
-                    val pm = context.packageManager
-                    val skip = AppBlocker.systemPackages(context)
-                    val apps = pm.queryIntentActivities(
-                        Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
-                    ).filter { it.activityInfo.packageName !in skip }
-                        .associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                    main.post { result.success(apps) }
+                "installedApps" -> metadataExecutor.execute {
+                    try {
+                        // Apps with a home-screen icon, by name, for picking in Rules.
+                        // Launchers, keyboards and Grindset itself are never blocked.
+                        val pm = context.packageManager
+                        val skip = AppBlocker.systemPackages(context)
+                        val apps = pm.queryIntentActivities(
+                            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0,
+                        ).filter { it.activityInfo.packageName !in skip }
+                            .associate { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+                        main.post { result.success(apps) }
+                    } catch (error: Exception) {
+                        main.post { result.error("ANDROID_RUNTIME_FAILED", error.message, null) }
+                    }
                 }
                 "appDetails" -> {
                     val packages = checkNotNull(call.argument<List<String>>("packages"))
-                    executor.execute {
-                        val details = packages.associateWith { AppDetails.load(context, it) }.filterValues { it != null }
-                        main.post { result.success(details) }
+                    metadataExecutor.execute {
+                        try {
+                            val details = packages.associateWith { AppDetails.load(context, it) }.filterValues { it != null }
+                            main.post { result.success(details) }
+                        } catch (error: Exception) {
+                            main.post { result.error("ANDROID_RUNTIME_FAILED", error.message, null) }
+                        }
                     }
                 }
                 "foregroundSource" -> executor.execute {

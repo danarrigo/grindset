@@ -131,10 +131,13 @@ std::optional<std::wstring> LocateExecutable(const std::wstring& executable) {
   for (const HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
     for (const DWORD view : {static_cast<DWORD>(RRF_SUBKEY_WOW6464KEY), static_cast<DWORD>(RRF_SUBKEY_WOW6432KEY)}) {
       std::vector<wchar_t> raw(32768); DWORD bytes = static_cast<DWORD>(raw.size() * sizeof(wchar_t));
-      if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | view, nullptr, raw.data(), &bytes) != ERROR_SUCCESS) continue;
-      std::wstring path(raw.data());
+      if (RegGetValueW(hive, key.c_str(), nullptr, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | view, nullptr, raw.data(), &bytes) != ERROR_SUCCESS) continue;
+      std::vector<wchar_t> expanded(32768);
+      const DWORD count = ExpandEnvironmentStringsW(raw.data(), expanded.data(), static_cast<DWORD>(expanded.size()));
+      if (count == 0 || count > expanded.size()) continue;
+      std::wstring path(expanded.data());
       if (path.size() > 1 && path.front() == L'"' && path.back() == L'"') path = path.substr(1, path.size() - 2);
-      if (!path.empty()) return path;
+      if (!path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
     }
   }
   return std::nullopt;

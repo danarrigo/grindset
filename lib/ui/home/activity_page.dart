@@ -202,7 +202,8 @@ extension _ActivityPage on _HomeState {
                         child: LinearProgressIndicator(
                           value: longest == Duration.zero
                               ? 0
-                              : item.used.inSeconds / longest.inSeconds,
+                              : item.used.inMicroseconds /
+                                    longest.inMicroseconds,
                           minHeight: 4,
                           backgroundColor: colors.surfaceContainerHighest,
                           color: colors.primary,
@@ -232,7 +233,10 @@ extension _ActivityPage on _HomeState {
                       ),
                     ),
                   )
-                else
+                else if ({
+                  ...?serviceFor(item.source)?.sources,
+                  ...item.sources,
+                }.any(syncableSource))
                   Padding(
                     padding: const EdgeInsets.only(left: 8),
                     child: Tooltip(
@@ -246,7 +250,7 @@ extension _ActivityPage on _HomeState {
                             {
                               ...?serviceFor(item.source)?.sources,
                               ...item.sources,
-                            },
+                            }.where(syncableSource).toSet(),
                           ),
                         ),
                         child: const Text('Limit'),

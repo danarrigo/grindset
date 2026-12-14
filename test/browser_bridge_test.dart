@@ -579,6 +579,71 @@ void main() {
       expect(controller.restrictionForSource(source), isNull);
     },
   );
+
+  test(
+    'an unfocused heartbeat from a different extension origin does not erase another browser observation',
+    () async {
+      await pair();
+      source = 'windows:firefox.exe';
+      const firefoxOrigin = 'moz-extension://11111111-1111-4111-8111-111111111111';
+      const zenOrigin = 'moz-extension://22222222-2222-4222-8222-222222222222';
+      final focused = await request(
+        '/v1/heartbeat',
+        origin: firefoxOrigin,
+        body: {
+          'browser': 'firefox',
+          'domain': 'example.com',
+          'focused': true,
+          'mediaPlaying': false,
+        },
+      );
+      expect(focused.$1, 200);
+      expect(bridge.observationFor(source)?.source, 'web:example.com');
+
+      final otherBlur = await request(
+        '/v1/heartbeat',
+        origin: zenOrigin,
+        body: {
+          'browser': 'firefox',
+          'domain': 'other.test',
+          'focused': false,
+          'mediaPlaying': false,
+        },
+      );
+      expect(otherBlur.$1, 200);
+      expect(bridge.observationFor(source)?.source, 'web:example.com');
+    },
+  );
+
+  test(
+    'Windows native audio playback keeps tracking active even when browser extension reports no media',
+    () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            NativeTracker.windowsChannel,
+            (_) async => {
+              'current': true,
+              'idleMs': 240000,
+              'idleKnown': true,
+              'mediaAvailable': true,
+              'mediaPlaying': true,
+            },
+          );
+      await pair();
+      await heartbeat(domain: 'video.test');
+      await controller.refresh();
+      now = now.add(const Duration(seconds: 5));
+      await heartbeat(domain: 'video.test');
+      await controller.refresh();
+      await controller.reloadUsage();
+      expect(
+        combinedUsage(
+          controller.usage.where((i) => i.source == 'web:video.test'),
+        ),
+        const Duration(seconds: 5),
+      );
+    },
+  );
 }
 
 class _Failed implements Exception {

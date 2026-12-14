@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -71,10 +72,6 @@ object AppBlocker {
      * Android's own surfaces: never restricted and never reported as app usage.
      * Includes every installed launcher, not only the current default.
      */
-    /** Strict mode is locked: uninstall screens are blockable, Stop is ignored. */
-    @Volatile var strictLocked = false
-    private val uninstallers = setOf("com.android.packageinstaller", "com.google.android.packageinstaller")
-
     fun systemPackages(context: Context): Set<String> {
         val now = System.currentTimeMillis()
         system?.let { (at, packages) -> if (now - at < 60_000L) return packages }
@@ -130,11 +127,12 @@ object AppBlocker {
         var changed = 0L
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val activity = "${event.packageName}/${event.className}"
+            val pkg = event.packageName ?: continue
+            val activity = "$pkg/${event.className}"
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     resumed.remove(activity)
-                    resumed[activity] = event.packageName
+                    resumed[activity] = pkg
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> resumed.remove(activity)
                 UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
@@ -164,19 +162,20 @@ object AppBlocker {
      * takes effect first. Only launchable apps and home screens count: the
      * notification shade, keyboards and dialogs keep the app behind them.
      */
-    fun noteForeground(context: Context, pkg: String) {
-        if (closed?.first == pkg) return
+    fun noteForeground(context: Context, pkg: String): Boolean {
+        if (closed?.first == pkg) return false
         val counts = launchable.getOrPut(pkg) {
             context.packageManager.getLaunchIntentForPackage(pkg) != null ||
                 pkg in systemPackages(context)
         }
-        if (!counts) return
+        if (!counts) return false
         val ime = (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .enabledInputMethodList.any { it.packageName == pkg }
-        if (!ime && pkg != "com.android.systemui") {
-            notedAt = System.currentTimeMillis()
-            foreground = pkg
-        }
+        if (ime || pkg == "com.android.systemui") return false
+        closed = null
+        notedAt = System.currentTimeMillis()
+        foreground = pkg
+        return true
     }
 
     /** The restrictable foreground app, or null. Background thread only. */
@@ -194,7 +193,6 @@ object AppBlocker {
         val pkg = foreground
         return when {
             pkg == null -> null
-            strictLocked && pkg in uninstallers -> "android:$pkg"
             pkg in systemPackages(context) -> null
             else -> "android:$pkg"
         }
@@ -208,6 +206,9 @@ object AppBlocker {
 
     /** Grindset itself is in front: no app can be restricted behind it. */
     fun enteredGrindset(context: Context) {
+        val now = System.currentTimeMillis()
+        leftAt = now
+        notedAt = now
         foreground = context.packageName
         lastSource = null
         hideBlock(context)
@@ -239,10 +240,29 @@ object AppBlocker {
         val ink = Color.rgb(245, 245, 247)
         val secondary = Color.rgb(177, 177, 183)
         val green = Color.rgb(48, 209, 88)
+        val baseLeft = dp(24)
+        val baseTop = dp(28)
+        val baseRight = dp(24)
+        val baseBottom = dp(20)
         val content = LinearLayout(app).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(28), dp(24), dp(20))
+            setPadding(baseLeft, baseTop, baseRight, baseBottom)
             setBackgroundColor(Color.rgb(9, 9, 10))
+            setOnApplyWindowInsetsListener { view, insets ->
+                if (Build.VERSION.SDK_INT >= 30) {
+                    val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    view.setPadding(baseLeft + bars.left, baseTop + bars.top, baseRight + bars.right, baseBottom + bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(
+                        baseLeft + insets.systemWindowInsetLeft,
+                        baseTop + insets.systemWindowInsetTop,
+                        baseRight + insets.systemWindowInsetRight,
+                        baseBottom + insets.systemWindowInsetBottom,
+                    )
+                }
+                insets
+            }
         }
         fun space(weight: Float) = View(app).apply {
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, weight)
@@ -362,8 +382,13 @@ object AppBlocker {
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
             type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.OPAQUE,
-        )
+        ).apply {
+            if (Build.VERSION.SDK_INT >= 28) {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         windows(app).addView(content, params)
+        content.requestApplyInsets()
         blocked = target
         blockedSince = System.currentTimeMillis()
         overlay = content
@@ -380,12 +405,20 @@ object AppBlocker {
     }
 
     fun hideBlock(context: Context) {
-        overlay?.let { windows(context).removeView(it) }
+        val view = overlay
         val pkg = blocked?.removePrefix("android:")
-        if (pkg != null && blockedSince > 0L) recordPeriod(context, pkg, blockedSince, System.currentTimeMillis())
-        if (pkg != null && overlay != null) closed = pkg to System.currentTimeMillis()
+        val since = blockedSince
         overlay = null
         blocked = null
         blockedSince = 0L
+        if (view != null) {
+            try {
+                windows(context).removeView(view)
+            } catch (_: Exception) {
+                // Already detached by Android (e.g. overlay permission revoked).
+            }
+        }
+        if (pkg != null && since > 0L) recordPeriod(context, pkg, since, System.currentTimeMillis())
+        if (pkg != null && view != null) closed = pkg to System.currentTimeMillis()
     }
 }

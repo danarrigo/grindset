@@ -63,12 +63,18 @@ Deno.serve(async (request) => {
   const { data: { user } } = await asUser.auth.getUser();
   if (!user) return json(401, { error: "sign_in", message: "Sign in to use the AI check." });
 
-  let body: Record<string, unknown>;
+  let parsedBody: unknown;
   try {
-    body = await request.json();
+    parsedBody = await request.json();
   } catch {
     return json(400, { error: "body" });
   }
+  if (
+    !parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)
+  ) {
+    return json(400, { error: "body" });
+  }
+  const body = parsedBody as Record<string, unknown>;
   const what = text(body.what, 120);
   const because = text(body.because, 120);
   const reason = text(body.reason, 300);
@@ -81,14 +87,28 @@ Deno.serve(async (request) => {
   }
 
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const { data: reserved, error: reserveError } = await admin
+    .from("unlock_checks")
+    .insert({ user_id: user.id, allowed: false })
+    .select("id, checked_at")
+    .single();
+  if (reserveError || !reserved) return json(500, { error: "server" });
+
+  const since = new Date(
+    Date.parse(reserved.checked_at) - 24 * 60 * 60 * 1000,
+  ).toISOString();
   const { count, error: countError } = await admin
     .from("unlock_checks")
     .select("id", { count: "exact", head: true })
     .eq("user_id", user.id)
-    .gte("checked_at", since);
-  if (countError) return json(500, { error: "server" });
-  if ((count ?? 0) >= DAILY_LIMIT) {
+    .gte("checked_at", since)
+    .lte("id", reserved.id);
+  if (countError) {
+    await admin.from("unlock_checks").delete().eq("id", reserved.id);
+    return json(500, { error: "server" });
+  }
+  if ((count ?? 0) > DAILY_LIMIT) {
+    await admin.from("unlock_checks").delete().eq("id", reserved.id);
     return json(429, {
       error: "limit",
       message: `That's ${DAILY_LIMIT} AI checks in a day. Wait for the block to end.`,
@@ -142,15 +162,18 @@ Deno.serve(async (request) => {
     }
   } catch (error) {
     console.error("unlock-check", error);
+    await admin.from("unlock_checks").delete().eq("id", reserved.id);
     return json(502, {
       error: "ai",
       message: "Couldn't reach the AI. Try again in a moment.",
     });
   }
 
-  await admin.from("unlock_checks").insert({
-    user_id: user.id,
-    allowed: verdict.allow,
-  });
+  if (verdict.allow) {
+    await admin
+      .from("unlock_checks")
+      .update({ allowed: true })
+      .eq("id", reserved.id);
+  }
   return json(200, verdict);
 });

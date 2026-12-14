@@ -47,6 +47,7 @@ class BrowserBridge {
   DateTime? _pairingUntil;
   int _attempts = 0;
   final _observations = <String, BrowserObservation>{};
+  final _observationOrigins = <String, String?>{};
   final _lastHeartbeat = <String, DateTime>{};
 
   /// Chrome/Edge extension IDs, or a Firefox-based browser's per-install UUID.
@@ -277,14 +278,18 @@ class BrowserBridge {
             (domain is! String || websiteHost(domain) == null)) {
           throw const FormatException('Host identifiers only.');
         }
+        final origin = request.headers.value('origin');
         if (trackingEnabled() && body['focused'] == true && domain is String) {
           _observations[browserSource] = BrowserObservation(
             source: 'web:${websiteHost(domain)}',
             observedAt: now(),
             mediaPlaying: body['mediaPlaying'] == true,
           );
-        } else {
+          _observationOrigins[browserSource] = origin;
+        } else if (!trackingEnabled() ||
+            _observationOrigins[browserSource] == origin) {
           _observations.remove(browserSource);
+          _observationOrigins.remove(browserSource);
         }
         _reply(request, 200, {'enabled': trackingEnabled()});
       } else if (request.uri.path == '/v1/pass' &&
