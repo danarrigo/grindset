@@ -386,6 +386,8 @@ object AppBlocker {
             if (Build.VERSION.SDK_INT >= 28) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
+            // Overlays stop at the system bars by default; the content pads for them instead.
+            if (Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
         }
         windows(app).addView(content, params)
         content.requestApplyInsets()
