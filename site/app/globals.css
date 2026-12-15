@@ -287,6 +287,18 @@ p {
   color: #f5f5f7;
 }
 
+.chapter-night .app-video {
+  --surface: #1c1c1e;
+  --surface-alt: #161618;
+  --line: rgba(255, 255, 255, 0.11);
+  --muted: #a1a1a6;
+  --faint: #86868b;
+}
+
+.app-video {
+  isolation: isolate;
+}
+
 @media (prefers-color-scheme: dark) {
   .chapter-night {
     background: #0b0b0c;
