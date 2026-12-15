@@ -15,6 +15,7 @@ import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/ui/cloud_panel.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 class _PkceStorage extends GotrueAsyncStorage {
   final values = <String, String>{};
@@ -30,6 +31,36 @@ class _PkceStorage extends GotrueAsyncStorage {
 }
 
 void main() {
+  test('the last sync reads as a day and a local time', () {
+    tzdata.initializeTimeZones();
+    final jakarta = tz.getLocation('Asia/Jakarta');
+    const words = DefaultMaterialLocalizations();
+    final now = DateTime.utc(2026, 12, 15, 11);
+    String label(DateTime at, {bool h24 = false}) => lastSyncLabel(
+      at,
+      now: now,
+      location: jakarta,
+      localizations: words,
+      alwaysUse24HourFormat: h24,
+    );
+    expect(
+      label(DateTime.utc(2026, 12, 15, 11, 32)),
+      'Last synced today at 6:32 PM',
+    );
+    expect(
+      label(DateTime.utc(2026, 12, 14, 18)),
+      'Last synced today at 1:00 AM',
+    );
+    expect(
+      label(DateTime.utc(2026, 12, 14, 16, 5)),
+      'Last synced Dec 14 at 11:05 PM',
+    );
+    expect(
+      label(DateTime.utc(2026, 12, 14, 16, 5), h24: true),
+      'Last synced Dec 14 at 23:05',
+    );
+  });
+
   test('a saved edit is named for what it changed', () {
     SharedChange change(String kind, String id, [Map<String, dynamic>? v]) =>
         SharedChange(

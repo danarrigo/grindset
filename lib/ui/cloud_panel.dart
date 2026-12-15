@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
     show OtpType, SignOutScope;
+import 'package:timezone/timezone.dart' as tz;
 
 import '../app_controller.dart';
 import '../core/activity.dart';
@@ -22,6 +23,25 @@ String conflictTitle(SharedChange change) => change.kind == 'setting'
         _ => 'A setting',
       }
     : change.value?['name'] as String? ?? 'Deleted rule';
+
+/// When the last sync was, as "today at 6:32 PM" or "Dec 14 at 6:32 PM".
+String lastSyncLabel(
+  DateTime at, {
+  required DateTime now,
+  required tz.Location location,
+  required MaterialLocalizations localizations,
+  bool alwaysUse24HourFormat = false,
+}) {
+  final local = tz.TZDateTime.from(at, location);
+  final day = accountDay(now, location).$1 == accountDay(at, location).$1
+      ? 'today'
+      : localizations.formatShortMonthDay(local);
+  final time = localizations.formatTimeOfDay(
+    TimeOfDay.fromDateTime(local),
+    alwaysUse24HourFormat: alwaysUse24HourFormat,
+  );
+  return 'Last synced $day at $time';
+}
 
 class CloudPanel extends StatefulWidget {
   const CloudPanel({
@@ -200,7 +220,8 @@ class _CloudPanelState extends State<CloudPanel> {
     if (retry) {
       if (widget.controller.strictLock != null) {
         return _run(
-          () async => widget.controller.requireUnlocked('apply an offline edit'),
+          () async =>
+              widget.controller.requireUnlocked('apply an offline edit'),
         );
       }
       if (widget.controller.needsUnlockPause) {
@@ -401,7 +422,15 @@ class _CloudPanelState extends State<CloudPanel> {
           ),
           if (cloud.lastSync != null)
             Text(
-              'Last successful sync: ${cloud.lastSync!.toLocal()}',
+              lastSyncLabel(
+                cloud.lastSync!,
+                now: widget.controller.now,
+                location: widget.controller.location,
+                localizations: MaterialLocalizations.of(context),
+                alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(
+                  context,
+                ),
+              ),
               style: const TextStyle(fontSize: 12),
             ),
         ],
