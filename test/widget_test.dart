@@ -505,6 +505,25 @@ void main() {
     expect(restored.session, isNull);
   });
 
+  testWidgets('tapping a duration chip keeps the chips in place', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    final chip = find.text('50 min');
+    final before = tester.getTopLeft(chip);
+    await tester.tap(chip);
+    await tester.pump();
+    expect(find.text('50:00'), findsOneWidget);
+    expect(find.text('15 min'), findsOneWidget);
+    expect(tester.getTopLeft(chip), before);
+    await tester.pumpAndSettle();
+    expect(controller.preferredMinutes(SessionPhase.focus), 50);
+    expect(tester.getTopLeft(chip), before);
+  });
+
   testWidgets('focus and break keep independent durations through the menu', (
     tester,
   ) async {
