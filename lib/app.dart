@@ -1098,17 +1098,7 @@ class _HomeState extends State<_Home> {
       durations: phase == SessionPhase.focus
           ? const [15, 25, 50, 90]
           : const [5, 10, 15, 30],
-      onDuration: running || _busy
-          ? null
-          : (minutes) => _run(() async {
-              await c.setPreferredMinutes(_phase, minutes);
-              if (mounted) {
-                setState(() {
-                  _minutes = minutes;
-                  _configuringNext = true;
-                });
-              }
-            }),
+      onDuration: running ? null : _chooseDuration,
       progress: running
           ? FocusProgress(
               part: part(active!.start, active.end),
@@ -1171,6 +1161,22 @@ class _HomeState extends State<_Home> {
           ? _beginBreathing
           : _start,
     );
+  }
+
+  /// Not run through [_run]: a busy flag would hide the chips mid-save and
+  /// make the screen jump.
+  void _chooseDuration(int minutes) {
+    if (_busy) return;
+    setState(() {
+      _minutes = minutes;
+      _configuringNext = true;
+    });
+    c.setPreferredMinutes(_phase, minutes).catchError((Object error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.toString())));
+      }
+    });
   }
 
   Future<void> _downloadUpdate(String version) async {
