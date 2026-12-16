@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/earned_balance.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
@@ -410,5 +411,151 @@ void main() {
     expect(c.earnedLeft, 0);
     expect(c.earnedBalance!.nextIn, 8);
     expect(c.earnedBalance!.line, '0 min · focus 8 more min to earn 1');
+  });
+
+  // Source: turning earned time on showed "focus 189 more min to earn 1" for
+  // app use from before it was on.
+  test(
+    'app use from before earned time was turned on does not count',
+    () async {
+      await c.setEarnedTime(enabled: false, focusMinutes: 5);
+      await use('web:youtube.com', 8 * 60, 30);
+      await c.setEarnedTime(enabled: true, focusMinutes: 5);
+      expect(c.earnedTimeEnabledAt, now);
+      expect(c.earnedLeft, 0);
+      expect(c.earnedBalance!.line, '0 min · focus 5 more min to earn 1');
+      // Focus from earlier in the day still earns.
+      focused(50);
+      expect(c.earnedLeft, 10);
+      expect(c.restrictionForSource('web:youtube.com'), isNull);
+      now = DateTime.utc(2026, 11, 10, 10, 20);
+      // Only the 2 minutes after 10:00 count.
+      await use('web:youtube.com', 9 * 60 + 58, 4, device: 'phone');
+      expect(c.earnedLeft, 8);
+      await use('web:youtube.com', 10 * 60 + 5, 8);
+      expect(c.earnedLeft, 0);
+      expect(c.earnedBalance!.nextIn, 5);
+      expect(
+        c.restrictionForSource('web:youtube.com'),
+        AppController.noEarnedTime,
+      );
+      // The rule's own daily limit still counts the whole day.
+      focused(500);
+      await use('web:youtube.com', 10 * 60 + 13, 7);
+      expect(c.earnedLeft, greaterThan(0));
+      expect(c.restrictionForSource('web:youtube.com'), isNull);
+      now = DateTime.utc(2026, 11, 10, 10, 40);
+      await use('web:youtube.com', 10 * 60 + 20, 11);
+      expect(c.earnedLeft, greaterThan(0));
+      expect(c.restrictionForSource('web:youtube.com'), 'Daily budget reached');
+    },
+  );
+
+  test('turned on yesterday, all of today counts', () async {
+    await c.setEarnedTime(enabled: false, focusMinutes: 5);
+    now = DateTime.utc(2026, 11, 9, 22);
+    await c.setEarnedTime(enabled: true, focusMinutes: 5);
+    now = DateTime.utc(2026, 11, 10, 10);
+    focused(50);
+    await use('web:youtube.com', 60, 4);
+    expect(c.earnedLeft, 6);
+  });
+
+  test('with no start saved, all of today counts', () async {
+    await store.saveSetting(
+      'earned_time',
+      '{"enabled":true,"focus_minutes":5}',
+    );
+    await c.reloadSharedState();
+    expect(c.earnedTimeEnabled, isTrue);
+    expect(c.earnedTimeEnabledAt, isNull);
+    focused(50);
+    await use('web:youtube.com', 60, 4);
+    expect(c.earnedLeft, 6);
+  });
+
+  test('turning on sets the start, a rate change keeps it, turning off '
+      'clears it, and it survives a restart', () async {
+    expect(c.earnedTimeEnabledAt, isNull);
+    await c.setEarnedTime(enabled: true, focusMinutes: 10);
+    expect(c.earnedTimeEnabledAt, isNull, reason: 'it was already on');
+    await c.setEarnedTime(enabled: false, focusMinutes: 10);
+    expect(c.earnedTimeEnabledAt, isNull);
+    await c.setEarnedTime(enabled: true, focusMinutes: 10);
+    final on = now;
+    expect(c.earnedTimeEnabledAt, on);
+    now = now.add(const Duration(minutes: 30));
+    await c.setEarnedTime(enabled: true, focusMinutes: 20);
+    expect(c.earnedTimeEnabledAt, on);
+    final again = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(again.dispose);
+    await again.initialize(poll: false);
+    expect(again.earnedTimeEnabledAt, on);
+    expect(again.focusPerEarnedMinute, 20);
+    await c.setEarnedTime(enabled: false, focusMinutes: 20);
+    expect(c.earnedTimeEnabledAt, isNull);
+    expect(
+      decodeEarnedTime(await store.setting('earned_time')).enabledAt,
+      isNull,
+    );
+  });
+
+  test('a start from another device counts use only after it', () async {
+    await store.saveSetting(
+      'earned_time',
+      '{"enabled":true,"focus_minutes":5,"enabled_at":"2026-11-10T09:00:00.000Z"}',
+    );
+    await c.reloadSharedState();
+    expect(c.earnedTimeEnabledAt, DateTime.utc(2026, 11, 10, 9));
+    focused(50);
+    await use('web:youtube.com', 8 * 60, 4);
+    expect(c.earnedLeft, 10);
+    await use('web:youtube.com', 9 * 60, 4, device: 'phone');
+    expect(c.earnedLeft, 6);
+  });
+
+  test('the saved setting reads old and new formats', () {
+    expect(decodeEarnedTime('{"enabled":false,"focus_minutes":7}'), (
+      enabled: false,
+      focusMinutes: 7,
+      enabledAt: null,
+    ));
+    expect(
+      decodeEarnedTime(
+        '{"enabled":true,"focus_minutes":7,"enabled_at":"2026-11-10T09:00:00+02:00"}',
+      ),
+      (
+        enabled: true,
+        focusMinutes: 7,
+        enabledAt: DateTime.utc(2026, 11, 10, 7),
+      ),
+    );
+    expect(
+      decodeEarnedTime(
+        '{"enabled":true,"focus_minutes":7,"enabled_at":"soon"}',
+      ),
+      (enabled: true, focusMinutes: 7, enabledAt: null),
+    );
+    expect(
+      decodeEarnedTime('{"enabled":true,"focus_minutes":0}'),
+      defaultEarnedTime,
+    );
+    expect(decodeEarnedTime(null), defaultEarnedTime);
+    expect(defaultEarnedTime.enabledAt, isNull);
+    expect(
+      encodeEarnedTime((enabled: true, focusMinutes: 5, enabledAt: null)),
+      '{"enabled":true,"focus_minutes":5}',
+    );
+    final at = DateTime.utc(2026, 11, 10, 9);
+    expect(
+      decodeEarnedTime(
+        encodeEarnedTime((enabled: true, focusMinutes: 5, enabledAt: at)),
+      ).enabledAt,
+      at,
+    );
   });
 }

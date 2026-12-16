@@ -20,6 +20,54 @@ begin
   if not denied then raise exception 'Another account''s earned time was written'; end if;
 end;
 $$;
+-- The server keeps when earned time was turned on: a rate change leaves it,
+-- turning off clears it, and turning on again moves it forward.
+reset role;
+delete from public.earned_time;
+set role authenticated;
+insert into public.earned_time(user_id,enabled,focus_minutes) values(auth.uid(),false,5);
+do $$
+declare first timestamptz; later timestamptz;
+begin
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) is not null then
+    raise exception 'Earned time turned off has a start';
+  end if;
+  update public.earned_time set enabled=true where user_id=auth.uid();
+  first := (select enabled_at from public.earned_time where user_id=auth.uid());
+  if first is null then raise exception 'Turning earned time on set no start'; end if;
+  perform pg_catalog.pg_sleep(0.01);
+  update public.earned_time set focus_minutes=8 where user_id=auth.uid();
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) is distinct from first then
+    raise exception 'A rate change moved the start';
+  end if;
+  update public.earned_time set enabled_at='2000-01-01' where user_id=auth.uid();
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) is distinct from first then
+    raise exception 'A client moved the start';
+  end if;
+  insert into public.earned_time(user_id,enabled,focus_minutes) values(auth.uid(),true,9)
+    on conflict(user_id) do update set enabled=excluded.enabled, focus_minutes=excluded.focus_minutes;
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) is distinct from first then
+    raise exception 'An upsert that keeps it on moved the start';
+  end if;
+  update public.earned_time set enabled=false where user_id=auth.uid();
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) is not null then
+    raise exception 'Turning earned time off kept its start';
+  end if;
+  perform pg_catalog.pg_sleep(0.01);
+  update public.earned_time set enabled=true where user_id=auth.uid();
+  later := (select enabled_at from public.earned_time where user_id=auth.uid());
+  if later is null or later <= first then raise exception 'Turning earned time on again did not move the start'; end if;
+end;
+$$;
+reset role;
+delete from public.earned_time;
+set role authenticated;
+insert into public.earned_time(user_id,enabled,focus_minutes,enabled_at) values(auth.uid(),true,5,'2000-01-01');
+do $$ begin
+  if (select enabled_at from public.earned_time where user_id=auth.uid()) < pg_catalog.now() then
+    raise exception 'A new row turned on did not start now';
+  end if;
+end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
 do $$ begin
   if exists(select 1 from public.earned_time) then raise exception 'Another account''s earned time was readable'; end if;

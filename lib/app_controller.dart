@@ -415,6 +415,11 @@ class AppController extends ChangeNotifier {
   static const defaultFocusPerEarnedMinute = 5;
   static const maxFocusPerEarnedMinute = 120;
 
+  /// When earned time was last turned on, as the server recorded it. App use
+  /// before then does not count against today's earned minutes. Null counts
+  /// the whole day.
+  DateTime? earnedTimeEnabledAt;
+
   /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
   /// focused, counting only time already focused.
   int get earnedToday => _earningFocus.inMinutes ~/ focusPerEarnedMinute;
@@ -450,6 +455,7 @@ class AppController extends ChangeNotifier {
     Object usage,
     Object history,
     Object aiPasses,
+    DateTime? enabledAt,
     int usageCount,
     int usedMinutes,
     int left,
@@ -474,13 +480,18 @@ class AppController extends ChangeNotifier {
         identical(cached.usage, usage) &&
         identical(cached.history, history) &&
         identical(cached.aiPasses, aiPasses) &&
+        cached.enabledAt == earnedTimeEnabledAt &&
         cached.usageCount == usage.length) {
       return (left: cached.left, usedMinutes: cached.usedMinutes);
     }
     final gating = _gatingRules.toList();
     var used = Duration.zero;
     if (gating.isNotEmpty) {
-      final (start, end) = accountDay(at, location);
+      final (dayStart, end) = accountDay(at, location);
+      final enabledAt = earnedTimeEnabledAt;
+      final start = enabledAt != null && enabledAt.isAfter(dayStart)
+          ? enabledAt
+          : dayStart;
       final covered = <String, bool>{};
       used = combinedUsage(
         outsidePasses(
@@ -503,6 +514,7 @@ class AppController extends ChangeNotifier {
       usage: usage,
       history: history,
       aiPasses: aiPasses,
+      enabledAt: earnedTimeEnabledAt,
       usageCount: usage.length,
       usedMinutes: usedMinutes,
       left: left,
@@ -1455,6 +1467,7 @@ class AppController extends ChangeNotifier {
     final saved = decodeEarnedTime(await store.setting('earned_time'));
     earnedTimeEnabled = saved.enabled;
     focusPerEarnedMinute = saved.focusMinutes;
+    earnedTimeEnabledAt = saved.enabledAt;
     _earnedLeftCache = null;
   }
 
@@ -1477,15 +1490,25 @@ class AppController extends ChangeNotifier {
         enabled ? 'earn time faster' : 'turn off earned time',
       );
     }
+    final enabledAt = !enabled
+        ? null
+        : earnedTimeEnabled
+        ? earnedTimeEnabledAt
+        : now.toUtc();
     await store.transaction(() async {
       await store.saveSetting(
         'earned_time',
-        encodeEarnedTime((enabled: enabled, focusMinutes: focusMinutes)),
+        encodeEarnedTime((
+          enabled: enabled,
+          focusMinutes: focusMinutes,
+          enabledAt: enabledAt,
+        )),
       );
       await store.saveSetting('earned_time_pending', 'true');
     });
     earnedTimeEnabled = enabled;
     focusPerEarnedMinute = focusMinutes;
+    earnedTimeEnabledAt = enabledAt;
     _earnedLeftCache = null;
     _changed();
     onSharedChange?.call();

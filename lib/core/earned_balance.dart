@@ -31,10 +31,15 @@ class EarnedBalance {
       'Grindset - ${left > 0 ? '$left min of earned time left' : 'no earned time left'}';
 }
 
-/// The account's earned time setting.
-typedef EarnedTime = ({bool enabled, int focusMinutes});
+/// The account's earned time setting. [enabledAt] is when it was last turned
+/// on; app use before then does not count. Null counts the whole day.
+typedef EarnedTime = ({bool enabled, int focusMinutes, DateTime? enabledAt});
 
-const EarnedTime defaultEarnedTime = (enabled: true, focusMinutes: 5);
+const EarnedTime defaultEarnedTime = (
+  enabled: true,
+  focusMinutes: 5,
+  enabledAt: null,
+);
 
 /// Reads a saved setting, falling back to the default when missing or
 /// invalid.
@@ -47,9 +52,13 @@ EarnedTime decodeEarnedTime(String? value) {
         json['focus_minutes'] is int &&
         (json['focus_minutes'] as int) >= 1 &&
         (json['focus_minutes'] as int) <= 120) {
+      final enabledAt = json['enabled_at'];
       return (
         enabled: json['enabled'] as bool,
         focusMinutes: json['focus_minutes'] as int,
+        enabledAt: enabledAt is String
+            ? DateTime.tryParse(enabledAt)?.toUtc()
+            : null,
       );
     }
   } on FormatException {
@@ -61,4 +70,6 @@ EarnedTime decodeEarnedTime(String? value) {
 String encodeEarnedTime(EarnedTime value) => jsonEncode({
   'enabled': value.enabled,
   'focus_minutes': value.focusMinutes,
+  if (value.enabledAt != null)
+    'enabled_at': value.enabledAt!.toUtc().toIso8601String(),
 });
