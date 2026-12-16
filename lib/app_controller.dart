@@ -1764,6 +1764,15 @@ class AppController extends ChangeNotifier {
               android?.error ?? 'Background tracking is stopped. Open Grindset to restart it.',
             );
           }
+          final source = androidBlockingEnabled
+              ? await tracker.androidForegroundSource()
+              : null;
+          if (_disposed || _resetting) return;
+          if (source == null || !trackingEnabled) {
+            if (blockedSource != null) dismissBlock();
+          } else {
+            _checkBlock(source);
+          }
           if (tick % 15 == 0) {
             final until = now;
             final earliest = until.subtract(const Duration(days: 3));
@@ -1789,15 +1798,6 @@ class AppController extends ChangeNotifier {
             });
             _lastAndroidImport = until;
             await reloadUsage();
-          }
-          final source = androidBlockingEnabled
-              ? await tracker.androidForegroundSource()
-              : null;
-          if (_disposed || _resetting) return;
-          if (source == null || !trackingEnabled) {
-            if (blockedSource != null) dismissBlock();
-          } else {
-            _checkBlock(source);
           }
         }
       }
@@ -1990,7 +1990,7 @@ class AppController extends ChangeNotifier {
     final changed = blockedSource != source;
     blockedSource = source;
     blockMessage = reason;
-    if ((changed || entered) && showBlock != null) {
+    if ((changed || entered || tracker.isAndroid) && showBlock != null) {
       unawaited(
         showBlock!().catchError((Object error) {
           trackingError = 'Could not show blocking screen: $error';

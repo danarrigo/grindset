@@ -23,6 +23,7 @@ void main() {
   late bool enabled;
   late bool running;
   late bool failRead;
+  late int failShows;
   late bool usageAccess;
   late String? nativeError;
   late String? foreground;
@@ -34,6 +35,7 @@ void main() {
     enabled = true;
     running = true;
     failRead = false;
+    failShows = 0;
     usageAccess = true;
     nativeError = null;
     foreground = null;
@@ -72,6 +74,11 @@ void main() {
               }
               return records;
             case 'showBlock':
+              if (failShows > 0) {
+                failShows--;
+                throw PlatformException(code: 'OVERLAY', message: 'No window.');
+              }
+              return null;
             case 'hideBlock':
             case 'setStrictLock':
             case 'setEarnedTitle':
@@ -330,5 +337,67 @@ void main() {
     await controller.refresh();
     expect(titles().last, isNull);
     expect(titles(), hasLength(3));
+  });
+  Future<void> alwaysRestrict(String source) => controller.saveRule(
+    ActivityRule(
+      id: 'schedule',
+      name: 'Always',
+      sources: [source],
+      schedules: [
+        ScheduleWindow(
+          weekdays: [1, 2, 3, 4, 5, 6, 7],
+          startMinute: 0,
+          endMinute: 1439,
+        ),
+      ],
+    ),
+  );
+
+  Iterable<MethodCall> shows() => calls.where((c) => c.method == 'showBlock');
+
+  test('a blocked app that stays in front is asked to be covered on every check', () async {
+    foreground = 'android:example.app';
+    await alwaysRestrict(foreground!);
+    calls.clear();
+    await controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.blockedSource, 'android:example.app');
+    expect(shows(), hasLength(1));
+    now = now.add(const Duration(seconds: 1));
+    await controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.blockedSource, 'android:example.app');
+    expect(shows(), hasLength(2));
+  });
+
+  test('a block screen that failed to show is shown on the next check', () async {
+    foreground = 'android:example.app';
+    await alwaysRestrict(foreground!);
+    calls.clear();
+    failShows = 1;
+    await controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.blockedSource, 'android:example.app');
+    expect(shows(), hasLength(1));
+    expect(failShows, 0);
+    now = now.add(const Duration(seconds: 1));
+    await controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(shows(), hasLength(2));
+    expect(controller.blockedSource, 'android:example.app');
+  });
+
+  test('a failing usage import does not stop a restricted app being blocked', () async {
+    foreground = 'android:example.app';
+    await alwaysRestrict(foreground!);
+    calls.clear();
+    failRead = true;
+    await controller.refresh();
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.where((c) => c.method == 'readUsage'), isNotEmpty);
+    expect(controller.trackingError, contains('Unlock the device'));
+    expect(controller.blockedSource, 'android:example.app');
+    expect(controller.blockMessage, 'Scheduled restriction');
+    expect(shows(), hasLength(1));
   });
 }
