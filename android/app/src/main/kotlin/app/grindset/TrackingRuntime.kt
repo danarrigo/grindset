@@ -288,6 +288,14 @@ object TrackingRuntime {
                     TrackingService.showEarned(call.argument<String>("title"))
                     result.success(null)
                 }
+                "setStudyAction" -> {
+                    TrackingService.showStudy(
+                        call.argument<String>("label"),
+                        call.argument<String>("source"),
+                        call.argument<Boolean>("start") == true,
+                    )
+                    result.success(null)
+                }
                 "setStrictLock" -> {
                     result.success(null)
                 }
@@ -389,6 +397,11 @@ object TrackingRuntime {
     /** The block screen of [source] asked Grindset to ask an AI for time. */
     fun passRequested(source: String) {
         channel?.invokeMethod("passRequested", source)
+    }
+
+    /** The notification's study button: start a study period for [source], or end the running one. */
+    fun studyRequested(start: Boolean, source: String?) {
+        channel?.invokeMethod("studyRequested", mapOf("start" to start, "source" to source))
     }
 
     fun dismissRequested() {

@@ -68,6 +68,11 @@ class TrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val study = intent?.action
+        if ((study == STUDY_START || study == STUDY_END) && foreground === this) {
+            TrackingRuntime.studyRequested(study == STUDY_START, intent?.getStringExtra(EXTRA_SOURCE))
+            return START_STICKY
+        }
         val expectsForeground = Build.VERSION.SDK_INT >= 26 &&
             intent?.getBooleanExtra(EXTRA_FOREGROUND, false) == true &&
             foreground == null
@@ -115,6 +120,17 @@ class TrackingService : Service() {
                 else "Grindset is tracking foreground app time on this device.",
             )
             .setContentIntent(open).setOngoing(true).setShowWhen(false)
+            .apply {
+                val (label, source, start) = studyAction ?: return@apply
+                val studyIntent = Intent(this@TrackingService, TrackingService::class.java)
+                    .setAction(if (start) STUDY_START else STUDY_END)
+                    .putExtra(EXTRA_SOURCE, source)
+                val study = PendingIntent.getService(
+                    this@TrackingService, if (start) 2 else 3, studyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                addAction(Notification.Action.Builder(android.R.drawable.ic_menu_edit, label, study).build())
+            }
             .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop tracking", stop).build())
             .build()
     }
@@ -124,9 +140,13 @@ class TrackingService : Service() {
         const val EXTRA_FOREGROUND = "app.grindset.FOREGROUND"
         private const val NOTIFICATION_ID = 4301
         private const val STOP = "app.grindset.STOP_TRACKING"
+        private const val STUDY_START = "app.grindset.STUDY_START"
+        private const val STUDY_END = "app.grindset.STUDY_END"
+        private const val EXTRA_SOURCE = "app.grindset.SOURCE"
 
         // Main thread only, like the service's callbacks and the method channel.
         private var earnedTitle: String? = null
+        private var studyAction: Triple<String, String?, Boolean>? = null
         private var foreground: TrackingService? = null
 
         fun halt(context: Context) {
@@ -134,6 +154,14 @@ class TrackingService : Service() {
             // sent in between would post it again with no service behind it.
             foreground = null
             context.stopService(Intent(context, TrackingService::class.java))
+        }
+
+        /** The study button: its label, the source it starts for, and whether it starts or ends; null hides it. */
+        fun showStudy(label: String?, source: String?, start: Boolean) {
+            studyAction = label?.let { Triple(it, source, start) }
+            val service = foreground ?: return
+            (service.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIFICATION_ID, service.notification())
         }
 
         /** The earned minutes as the notification's title; null for its own. */

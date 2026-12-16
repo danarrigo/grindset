@@ -187,6 +187,15 @@ Future<void> main(List<String> args) async {
             unawaited(desktop!.setTrayHover(controller.earnedBalance?.tooltip));
         controller.addListener(showTrayHover);
         showTrayHover();
+        desktop.onStudy = (start, source) => unawaited(
+          (start ? controller.startStudy(source) : controller.endStudy())
+              .catchError((Object _) {}),
+        );
+        void showStudyItem() => unawaited(
+          desktop!.setStudyItem(controller.studySwitch).catchError((_) {}),
+        );
+        controller.addListener(showStudyItem);
+        showStudyItem();
         controller.addListener(() {
           if (controller.blockedSource == null) {
             unawaited(
