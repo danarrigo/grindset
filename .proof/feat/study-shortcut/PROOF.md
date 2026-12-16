@@ -28,7 +28,7 @@
 ### UI changes
 This is the new golden of the Earned time group in Settings on Windows, with the shortcut registered:
 
-![Settings study switch line](https://github.com/danarrigo/grindset/blob/PROOF_SHA/.proof/feat/study-shortcut/settings-study-switch.png?raw=true)
+![Settings study switch line](https://github.com/danarrigo/grindset/blob/b2679e056d1d6b5c14b75007dc0ef83ad9717a39/.proof/feat/study-shortcut/settings-study-switch.png?raw=true)
 
 The existing `desktop-settings.png` golden didn't change, because that test uses an unsupported tracker and the line only shows on Windows or Android.
 
