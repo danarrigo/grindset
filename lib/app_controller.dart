@@ -696,10 +696,18 @@ class AppController extends ChangeNotifier {
     await _closeStudy(studying!.seen);
   }
 
-  Future<void> _endStudyAtDayEnd() async {
+  /// How long a study period's app or site may be out of front, whatever
+  /// is there instead, before the period ends when it was last seen.
+  static const studyAwayLimit = Duration(minutes: 2);
+
+  Future<void> _endFinishedStudy() async {
     final active = studying;
     if (active == null) return;
-    if (now.isBefore(accountDay(active.start, location).$2)) return;
+    final at = now;
+    if (at.isBefore(accountDay(active.start, location).$2) &&
+        at.difference(active.seen) <= studyAwayLimit) {
+      return;
+    }
     await _closeStudy(active.seen);
   }
 
@@ -1891,7 +1899,7 @@ class AppController extends ChangeNotifier {
     _checkForUpdate();
     try {
       final tick = _ticks++;
-      await _endStudyAtDayEnd();
+      await _endFinishedStudy();
       final locked = strictLock != null;
       // Windows sets its listener after initialize's first refresh, so a new
       // listener is told the lock as it stands, even when it did not change.

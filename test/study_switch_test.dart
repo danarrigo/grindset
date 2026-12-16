@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
@@ -28,6 +29,13 @@ class _Windows extends NativeTracker {
         ? null
         : ForegroundApp(current, 'Test app', processId: 42);
   }
+}
+
+class _Android extends NativeTracker {
+  @override
+  bool get isAndroid => true;
+  @override
+  bool get isWindows => false;
 }
 
 const _player = 'windows:player.exe';
@@ -332,6 +340,60 @@ void main() {
       expect(period.end, DateTime.utc(2026, 12, 16, 10, 0, 20));
     });
 
+    test('the app away for over 2 minutes, whatever is in front, ends it '
+        'when the app was last seen, and later use counts', () async {
+      controller.earnedTimeEnabled = true;
+      controller.history = [
+        FocusSession(
+          id: 'focus',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 12, 16, 8),
+          end: DateTime.utc(2026, 12, 16, 8, 50),
+        ),
+      ];
+      await at(Duration.zero);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 5));
+      tracker.source = null;
+      await at(const Duration(seconds: 30));
+      await at(const Duration(seconds: 60), source: 'windows:grindset.exe');
+      await at(const Duration(seconds: 90), source: 'windows:explorer.exe');
+      tracker.source = null;
+      await at(const Duration(minutes: 2, seconds: 5));
+      expect(controller.studying, isNotNull);
+      await at(const Duration(minutes: 2, seconds: 6));
+      expect(controller.studying, isNull);
+      expect(await store.setting('active_study'), '');
+      final period = (await store.studyPeriods()).single;
+      expect(period.end, DateTime.utc(2026, 12, 16, 10, 0, 5));
+      for (var s = 0; s <= 60; s += 5) {
+        await at(Duration(hours: 10, seconds: s), source: _player);
+      }
+      expect(controller.studying, isNull);
+      expect(controller.studySwitch?.start, isTrue);
+      await controller.reloadUsage();
+      expect(controller.earnedLeft, 9);
+    });
+
+    test('the app away for under 2 minutes keeps it running', () async {
+      await at(Duration.zero);
+      await controller.startStudy(_player);
+      final id = controller.studying!.id;
+      await at(const Duration(seconds: 5));
+      tracker.source = null;
+      await at(const Duration(seconds: 60));
+      await at(
+        const Duration(minutes: 1, seconds: 30),
+        source: 'windows:grindset.exe',
+      );
+      await at(const Duration(minutes: 2, seconds: 5), source: _player);
+      expect(controller.studying?.id, id);
+      tracker.source = null;
+      await at(const Duration(minutes: 4, seconds: 5));
+      expect(controller.studying?.id, id);
+      expect(await store.studyPeriods(), isEmpty);
+    });
+
     test('the tray offers the last real app while the shell is in front, and '
         'opening the tray ends nothing', () async {
       await at(Duration.zero);
@@ -507,6 +569,123 @@ void main() {
         (await store.studyPeriods()).single.end,
         DateTime.utc(2026, 12, 16, 10, 0, 5),
       );
+    });
+  });
+
+  group('the switch on Android', () {
+    late LocalStore store;
+    late AppController controller;
+    late DateTime now;
+    late String? foreground;
+    late List<MethodCall> calls;
+
+    setUp(() async {
+      now = DateTime.utc(2026, 12, 16, 10);
+      foreground = null;
+      calls = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.channel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'initializeTracking':
+              case 'trackingStatus':
+              case 'setTrackingEnabled':
+                return {
+                  'enabled': true,
+                  'running': true,
+                  'blockingEnabled': true,
+                  'error': null,
+                };
+              case 'hasUsageAccess':
+                return true;
+              case 'appDetails':
+                return <String, Object>{};
+              case 'foregroundSource':
+                return foreground;
+              case 'readUsage':
+                return <Object>[];
+              default:
+                return null;
+            }
+          });
+      store = LocalStore.memory();
+      controller = AppController(
+        store: store,
+        tracker: _Android(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      await controller.saveRule(
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: [_video],
+          focusBlock: false,
+          dailyMinutes: 30,
+        ),
+      );
+      controller.earnedTimeEnabled = false;
+    });
+    tearDown(() async {
+      controller.dispose();
+      await store.close();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.channel, null);
+    });
+
+    Future<void> at(Duration after, String? source) async {
+      now = DateTime.utc(2026, 12, 16, 10).add(after);
+      foreground = source;
+      await controller.refresh();
+    }
+
+    Map studyAction() =>
+        calls.lastWhere((c) => c.method == 'setStudyAction').arguments as Map;
+
+    test('the home screen or a locked screen for over 2 minutes ends it when '
+        'the app was last seen, and later use counts', () async {
+      await at(Duration.zero, _video);
+      await controller.startStudy(_video);
+      await at(const Duration(seconds: 10), _video);
+      await at(const Duration(seconds: 30), null);
+      await at(const Duration(minutes: 2, seconds: 10), null);
+      expect(controller.studying, isNotNull);
+      await at(const Duration(minutes: 2, seconds: 11), null);
+      expect(controller.studying, isNull);
+      expect(studyAction()['label'], isNull);
+      expect(await store.setting('active_study'), '');
+      final period = (await store.studyPeriods()).single;
+      expect(period.start, DateTime.utc(2026, 12, 16, 10));
+      expect(period.end, DateTime.utc(2026, 12, 16, 10, 0, 10));
+      await at(const Duration(hours: 10), _video);
+      expect(controller.studying, isNull);
+      expect(studyAction()['label'], 'Studying: ${sourceName(_video)}');
+      await store.putUsage(
+        _use(
+          'later',
+          controller.deviceId,
+          _video,
+          DateTime.utc(2026, 12, 16, 20),
+          const Duration(minutes: 40),
+        ),
+      );
+      now = DateTime.utc(2026, 12, 16, 20, 40);
+      await controller.reloadUsage();
+      expect(controller.restrictionForSource(_video), 'Daily budget reached');
+    });
+
+    test('the home screen for under 2 minutes keeps it running', () async {
+      await at(Duration.zero, _video);
+      await controller.startStudy(_video);
+      final id = controller.studying!.id;
+      await at(const Duration(seconds: 10), _video);
+      await at(const Duration(minutes: 1), null);
+      await at(const Duration(minutes: 2, seconds: 10), _video);
+      expect(controller.studying?.id, id);
+      await at(const Duration(minutes: 4), null);
+      expect(controller.studying?.id, id);
+      expect(studyAction()['label'], 'Done studying');
+      expect(await store.studyPeriods(), isEmpty);
     });
   });
 
