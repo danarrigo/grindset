@@ -367,11 +367,15 @@ class CloudSync extends ChangeNotifier {
       }
       final row = rows.firstOrNull;
       if (!upload && row?['enabled'] is bool && row?['focus_minutes'] is int) {
+        final enabledAt = row!['enabled_at'];
         await store.saveSetting(
           'earned_time',
           encodeEarnedTime((
-            enabled: row!['enabled'] as bool,
+            enabled: row['enabled'] as bool,
             focusMinutes: row['focus_minutes'] as int,
+            enabledAt: enabledAt is String
+                ? DateTime.tryParse(enabledAt)?.toUtc()
+                : null,
           )),
         );
       }

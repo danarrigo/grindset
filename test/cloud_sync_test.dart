@@ -36,6 +36,9 @@ class _CloudServer {
   final downloadedSince = <String>[];
   bool failUploads = false;
   Map<String, dynamic>? earnedTime;
+  final earnedUploads = <Map<String, dynamic>>[];
+  // The time the server's trigger gives a row turned on.
+  DateTime earnedClock = DateTime.utc(2026, 11, 10, 10, 1);
   final revoked = <String>{};
   Completer<void>? uploadGate;
   Completer<void>? uploadArrived;
@@ -211,9 +214,19 @@ class _CloudServer {
         if (!(earnedArrived?.isCompleted ?? true)) earnedArrived!.complete();
         await earnedGate?.future;
         final decoded = jsonDecode(body);
-        earnedTime = Map<String, dynamic>.from(
+        final row = Map<String, dynamic>.from(
           (decoded is List ? decoded.single : decoded) as Map,
         );
+        earnedUploads.add(Map.of(row));
+        final before = earnedTime;
+        earnedTime = {
+          ...row,
+          'enabled_at': row['enabled'] != true
+              ? null
+              : before?['enabled'] == true
+              ? before!['enabled_at']
+              : earnedClock.toIso8601String(),
+        };
       } else if (path == '/rest/v1/earned_time') {
         response = [?earnedTime];
       } else if (path == '/functions/v1/unlock-check') {
@@ -934,6 +947,102 @@ void main() {
     await desktop.reloadSharedState();
     expect(desktop.earnedTimeEnabled, isFalse);
     expect(desktop.focusPerEarnedMinute, 10);
+  });
+
+  test('the server sets when earned time was turned on, and every device '
+      'takes it', () async {
+    final clock = since.add(const Duration(hours: 10));
+    final desktop = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => clock,
+    );
+    await desktop.initialize(poll: false);
+    final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    addTearDown(
+      () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+    );
+    final phoneStore = LocalStore.memory();
+    final phone = AppController(
+      store: phoneStore,
+      tracker: NativeTracker(),
+      clock: () => clock,
+    );
+    final phoneSync = CloudSync(client: client, store: phoneStore);
+    addTearDown(() async {
+      desktop.dispose();
+      phone.dispose();
+      await phoneSync.close();
+      await phoneStore.close();
+    });
+    Future<void> syncDesktop() async {
+      await sync.synchronize(
+        deviceId: desktop.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      await desktop.reloadSharedState();
+    }
+
+    Future<void> syncPhone() async {
+      await phoneSync.synchronize(
+        deviceId: phone.deviceId,
+        platform: 'Android',
+        since: since,
+      );
+      await phone.reloadSharedState();
+    }
+
+    await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
+    await desktop.setEarnedTime(enabled: true, focusMinutes: 5);
+    expect(desktop.earnedTimeEnabledAt, clock);
+    await syncDesktop();
+    expect(server.earnedUploads.last.containsKey('enabled_at'), isFalse);
+    final serverAt = DateTime.utc(2026, 11, 10, 10, 1);
+    expect(
+      server.earnedTime,
+      containsPair('enabled_at', '2026-11-10T10:01:00.000Z'),
+    );
+    // The upload's own sync keeps this device's time; the next takes the
+    // server's.
+    expect(desktop.earnedTimeEnabledAt, clock);
+    await syncDesktop();
+    expect(desktop.earnedTimeEnabledAt, serverAt);
+    // A device joining takes it with the rest of the account's setting.
+    await phone.initialize(poll: false);
+    await phone.setEarnedTime(enabled: false, focusMinutes: 3);
+    await syncPhone();
+    expect(phone.earnedTimeEnabled, isTrue);
+    expect(phone.earnedTimeEnabledAt, serverAt);
+    // A rate change sends no start and keeps the server's.
+    server.earnedClock = DateTime.utc(2026, 11, 10, 11);
+    await phone.setEarnedTime(enabled: true, focusMinutes: 10);
+    expect(phone.earnedTimeEnabledAt, serverAt);
+    await syncPhone();
+    expect(server.earnedUploads.last.containsKey('enabled_at'), isFalse);
+    await syncPhone();
+    await syncDesktop();
+    expect(phone.earnedTimeEnabledAt, serverAt);
+    expect(desktop.earnedTimeEnabledAt, serverAt);
+    expect(desktop.focusPerEarnedMinute, 10);
+    // Turned off and on again, every device takes the new start.
+    await phone.setEarnedTime(enabled: false, focusMinutes: 10);
+    expect(phone.earnedTimeEnabledAt, isNull);
+    await syncPhone();
+    await syncDesktop();
+    expect(desktop.earnedTimeEnabledAt, isNull);
+    await desktop.setEarnedTime(enabled: true, focusMinutes: 10);
+    await syncDesktop();
+    await syncDesktop();
+    await syncPhone();
+    expect(desktop.earnedTimeEnabledAt, DateTime.utc(2026, 11, 10, 11));
+    expect(phone.earnedTimeEnabledAt, DateTime.utc(2026, 11, 10, 11));
+    // A row with no start, from before the server kept one, counts all day.
+    server.earnedTime!.remove('enabled_at');
+    await syncPhone();
+    expect(phone.earnedTimeEnabled, isTrue);
+    expect(phone.earnedTimeEnabledAt, isNull);
   });
 
   // Source: "for the devices there should be option to like revoke".
