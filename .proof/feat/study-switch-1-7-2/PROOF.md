@@ -36,7 +36,7 @@
   - Widget test of the sessions dialog: Mark as study, Studied, Undo.
   - SQL tests for the new delete permission.
 - **New tests:**
-  - 15 in `test/study_switch_test.dart`, plus 6 existing ones changed from "another app ends it / 2 minutes" to the new behavior.
+  - 17 in `test/study_switch_test.dart` (27 → 44), plus 6 existing ones changed from "another app ends it / 2 minutes" to the new behavior.
   - 1 in `test/cloud_sync_test.dart`.
   - 1 widget test with 2 goldens.
   - 1 existing Android tracking test changed: another app now pauses instead of ending.
