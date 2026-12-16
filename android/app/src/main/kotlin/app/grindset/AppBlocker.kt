@@ -134,7 +134,7 @@ object AppBlocker {
                     resumed.remove(activity)
                     resumed[activity] = pkg
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> resumed.remove(activity)
+                UsageEvents.Event.ACTIVITY_PAUSED -> resumed.remove(activity)
                 UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
                 else -> continue
             }

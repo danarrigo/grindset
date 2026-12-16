@@ -89,7 +89,7 @@ object UsageReader {
                     }
                     syncForeground(event.timeStamp)
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> {
+                UsageEvents.Event.ACTIVITY_PAUSED -> {
                     resumed.remove(activity)
                     syncForeground(event.timeStamp)
                 }
