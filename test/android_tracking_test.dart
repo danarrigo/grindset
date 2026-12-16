@@ -428,10 +428,19 @@ void main() {
     foreground = app;
     now = now.add(const Duration(seconds: 3));
     await controller.refresh();
+    // Another app pauses it; Done studying still ends it.
     foreground = 'android:other.app';
     now = now.add(const Duration(seconds: 3));
     await controller.refresh();
+    expect(controller.studying?.id, id);
+    expect(studyActions().last, {
+      'label': 'Done studying',
+      'source': app,
+      'start': false,
+    });
+    await tap(false);
     expect(controller.studying, isNull);
+    await pumpEventQueue();
     expect(studyActions().last['label'], isNull);
     expect((await store.studyPeriods()).single.source, app);
     // Never offered for a blocked app.

@@ -2274,4 +2274,108 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  // Source: "the user can open that app's sessions for today ... Mark as
+  // study ... Studied ... Undo".
+  testWidgets('Activity lists today\'s sessions of a rule app to mark as '
+      'study or undo', (tester) async {
+    final (controller, store) = await open();
+    final me = controller.deviceId;
+    DateTime t(int h, int m) => DateTime.utc(2026, 11, 10, h, m);
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: ['web:youtube.com'],
+        focusBlock: false,
+        dailyMinutes: 30,
+      ),
+    );
+    for (final (id, source, from, minutes) in [
+      ('a', 'web:youtube.com', t(8, 0), 20),
+      ('b', 'web:youtube.com', t(9, 0), 10),
+      ('c', 'web:youtube.com', t(9, 30), 10),
+      ('d', 'web:example.test', t(9, 0), 5),
+    ]) {
+      await store.putUsage(
+        UsageInterval(
+          id: id,
+          deviceId: me,
+          source: source,
+          start: from,
+          end: from.add(Duration(minutes: minutes)),
+        ),
+      );
+    }
+    await store.putStudyPeriods([
+      StudyPeriod(
+        id: 'studied',
+        deviceId: me,
+        source: 'web:youtube.com',
+        start: t(9, 0),
+        end: t(9, 10),
+      ),
+    ]);
+    await controller.reloadUsage();
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(
+      RepaintBoundary(
+        key: const ValueKey('screen'),
+        child: GrindsetApp(controller: controller, themeMode: ThemeMode.light),
+      ),
+    );
+    await navigate(tester, 1);
+    expect(find.text('Sessions'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('study-sessions-web:example.test')),
+      findsNothing,
+    );
+    await expectLater(
+      find.byKey(const ValueKey('screen')),
+      matchesGoldenFile('goldens/activity-sessions-button.png'),
+    );
+    await tester.tap(find.text('Sessions'));
+    await tester.pumpAndSettle();
+    Finder inSession(int i, String text) => find.descendant(
+      of: find.byKey(ValueKey('study-session-$i')),
+      matching: find.text(text),
+    );
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('YouTube today'),
+      ),
+      findsOneWidget,
+    );
+    expect(inSession(0, '8:00 AM – 8:20 AM'), findsOneWidget);
+    expect(inSession(0, '20 min'), findsOneWidget);
+    expect(inSession(0, 'Mark as study'), findsOneWidget);
+    expect(inSession(0, 'Undo'), findsNothing);
+    expect(inSession(1, 'Studied'), findsOneWidget);
+    expect(inSession(1, 'Undo'), findsOneWidget);
+    expect(inSession(1, 'Mark as study'), findsNothing);
+    expect(inSession(2, 'Mark as study'), findsOneWidget);
+    await expectLater(
+      find.byKey(const ValueKey('screen')),
+      matchesGoldenFile('goldens/activity-study-sessions.png'),
+    );
+    await tester.tap(inSession(0, 'Mark as study'));
+    await tester.pumpAndSettle();
+    expect(inSession(0, 'Studied'), findsOneWidget);
+    expect(inSession(0, 'Undo'), findsOneWidget);
+    final marked = (await store.studyPeriods()).firstWhere(
+      (p) => p.id != 'studied',
+    );
+    expect((marked.deviceId, marked.start, marked.end), (me, t(8, 0), t(8, 20)));
+    await tester.tap(inSession(1, 'Undo'));
+    await tester.pumpAndSettle();
+    expect(inSession(1, 'Mark as study'), findsOneWidget);
+    expect(inSession(1, 'Undo'), findsNothing);
+    expect((await store.studyPeriods()).map((p) => p.id), [marked.id]);
+    expect(await store.removedStudyPeriods(), {'studied'});
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }

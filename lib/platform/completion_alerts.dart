@@ -207,17 +207,33 @@ class CompletionAlerts {
     );
   }
 
-  /// Windows: what the study switch's shortcut did.
-  Future<void> showStudy(String title, String body) async {
+  /// What the study switch's shortcut did on Windows, or its one-time tip.
+  /// Returns false when Android blocks notifications.
+  Future<bool> showStudy(String title, String body) async {
     await _initialize();
+    if (android &&
+        await _plugin
+                .resolvePlatformSpecificImplementation<
+                  AndroidFlutterLocalNotificationsPlugin
+                >()!
+                .areNotificationsEnabled() !=
+            true) {
+      return false;
+    }
     await _plugin.show(
       id: 4308,
       title: title,
       body: body,
       notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'grindset_study',
+          'Study switch',
+          channelDescription: 'A one-time tip on turning on the study switch.',
+        ),
         windows: WindowsNotificationDetails(),
       ),
     );
+    return true;
   }
 
   /// Windows, without the browser extension: a blocked site's tab was closed.

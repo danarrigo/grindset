@@ -36,6 +36,8 @@ class _CloudServer {
   final unlockRequests = <Map<String, dynamic>>[];
   final downloadedSince = <String>[];
   bool failUploads = false;
+  bool failStudyDeletes = false;
+  final studyDeletes = <String>[];
   Map<String, dynamic>? earnedTime;
   final earnedUploads = <Map<String, dynamic>>[];
   // The time the server's trigger gives a row turned on.
@@ -158,6 +160,22 @@ class _CloudServer {
           if (!studies.any((p) => p['id'] == (row as Map)['id'])) {
             studies.add(Map<String, dynamic>.from(row as Map));
           }
+        }
+      } else if (path == '/rest/v1/study_periods' &&
+          request.method == 'DELETE') {
+        expect(request.uri.queryParameters['user_id'], 'eq.$_owner');
+        if (failStudyDeletes) {
+          request.response.statusCode = 503;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        } else {
+          final filter = request.uri.queryParameters['id']!;
+          final ids = filter
+              .substring(4, filter.length - 1)
+              .split(',')
+              .map((id) => id.replaceAll('"', ''))
+              .toSet();
+          studyDeletes.addAll(ids);
+          studies.removeWhere((row) => ids.contains(row['id']));
         }
       } else if (path == '/rest/v1/study_periods') {
         final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
@@ -559,6 +577,77 @@ void main() {
     expect(desktop.earnedLeft, 5);
     desktop.earnedTimeEnabled = false;
     expect(desktop.restrictionForSource(video), isNull);
+  });
+
+  // Source: undo "deletes those study periods locally and in Supabase, and
+  // the deletion reaches the user's other devices on their next sync".
+  test('an undone study period leaves the account, even after a failed '
+      'try, and other devices drop it on their next sync', () async {
+    final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    addTearDown(
+      () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+    );
+    final now = DateTime.utc(2026, 11, 10, 10);
+    const video = 'android:com.google.android.youtube';
+    StudyPeriod period(String id, String device, {String source = video}) =>
+        StudyPeriod(
+          id: id,
+          deviceId: device,
+          source: source,
+          start: now,
+          end: now.add(const Duration(minutes: 20)),
+        );
+    final otherStore = LocalStore.memory();
+    final otherSync = CloudSync(client: client, store: otherStore);
+    addTearDown(() async {
+      await otherSync.close();
+      await otherStore.close();
+    });
+    await store.putStudyPeriods([period('undone', 'phone'), period('kept', 'phone')]);
+    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    await otherStore.putStudyPeriods([
+      period('desktop-local', 'desktop', source: 'windows:setup.tmp'),
+    ]);
+    await otherSync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    expect(
+      (await otherStore.studyPeriods()).map((p) => p.id),
+      unorderedEquals(['undone', 'kept', 'desktop-local']),
+    );
+
+    await store.deleteStudyPeriods(['undone']);
+    server.failStudyDeletes = true;
+    await expectLater(
+      sync.synchronize(deviceId: 'phone', platform: 'Android', since: since),
+      throwsA(anything),
+    );
+    expect(server.studies.map((r) => r['id']), contains('undone'));
+    expect(await store.removedStudyPeriods(), {'undone'});
+    expect((await store.studyPeriods()).map((p) => p.id), ['kept']);
+
+    server.failStudyDeletes = false;
+    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    expect(server.studyDeletes, ['undone']);
+    expect(server.studies.map((r) => r['id']), ['kept']);
+    expect(await store.removedStudyPeriods(), isEmpty);
+    expect((await store.studyPeriods()).map((p) => p.id), ['kept']);
+
+    await otherSync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    expect(
+      (await otherStore.studyPeriods()).map((p) => p.id),
+      unorderedEquals(['kept', 'desktop-local']),
+    );
+    // Nothing more to remove on the next sync.
+    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    expect(server.studyDeletes, ['undone']);
   });
 
   test(

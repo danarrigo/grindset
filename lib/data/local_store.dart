@@ -209,6 +209,8 @@ class LocalStore extends GeneratedDatabase {
     Iterable<StudyPeriod> periods, {
     bool pending = true,
   }) => transaction(() async {
+    final removed = await removedStudyPeriods();
+    periods = periods.where((p) => !removed.contains(p.id));
     if (periods.isEmpty) return;
     final entries = {
       for (final entry in await _studyEntries()) entry['id'] as String: entry,
@@ -229,6 +231,59 @@ class LocalStore extends GeneratedDatabase {
       ]),
     );
   });
+
+  /// Removes the periods [ids] here and keeps their ids until the account
+  /// has removed them too, so no upload or download brings them back.
+  Future<void> deleteStudyPeriods(Iterable<String> ids) =>
+      transaction(() async {
+        final drop = ids.toSet();
+        if (drop.isEmpty) return;
+        await saveSetting(
+          'study_periods',
+          jsonEncode([
+            for (final entry in await _studyEntries())
+              if (!drop.contains(entry['id'])) entry,
+          ]),
+        );
+        await _saveRemovedStudy({...await removedStudyPeriods(), ...drop});
+      });
+
+  /// Ids of periods removed here that the account may still have.
+  Future<Set<String>> removedStudyPeriods() async => {
+    for (final id
+        in jsonDecode(await setting('study_removed') ?? '[]') as List)
+      id as String,
+  };
+
+  /// The account no longer has the periods [ids].
+  Future<void> confirmStudyRemoved(Iterable<String> ids) =>
+      transaction(() async {
+        await _saveRemovedStudy(
+          (await removedStudyPeriods()).difference(ids.toSet()),
+        );
+      });
+
+  Future<void> _saveRemovedStudy(Set<String> ids) =>
+      saveSetting('study_removed', jsonEncode(ids.toList()));
+
+  /// Drops synced periods ending after [since] that the account no longer
+  /// has: [remote] is every id it has for that time. Pending ones and those
+  /// kept on this device only stay.
+  Future<void> keepRemoteStudyPeriods(Set<String> remote, DateTime since) =>
+      transaction(() async {
+        final entries = await _studyEntries();
+        final kept = [
+          for (final entry in entries)
+            if (entry['pending'] == true ||
+                remote.contains(entry['id']) ||
+                !syncableSource(entry['source'] as String) ||
+                !StudyPeriod.fromJson(entry).end.isAfter(since))
+              entry,
+        ];
+        if (kept.length != entries.length) {
+          await saveSetting('study_periods', jsonEncode(kept));
+        }
+      });
 
   Future<List<Map<String, dynamic>>> _studyEntries() async => [
     for (final entry
