@@ -40,6 +40,7 @@ class _Startup implements LaunchAtStartup {
 /// reach it through a platform channel.
 class _Tray implements TrayManager {
   final hovers = <String>[];
+  final menus = <Menu>[];
 
   @override
   Future<void> setIcon(
@@ -53,7 +54,7 @@ class _Tray implements TrayManager {
   Future<void> setToolTip(String toolTip) async => hovers.add(toolTip);
 
   @override
-  Future<void> setContextMenu(Menu menu) async {}
+  Future<void> setContextMenu(Menu menu) async => menus.add(menu);
 
   @override
   void addListener(TrayListener listener) {}
@@ -226,6 +227,49 @@ void main() {
       ]);
     },
   );
+
+  // Source: the study switch "above Open Grindset" in the tray's menu, for
+  // the last real app in front, as the controller offers it.
+  test('the tray menu shows the study item above Open Grindset and a click '
+      'asks for what it showed', () async {
+    final tray = _Tray();
+    final lifecycle = DesktopLifecycle(
+      quit: () async {},
+      manageStartup: false,
+      tray: tray,
+    );
+    final clicks = <(bool, String)>[];
+    lifecycle.onStudy = (start, source) => clicks.add((start, source));
+    List<String?> labels() => [
+      for (final item in tray.menus.last.items ?? <MenuItem>[]) item.label,
+    ];
+    const start = (
+      start: true,
+      source: 'windows:player.exe',
+      label: 'Studying: Player',
+    );
+    await lifecycle.setStudyItem(start);
+    await lifecycle.setStudyItem(start);
+    expect(tray.menus, hasLength(1));
+    expect(labels(), [
+      'Studying: Player',
+      'Open Grindset',
+      null,
+      'Quit (stops tracking)',
+    ]);
+    lifecycle.onTrayMenuItemClick(tray.menus.last.items!.first);
+    expect(clicks, [(true, 'windows:player.exe')]);
+    await lifecycle.setStudyItem((
+      start: false,
+      source: 'windows:player.exe',
+      label: 'Done studying',
+    ));
+    expect(labels().first, 'Done studying');
+    lifecycle.onTrayMenuItemClick(tray.menus.last.items!.first);
+    expect(clicks.last, (false, 'windows:player.exe'));
+    await lifecycle.setStudyItem(null);
+    expect(labels(), ['Open Grindset', null, 'Quit (stops tracking)']);
+  });
 
   for (final background in [true, false]) {
     test(

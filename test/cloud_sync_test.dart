@@ -23,6 +23,7 @@ class _CloudServer {
   final rows = <Map<String, dynamic>>[];
   final uploaded = <Map<String, dynamic>>[];
   final passes = <Map<String, dynamic>>[];
+  final studies = <Map<String, dynamic>>[];
   final sharedRows = <Map<String, dynamic>>[];
   final sharedUploads = <Map<String, dynamic>>[];
   final receipts = <String, Map<String, dynamic>>{};
@@ -151,6 +152,17 @@ class _CloudServer {
         final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
         final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
         response = passes.skip(offset).take(limit).toList();
+      } else if (path == '/rest/v1/study_periods' && request.method == 'POST') {
+        expect(request.headers.value('prefer'), contains('ignore-duplicates'));
+        for (final row in jsonDecode(body) as List) {
+          if (!studies.any((p) => p['id'] == (row as Map)['id'])) {
+            studies.add(Map<String, dynamic>.from(row as Map));
+          }
+        }
+      } else if (path == '/rest/v1/study_periods') {
+        final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
+        final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
+        response = studies.skip(offset).take(limit).toList();
       } else if (path == '/rest/v1/usage_intervals' &&
           request.method == 'POST') {
         uploads++;
@@ -441,6 +453,112 @@ void main() {
     expect(later.usage.map((i) => i.id), contains('under-pass'));
     expect(later.earnedLeft, 5);
     expect(later.ruleUsage(later.rules.single), const Duration(minutes: 8));
+  });
+
+  // Source: study time "doesn't eat the daily fun budget" on any device: the
+  // ended period reaches the account, the running one stays here.
+  test('ended study periods go up once; others\' come down and count on '
+      'this device', () async {
+    final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    addTearDown(
+      () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+    );
+    final now = DateTime.utc(2026, 11, 10, 10);
+    const video = 'android:com.google.android.youtube';
+    final otherStore = LocalStore.memory();
+    final otherSync = CloudSync(client: client, store: otherStore);
+    addTearDown(() async {
+      await otherSync.close();
+      await otherStore.close();
+    });
+    await store.putStudyPeriods([
+      StudyPeriod(
+        id: 'ended',
+        deviceId: 'phone',
+        source: video,
+        start: now,
+        end: now.add(const Duration(minutes: 20)),
+      ),
+      StudyPeriod(
+        id: 'local-only',
+        deviceId: 'phone',
+        source: 'windows:setup.tmp',
+        start: now,
+        end: now.add(const Duration(minutes: 1)),
+      ),
+    ]);
+    // The running period is only a setting on this device.
+    await store.saveSetting(
+      'active_study',
+      jsonEncode({
+        'id': 'running',
+        'source': video,
+        'started_at': now.add(const Duration(minutes: 30)).toIso8601String(),
+        'seen_at': now.add(const Duration(minutes: 31)).toIso8601String(),
+      }),
+    );
+    await store.putUsage(
+      UsageInterval(
+        id: 'studied',
+        deviceId: 'phone',
+        source: video,
+        start: now,
+        end: now.add(const Duration(minutes: 20)),
+      ),
+    );
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
+    expect(server.studies.map((r) => r['id']), ['ended']);
+    expect(server.studies.single, containsPair('user_id', _owner));
+    expect(server.studies.single, containsPair('device_id', 'phone'));
+    expect(await store.studyPeriods(pendingOnly: true), isEmpty);
+    // A second sync sends nothing again.
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
+    expect(server.studies, hasLength(1));
+    server.rows.addAll(server.uploaded);
+
+    await otherSync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    expect((await otherStore.studyPeriods()).map((p) => p.id), ['ended']);
+    final desktop = AppController(
+      store: otherStore,
+      tracker: NativeTracker(),
+      clock: () => now.add(const Duration(minutes: 25)),
+    );
+    addTearDown(desktop.dispose);
+    await desktop.initialize(poll: false);
+    await desktop.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: [video],
+        focusBlock: false,
+        dailyMinutes: 10,
+      ),
+    );
+    desktop.history = [
+      FocusSession(
+        id: 'focus',
+        phase: SessionPhase.focus,
+        start: now.subtract(const Duration(hours: 1)),
+        end: now.subtract(const Duration(minutes: 35)),
+      ),
+    ];
+    expect(desktop.usage.map((i) => i.id), contains('studied'));
+    expect(desktop.earnedLeft, 5);
+    desktop.earnedTimeEnabled = false;
+    expect(desktop.restrictionForSource(video), isNull);
   });
 
   test(

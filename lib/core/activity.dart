@@ -106,8 +106,16 @@ class UsageInterval {
   );
 }
 
+/// Time on one device in one app or site that some accounting leaves out.
+abstract interface class ExemptTime {
+  String get deviceId;
+  String get source;
+  DateTime get start;
+  DateTime get end;
+}
+
 /// Time an AI allowed in one app or site, on the device that granted it.
-class AiPass {
+class AiPass implements ExemptTime {
   AiPass({
     required this.id,
     required this.deviceId,
@@ -122,9 +130,13 @@ class AiPass {
   }
 
   final String id;
+  @override
   final String deviceId;
+  @override
   final String source;
+  @override
   final DateTime start;
+  @override
   final DateTime end;
 
   Map<String, Object> toJson() => {
@@ -144,11 +156,55 @@ class AiPass {
   );
 }
 
-/// [intervals] without the time their own device had an AI pass for that app
-/// or site. A pass opens nothing on other devices, so their use still shows.
+/// Time the user marked as study in one app or site, on the device it was
+/// used on. It counts against neither earned minutes nor daily limits.
+class StudyPeriod implements ExemptTime {
+  StudyPeriod({
+    required this.id,
+    required this.deviceId,
+    required this.source,
+    required DateTime start,
+    required DateTime end,
+  }) : start = start.toUtc(),
+       end = end.toUtc() {
+    if (!this.end.isAfter(this.start)) {
+      throw ArgumentError('A study period must have positive duration.');
+    }
+  }
+
+  final String id;
+  @override
+  final String deviceId;
+  @override
+  final String source;
+  @override
+  final DateTime start;
+  @override
+  final DateTime end;
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'device_id': deviceId,
+    'source': source,
+    'started_at': start.toIso8601String(),
+    'ended_at': end.toIso8601String(),
+  };
+
+  factory StudyPeriod.fromJson(Map<String, dynamic> json) => StudyPeriod(
+    id: json['id'] as String,
+    deviceId: json['device_id'] as String,
+    source: json['source'] as String,
+    start: DateTime.parse(json['started_at'] as String),
+    end: DateTime.parse(json['ended_at'] as String),
+  );
+}
+
+/// [intervals] without the time their own device had an AI pass (or a study
+/// period) for that app or site. A pass opens nothing on other devices, so
+/// their use still shows.
 Iterable<UsageInterval> outsidePasses(
   Iterable<UsageInterval> intervals,
-  Iterable<AiPass> passes,
+  Iterable<ExemptTime> passes,
 ) sync* {
   final ordered = passes.toList()..sort((a, b) => a.start.compareTo(b.start));
   for (final interval in intervals) {
@@ -349,6 +405,7 @@ Iterable<UsageInterval> usageOf(
 }
 
 /// Call for each rule matching the foreground source. No rule lifts another.
+/// Time in [study] periods does not count toward the daily limit.
 String? blockingReason({
   required ActivityRule rule,
   required DateTime now,
@@ -356,14 +413,16 @@ String? blockingReason({
   required Iterable<UsageInterval> intervals,
   bool focusing = false,
   bool focusHours = false,
+  Iterable<StudyPeriod> study = const [],
 }) {
   if (rule.schedules.any((s) => s.contains(now, location))) {
     return 'Scheduled restriction';
   }
   if (rule.dailyMinutes != null) {
     final (start, end) = accountDay(now, location);
+    final covered = usageOf(rule, intervals);
     final used = combinedUsage(
-      usageOf(rule, intervals),
+      study.isEmpty ? covered : outsidePasses(covered, study),
       from: start,
       until: now.isBefore(end) ? now : end,
     );

@@ -196,6 +196,46 @@ class LocalStore extends GeneratedDatabase {
       Map<String, dynamic>.from(entry as Map),
   ];
 
+  /// Ended study periods of this device and, once synced, of the account's
+  /// others. [pendingOnly] keeps those not yet uploaded.
+  Future<List<StudyPeriod>> studyPeriods({bool pendingOnly = false}) async => [
+    for (final entry in await _studyEntries())
+      if (!pendingOnly || entry['pending'] == true) StudyPeriod.fromJson(entry),
+  ];
+
+  /// Adds or confirms [periods]; [pending] ones still need uploading.
+  /// Uploaded ones are dropped 8 days behind the newest, like AI passes.
+  Future<void> putStudyPeriods(
+    Iterable<StudyPeriod> periods, {
+    bool pending = true,
+  }) => transaction(() async {
+    if (periods.isEmpty) return;
+    final entries = {
+      for (final entry in await _studyEntries()) entry['id'] as String: entry,
+      for (final period in periods)
+        period.id: <String, dynamic>{...period.toJson(), 'pending': pending},
+    };
+    final newest = entries.values
+        .map((e) => StudyPeriod.fromJson(e).end)
+        .reduce((a, b) => a.isAfter(b) ? a : b);
+    final oldest = newest.subtract(const Duration(days: 8));
+    await saveSetting(
+      'study_periods',
+      jsonEncode([
+        for (final entry in entries.values)
+          if (entry['pending'] == true ||
+              StudyPeriod.fromJson(entry).end.isAfter(oldest))
+            entry,
+      ]),
+    );
+  });
+
+  Future<List<Map<String, dynamic>>> _studyEntries() async => [
+    for (final entry
+        in jsonDecode(await setting('study_periods') ?? '[]') as List)
+      Map<String, dynamic>.from(entry as Map),
+  ];
+
   Future<List<ActivityRule>> rules() async {
     final value = await setting('rules');
     if (value == null) return [];
@@ -272,6 +312,7 @@ void _writeArchive(
       'timezone',
       'rules',
       'ai_passes',
+      'study_periods',
       'focus_flags',
       'focus_profiles',
       'active_focus_profile',

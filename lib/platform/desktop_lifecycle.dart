@@ -149,7 +149,8 @@ class DesktopLifecycle with WindowListener, TrayListener {
   /// While strict mode is locked, Windows reopens Grindset in the background
   /// every minute if it was ended, and Quit is unavailable.
   Future<void> keepRunning(bool locked) async {
-    await _tray.setContextMenu(_menu(quitLocked: locked));
+    _quitLocked = locked;
+    await _tray.setContextMenu(_menu());
     final result = await Process.run('schtasks.exe', [
       if (locked) ...[
         '/create',
@@ -175,16 +176,35 @@ class DesktopLifecycle with WindowListener, TrayListener {
     }
   }
 
-  Menu _menu({bool quitLocked = false}) => Menu(
+  bool _quitLocked = false;
+
+  /// The study switch's item, as last set: its label and what a click asks.
+  ({bool start, String source, String label})? _study;
+
+  /// Told when the study item is clicked: start a study period for
+  /// `source`, or end the running one.
+  void Function(bool start, String source)? onStudy;
+
+  /// Shows the study switch's item above "Open Grindset", or removes it.
+  Future<void> setStudyItem(
+    ({bool start, String source, String label})? item,
+  ) async {
+    if (item == _study) return;
+    _study = item;
+    await _tray.setContextMenu(_menu());
+  }
+
+  Menu _menu() => Menu(
     items: [
+      if (_study case final study?) MenuItem(key: 'study', label: study.label),
       MenuItem(key: 'open', label: 'Open Grindset'),
       MenuItem.separator(),
       MenuItem(
         key: 'quit',
-        label: quitLocked
+        label: _quitLocked
             ? 'Quit (paused by strict mode)'
             : 'Quit (stops tracking)',
-        disabled: quitLocked,
+        disabled: _quitLocked,
       ),
     ],
   );
@@ -216,6 +236,9 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   @override
   void onTrayMenuItemClick(MenuItem menuItem) {
+    if (menuItem.key == 'study') {
+      if (_study case final study?) onStudy?.call(study.start, study.source);
+    }
     if (menuItem.key == 'open') unawaited(show());
     if (menuItem.key == 'quit') unawaited(quit());
   }

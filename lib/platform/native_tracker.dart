@@ -199,6 +199,7 @@ class NativeTracker {
     required Future<void> Function() onStopped,
     required void Function() onForegroundChanged,
     required void Function(String source) onPassRequested,
+    Future<void> Function(bool start, String? source)? onStudyRequested,
   }) {
     channel.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -210,6 +211,12 @@ class NativeTracker {
           onForegroundChanged();
         case 'passRequested':
           onPassRequested(call.arguments as String);
+        case 'studyRequested':
+          final arguments = Map<String, dynamic>.from(call.arguments as Map);
+          await onStudyRequested?.call(
+            arguments['start'] == true,
+            arguments['source'] as String?,
+          );
         default:
           throw MissingPluginException(
             'Unknown Android callback: ${call.method}',
@@ -282,6 +289,19 @@ class NativeTracker {
   /// The tracking notification's title; null gives it its own again.
   Future<void> setAndroidEarnedTitle(String? title) =>
       channel.invokeMethod<void>('setEarnedTitle', {'title': title});
+
+  /// The tracking notification's study button: [label] with what a tap
+  /// asks for, starting a study period for [source] or ending one. A null
+  /// [label] removes the button.
+  Future<void> setAndroidStudy({
+    required String? label,
+    required String? source,
+    required bool start,
+  }) => channel.invokeMethod<void>('setStudyAction', {
+    'label': label,
+    'source': source,
+    'start': start,
+  });
 
   /// While locked, Android's uninstall screens count as blockable apps and
   /// the notification's Stop button does nothing.

@@ -55,6 +55,12 @@ begin
   if not denied then raise exception 'A revoked device added an AI pass'; end if;
   denied := false;
   begin
+    insert into public.study_periods(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'s1','phone','web:example.com',now()-interval '5 minutes',now());
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device added a study period'; end if;
+  denied := false;
+  begin
     perform public.apply_shared_changes('phone','[{"kind":"setting","id":"strict_mode","mutation_id":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2","base_revision":0,"value":{"enabled":true}}]');
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'A revoked device changed shared state'; end if;
@@ -101,6 +107,12 @@ begin
       values(auth.uid(),'p-spoof','pc','web:example.com',now(),now()+interval '5 minutes');
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'A revoked device spoofed another device for AI passes'; end if;
+  denied := false;
+  begin
+    insert into public.study_periods(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'s-spoof','pc','web:example.com',now()-interval '5 minutes',now());
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A revoked device spoofed another device for study periods'; end if;
   denied := false;
   begin
     perform public.apply_shared_changes('pc','[{"kind":"setting","id":"strict_mode","mutation_id":"eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee3","base_revision":0,"value":{"enabled":false}}]');

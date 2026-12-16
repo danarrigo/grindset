@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/core/service_catalog.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -63,6 +64,8 @@ void main() {
               };
             case 'hasUsageAccess':
               return usageAccess;
+            case 'appDetails':
+              return <String, Object>{};
             case 'foregroundSource':
               return foreground;
             case 'readUsage':
@@ -82,6 +85,7 @@ void main() {
             case 'hideBlock':
             case 'setStrictLock':
             case 'setEarnedTitle':
+            case 'setStudyAction':
             case 'requestUsageAccess':
               return null;
             default:
@@ -354,6 +358,90 @@ void main() {
   );
 
   Iterable<MethodCall> shows() => calls.where((c) => c.method == 'showBlock');
+
+  // Source: "a one-tap on/off study switch"; on Android the tracking
+  // notification's button, which goes to Dart, while Dart owns its state.
+  test('the notification\'s study button follows the app in front, and its '
+      'taps start and end study', () async {
+    const app = 'android:example.app';
+    Iterable<Map> studyActions() => [
+      for (final c in calls)
+        if (c.method == 'setStudyAction') c.arguments as Map,
+    ];
+    Future<void> tap(bool start, [String? source]) async {
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            NativeTracker.channel.name,
+            NativeTracker.channel.codec.encodeMethodCall(
+              MethodCall('studyRequested', {'start': start, 'source': source}),
+            ),
+            (_) {},
+          );
+    }
+
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: [app],
+        focusBlock: false,
+        dailyMinutes: 60,
+      ),
+    );
+    controller.earnedTimeEnabled = false;
+    await controller.refresh();
+    expect(studyActions().last, {
+      'label': null,
+      'source': null,
+      'start': false,
+    });
+    foreground = app;
+    await controller.refresh();
+    expect(studyActions().last, {
+      'label': 'Studying: ${sourceName(app)}',
+      'source': app,
+      'start': true,
+    });
+    final sent = studyActions().length;
+    await controller.refresh();
+    expect(studyActions(), hasLength(sent));
+    // A stale "Done studying" tap ends nothing that is not running.
+    await tap(false);
+    expect(controller.studying, isNull);
+    await tap(true, app);
+    expect(controller.studying?.source, app);
+    // Told at once, not on the next check.
+    await pumpEventQueue();
+    expect(studyActions().last, {
+      'label': 'Done studying',
+      'source': app,
+      'start': false,
+    });
+    final id = controller.studying!.id;
+    await tap(true, app);
+    expect(controller.studying!.id, id);
+    // The home screen, the shade and Grindset come back as no app.
+    foreground = null;
+    now = now.add(const Duration(seconds: 3));
+    await controller.refresh();
+    expect(controller.studying, isNotNull);
+    foreground = app;
+    now = now.add(const Duration(seconds: 3));
+    await controller.refresh();
+    foreground = 'android:other.app';
+    now = now.add(const Duration(seconds: 3));
+    await controller.refresh();
+    expect(controller.studying, isNull);
+    expect(studyActions().last['label'], isNull);
+    expect((await store.studyPeriods()).single.source, app);
+    // Never offered for a blocked app.
+    foreground = app;
+    await alwaysRestrict(app);
+    await controller.refresh();
+    expect(studyActions().last['label'], isNull);
+    await tap(true, app);
+    expect(controller.studying, isNull);
+  });
 
   test('a blocked app that stays in front is asked to be covered on every check', () async {
     foreground = 'android:example.app';
