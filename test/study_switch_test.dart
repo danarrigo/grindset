@@ -480,7 +480,7 @@ void main() {
         await controller.reloadUsage();
         expect(
           controller.ruleUsage(controller.rules.single),
-          const Duration(minutes: 5),
+          const Duration(minutes: 1),
         );
         expect(controller.earnedLeft, 9);
         expect(controller.earnedBalance?.left, 9);

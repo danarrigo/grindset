@@ -1203,6 +1203,7 @@ class AppController extends ChangeNotifier {
           intervals: usage,
           now: now,
           location: location,
+          study: _studyTime,
         );
   String? completionAlertsNotice;
   String? _alertKey;
@@ -1667,8 +1668,9 @@ class AppController extends ChangeNotifier {
     from: accountDay(now, location).$1,
     until: now,
   );
+  /// Today's time toward [rule]'s daily limit: study time is left out.
   Duration ruleUsage(ActivityRule rule) => combinedUsage(
-    usageOf(rule, usage),
+    outsidePasses(usageOf(rule, usage), _studyTime),
     from: accountDay(now, location).$1,
     until: now,
   );
