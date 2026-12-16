@@ -16,6 +16,8 @@ class _Windows extends NativeTracker {
   @override
   bool get isWindows => true;
   @override
+  Future<bool> setWindowsStudyHotkey(bool enabled) async => false;
+  @override
   bool get isAndroid => false;
   @override
   Future<bool> setWindowsForegroundWatch(bool enabled) async => true;

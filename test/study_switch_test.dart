@@ -7,6 +7,7 @@ import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/core/service_catalog.dart';
 import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/completion_alerts.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -36,6 +37,14 @@ class _Android extends NativeTracker {
   bool get isAndroid => true;
   @override
   bool get isWindows => false;
+}
+
+class _Alerts extends CompletionAlerts {
+  _Alerts() : super(android: false);
+  final shown = <(String, String)>[];
+  @override
+  Future<void> showStudy(String title, String body) async =>
+      shown.add((title, body));
 }
 
 const _player = 'windows:player.exe';
@@ -253,6 +262,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(NativeTracker.windowsChannel, (call) async {
             if (call.method == 'appDetails') return <String, Object>{};
+            if (call.method == 'setStudyHotkey') return true;
             expect(call.method, 'activityState');
             return {
               'current': true,
@@ -726,4 +736,180 @@ void main() {
       );
     },
   );
+
+  // Source: "a global keyboard shortcut on Windows, Ctrl+Alt+Shift+S", with a
+  // toast on every press and a one-time tip.
+  group('the shortcut on Windows', () {
+    late LocalStore store;
+    late AppController controller;
+    late _Windows tracker;
+    late _Alerts alerts;
+    late DateTime now;
+    late bool free;
+    late List<bool> hotkeyCalls;
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+    Future<AppController> open() async {
+      final opened = AppController(
+        store: store,
+        tracker: tracker,
+        completionAlerts: alerts,
+        clock: () => now,
+      );
+      await opened.initialize(poll: false);
+      return opened;
+    }
+
+    setUp(() async {
+      now = DateTime.utc(2026, 12, 16, 10);
+      free = true;
+      hotkeyCalls = [];
+      messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, (
+        call,
+      ) async {
+        if (call.method == 'appDetails') return <String, Object>{};
+        if (call.method == 'setStudyHotkey') {
+          final enabled = (call.arguments as Map)['enabled'] as bool;
+          hotkeyCalls.add(enabled);
+          return enabled && free;
+        }
+        return {
+          'current': true,
+          'idleMs': 0,
+          'idleKnown': true,
+          'mediaAvailable': true,
+          'mediaPlaying': false,
+        };
+      });
+      store = LocalStore.memory();
+      await store.saveSetting('tracking_enabled', 'true');
+      tracker = _Windows();
+      alerts = _Alerts();
+      controller = await open();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: [_player],
+          focusBlock: false,
+          dailyMinutes: 120,
+        ),
+      );
+      controller.earnedTimeEnabled = false;
+    });
+    tearDown(() async {
+      controller.dispose();
+      await store.close();
+      messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, null);
+    });
+
+    Future<void> at(Duration after, {String? source}) async {
+      now = DateTime.utc(2026, 12, 16, 10).add(after);
+      if (source != null) tracker.source = source;
+      await controller.refresh();
+    }
+
+    Future<void> press(int toasts) async {
+      await messenger.handlePlatformMessage(
+        NativeTracker.windowsChannel.name,
+        NativeTracker.windowsChannel.codec.encodeMethodCall(
+          const MethodCall('studyHotkey'),
+        ),
+        (_) {},
+      );
+      for (var i = 0; i < 200 && alerts.shown.length < toasts; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(alerts.shown, hasLength(toasts));
+    }
+
+    test('it is held only while tracking is on', () async {
+      expect(hotkeyCalls, [true]);
+      expect(controller.studyHotkeyRegistered, isTrue);
+      await controller.disableTracking();
+      expect(hotkeyCalls, [true, false]);
+      expect(controller.studyHotkeyRegistered, isFalse);
+      await controller.enableTracking();
+      expect(hotkeyCalls, [true, false, true]);
+      expect(controller.studyHotkeyRegistered, isTrue);
+    });
+
+    test('pressing it starts studying in the app in front, then ends it, '
+        'and says so each time', () async {
+      await at(Duration.zero, source: 'windows:editor.exe');
+      await at(const Duration(seconds: 1), source: _player);
+      alerts.shown.clear();
+      await press(1);
+      expect(controller.studying?.source, _player);
+      expect(alerts.shown.last, (
+        'Studying: player',
+        "This time doesn't count. Press Ctrl+Alt+Shift+S again when you're done.",
+      ));
+      await at(const Duration(seconds: 30));
+      await press(2);
+      expect(controller.studying, isNull);
+      expect(alerts.shown.last, ('Done studying', 'player counts again.'));
+      expect((await store.studyPeriods()).single.source, _player);
+    });
+
+    test('pressing it with no rule app in front changes nothing', () async {
+      await at(Duration.zero, source: 'windows:editor.exe');
+      alerts.shown.clear();
+      await press(1);
+      expect(controller.studying, isNull);
+      expect(alerts.shown.single, (
+        'Study switch',
+        'Open an app or site from your blocking rules to study in it.',
+      ));
+    });
+
+    test('pressing it in a blocked app says it is blocked', () async {
+      controller.earnedTimeEnabled = true;
+      await at(Duration.zero);
+      expect(controller.restrictionForSource(_player), isNotNull);
+      alerts.shown.clear();
+      await press(1);
+      expect(controller.studying, isNull);
+      expect(alerts.shown.single, (
+        'Study switch',
+        "player is blocked now. The study switch can't open it.",
+      ));
+    });
+
+    test('the tip is shown once on this device, and never again', () async {
+      await at(Duration.zero, source: 'windows:editor.exe');
+      expect(alerts.shown, isEmpty);
+      await at(const Duration(seconds: 1), source: _player);
+      expect(alerts.shown, [
+        ('Studying in player?', "Press Ctrl+Alt+Shift+S so it doesn't count."),
+      ]);
+      await at(const Duration(seconds: 2), source: 'windows:editor.exe');
+      await at(const Duration(seconds: 3), source: _player);
+      expect(alerts.shown, hasLength(1));
+      expect(await store.setting('study_tip_shown'), 'true');
+      controller.dispose();
+      alerts = _Alerts();
+      controller = await open();
+      controller.earnedTimeEnabled = false;
+      await at(const Duration(seconds: 4), source: _player);
+      expect(controller.studySwitch?.start, isTrue);
+      expect(alerts.shown, isEmpty);
+    });
+
+    test(
+      'when another app holds it, Grindset knows and shows no tip',
+      () async {
+        controller.dispose();
+        free = false;
+        controller = await open();
+        controller.earnedTimeEnabled = false;
+        expect(controller.studyHotkeyRegistered, isFalse);
+        await at(Duration.zero, source: _player);
+        expect(controller.studySwitch?.start, isTrue);
+        expect(alerts.shown, isEmpty);
+        expect(await store.setting('study_tip_shown'), isNull);
+      },
+    );
+  });
 }

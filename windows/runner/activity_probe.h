@@ -20,8 +20,11 @@ class ActivityProbe {
 
  private:
   bool SetForegroundWatch(bool enabled);
+  bool SetStudyHotkey(bool enabled);
+  static constexpr int kStudyHotkeyId = 0x5354;
   HWND window_;
   HWINEVENTHOOK foreground_hook_ = nullptr;
+  bool study_hotkey_ = false;
   RestrictionWindow restriction_;
   std::shared_ptr<ActivityProbeState> state_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;

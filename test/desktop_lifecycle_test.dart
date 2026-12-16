@@ -271,6 +271,38 @@ void main() {
     expect(labels(), ['Open Grindset', null, 'Quit (stops tracking)']);
   });
 
+  // Source: the tray label shows the study shortcut when it is registered,
+  // after a tab so Windows right-aligns it.
+  test('the study item shows its shortcut only when it is given', () async {
+    final tray = _Tray();
+    final lifecycle = DesktopLifecycle(
+      quit: () async {},
+      manageStartup: false,
+      tray: tray,
+    );
+    final clicks = <(bool, String)>[];
+    lifecycle.onStudy = (start, source) => clicks.add((start, source));
+    String? first() => tray.menus.last.items!.first.label;
+    const start = (
+      start: true,
+      source: 'windows:player.exe',
+      label: 'Studying: Player',
+    );
+    await lifecycle.setStudyItem(start, shortcut: 'Ctrl+Alt+Shift+S');
+    expect(first(), 'Studying: Player\tCtrl+Alt+Shift+S');
+    lifecycle.onTrayMenuItemClick(tray.menus.last.items!.first);
+    expect(clicks, [(true, 'windows:player.exe')]);
+    await lifecycle.setStudyItem(start);
+    expect(first(), 'Studying: Player');
+    await lifecycle.setStudyItem((
+      start: false,
+      source: 'windows:player.exe',
+      label: 'Done studying',
+    ), shortcut: 'Ctrl+Alt+Shift+S');
+    expect(first(), 'Done studying\tCtrl+Alt+Shift+S');
+    expect(tray.menus, hasLength(3));
+  });
+
   for (final background in [true, false]) {
     test(
       '${background ? 'background' : 'normal'} startup awaits its OS visibility operation',

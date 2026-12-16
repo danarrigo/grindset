@@ -333,6 +333,13 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       result->Success(flutter::EncodableValue(SetForegroundWatch(*enabled)));
       return;
     }
+    if (call.method_name() == "setStudyHotkey") {
+      const auto it = args ? args->find(flutter::EncodableValue("enabled")) : flutter::EncodableMap::const_iterator{};
+      const auto* enabled = args && it != args->end() ? std::get_if<bool>(&it->second) : nullptr;
+      if (!enabled) { result->Error("INVALID_HOTKEY", "An enabled flag is required."); return; }
+      result->Success(flutter::EncodableValue(SetStudyHotkey(*enabled)));
+      return;
+    }
     if (call.method_name() == "dismissRestriction") {
       restriction_.Dismiss();
       result->Success();
@@ -469,7 +476,24 @@ bool ActivityProbe::SetForegroundWatch(bool enabled) {
   return foreground_hook_ != nullptr;
 }
 
+// Ctrl+Alt+Shift+S, system-wide. Fails when another app already holds it.
+bool ActivityProbe::SetStudyHotkey(bool enabled) {
+  if (!enabled) {
+    if (study_hotkey_) UnregisterHotKey(window_, kStudyHotkeyId);
+    study_hotkey_ = false;
+    return false;
+  }
+  if (!study_hotkey_) {
+    study_hotkey_ = RegisterHotKey(window_, kStudyHotkeyId, MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, 'S') != 0;
+  }
+  return study_hotkey_;
+}
+
 std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (message == WM_HOTKEY && wparam == static_cast<WPARAM>(kStudyHotkeyId)) {
+    if (study_hotkey_) channel_->InvokeMethod("studyHotkey", nullptr);
+    return 0;
+  }
   if (message == kCatalogReady) {
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> response;
     std::optional<flutter::EncodableList> apps;
@@ -543,5 +567,6 @@ ActivityProbe::~ActivityProbe() {
   }
   state_->bar_cv.notify_all();
   SetForegroundWatch(false);
+  SetStudyHotkey(false);
   channel_->SetMethodCallHandler(nullptr);
 }

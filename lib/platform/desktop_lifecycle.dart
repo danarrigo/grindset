@@ -185,18 +185,30 @@ class DesktopLifecycle with WindowListener, TrayListener {
   /// `source`, or end the running one.
   void Function(bool start, String source)? onStudy;
 
+  /// The study switch's keyboard shortcut, shown beside its item.
+  String? _studyShortcut;
+
   /// Shows the study switch's item above "Open Grindset", or removes it.
+  /// With [shortcut], the item shows it too.
   Future<void> setStudyItem(
-    ({bool start, String source, String label})? item,
-  ) async {
-    if (item == _study) return;
+    ({bool start, String source, String label})? item, {
+    String? shortcut,
+  }) async {
+    if (item == _study && shortcut == _studyShortcut) return;
     _study = item;
+    _studyShortcut = shortcut;
     await _tray.setContextMenu(_menu());
   }
 
   Menu _menu() => Menu(
     items: [
-      if (_study case final study?) MenuItem(key: 'study', label: study.label),
+      if (_study case final study?)
+        MenuItem(
+          key: 'study',
+          label: _studyShortcut == null
+              ? study.label
+              : '${study.label}\t$_studyShortcut',
+        ),
       MenuItem(key: 'open', label: 'Open Grindset'),
       MenuItem.separator(),
       MenuItem(
