@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.7.0",
-  "notes": "New study switch: tap it while studying in YouTube or another blocked app, and that time stops counting against your earned minutes and daily limits."
+  "version": "1.7.1",
+  "notes": "On Windows, press Ctrl+Alt+Shift+S to turn the study switch on or off without opening the tray menu."
 }
