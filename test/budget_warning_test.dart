@@ -69,6 +69,26 @@ void main() {
     expect(check(49).single.message, contains('about 1 minute left'));
     expect(check(50), isEmpty);
   });
+  test('study time does not count toward the 80 percent warning', () {
+    List<BudgetWarning> check(List<StudyPeriod> study) => nearBudgetWarnings(
+      rules: [rule],
+      intervals: [row('a', now, 45)],
+      now: now,
+      location: tz.UTC,
+      study: study,
+    );
+    StudyPeriod studied(String source, String deviceId) => StudyPeriod(
+      id: 's',
+      deviceId: deviceId,
+      source: source,
+      start: now.subtract(const Duration(minutes: 10)),
+      end: now,
+    );
+    expect(check(const []).single.used, const Duration(minutes: 45));
+    expect(check([studied('windows:discord.exe', 'a')]), isEmpty);
+    expect(check([studied('windows:discord.exe', 'b')]), hasLength(1));
+    expect(check([studied('web:example.com', 'a')]), hasLength(1));
+  });
   test(
     'shared app/site overlap is unioned and previous account days are excluded',
     () {

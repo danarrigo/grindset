@@ -28,6 +28,7 @@ List<BudgetWarning> nearBudgetWarnings({
   required Iterable<UsageInterval> intervals,
   required DateTime now,
   required tz.Location location,
+  Iterable<StudyPeriod> study = const [],
 }) {
   final (start, _) = accountDay(now, location);
   return [
@@ -35,7 +36,11 @@ List<BudgetWarning> nearBudgetWarnings({
       if (rule.dailyMinutes != null)
         ..._warning(
           rule,
-          combinedUsage(usageOf(rule, intervals), from: start, until: now),
+          combinedUsage(
+            outsidePasses(usageOf(rule, intervals), study),
+            from: start,
+            until: now,
+          ),
         ),
   ];
 }
