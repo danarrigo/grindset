@@ -23,6 +23,8 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 class _WindowsTracker extends NativeTracker {
   @override
   bool get isWindows => true;
+  @override
+  Future<bool> setWindowsStudyHotkey(bool enabled) async => false;
   // No native side here: no installed app icons.
   @override
   Future<Map<String, ({String label, Uint8List icon})>> windowsAppDetails(
@@ -36,6 +38,13 @@ class _WindowsTracker extends NativeTracker {
   Future<bool> hasAccess() async => true;
   @override
   ForegroundApp? foreground() => null;
+}
+
+class _AndroidTracker extends NativeTracker {
+  @override
+  bool get isWindows => false;
+  @override
+  bool get isAndroid => true;
 }
 
 void main() {
@@ -2193,4 +2202,76 @@ void main() {
       expect(await store.setting('browser_pair_token'), 'paired-token');
     },
   );
+
+  // Source: "a short line describing the study switch" under Earned time,
+  // per platform, and when another app holds the shortcut.
+  testWidgets('Settings says how to use the study switch on each platform', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1120, 1400));
+    String? line() {
+      final found = find.byKey(const ValueKey('study-switch-line'));
+      return found.evaluate().isEmpty ? null : tester.widget<Text>(found).data;
+    }
+
+    Future<void> show(AppController controller) async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: const ValueKey('settings'),
+          child: GrindsetApp(controller: controller),
+        ),
+      );
+      await navigate(tester, 4);
+    }
+
+    final store = LocalStore.memory();
+    final pc = AppController(store: store, tracker: _WindowsTracker());
+    addTearDown(() async {
+      pc.dispose();
+      await store.close();
+    });
+    await pc.initialize(poll: false);
+    pc.onboarded = true;
+    await show(pc);
+    expect(line(), isNull);
+    pc
+      ..trackingEnabled = true
+      ..studyHotkeyRegistered = true;
+    await show(pc);
+    expect(
+      line(),
+      "Study switch: press Ctrl+Alt+Shift+S, or use the tray menu, so study time in YouTube and other rule apps doesn't count.",
+    );
+    final row = find.byKey(const ValueKey('earned-time'));
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await expectLater(
+      row,
+      matchesGoldenFile('goldens/settings-study-switch.png'),
+    );
+    pc.studyHotkeyRegistered = false;
+    await show(pc);
+    expect(
+      line(),
+      "Study switch: Ctrl+Alt+Shift+S is in use by another app, so use the tray menu to keep study time in YouTube and other rule apps from counting.",
+    );
+
+    final phone = AppController(
+      store: LocalStore.memory(),
+      tracker: _AndroidTracker(),
+    );
+    addTearDown(phone.dispose);
+    phone
+      ..onboarded = true
+      ..trackingEnabled = true
+      ..accessGranted = true
+      ..backgroundTrackingRunning = true;
+    await show(phone);
+    expect(
+      line(),
+      "Study switch: tap Studying on the Grindset notification so study time doesn't count.",
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

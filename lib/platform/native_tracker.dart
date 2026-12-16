@@ -101,9 +101,21 @@ class NativeTracker {
           ? null
           : (call) async {
               if (call.method == 'foregroundChanged') onChanged();
+              if (call.method == 'studyHotkey') onWindowsStudyHotkey?.call();
             },
     );
   }
+
+  /// Told when the study switch's system-wide shortcut is pressed.
+  void Function()? onWindowsStudyHotkey;
+
+  /// Asks Windows for the study switch's shortcut, or gives it back.
+  /// Returns whether Grindset holds it now.
+  Future<bool> setWindowsStudyHotkey(bool enabled) async =>
+      await windowsChannel.invokeMethod<bool>('setStudyHotkey', {
+        'enabled': enabled,
+      }) ??
+      false;
 
   Future<bool> setWindowsForegroundWatch(bool enabled) async =>
       await windowsChannel.invokeMethod<bool>('setForegroundWatch', {

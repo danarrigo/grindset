@@ -593,6 +593,15 @@ class AppController extends ChangeNotifier {
           ?.label ??
       sourceName(source);
 
+  String? get _studyRuleSource {
+    final gating = _gatingRules.toList();
+    return _studyFront
+        .where(
+          (s) => gating.any((r) => r.sources.any((c) => matchesSource(c, s))),
+        )
+        .firstOrNull;
+  }
+
   /// What the study switch offers now: to start a study period for the app
   /// in front, or to end the running one. Null when it offers nothing: no
   /// blocking rule's app is in front, or it is blocked.
@@ -602,12 +611,7 @@ class AppController extends ChangeNotifier {
       return (start: false, source: active.source, label: 'Done studying');
     }
     if (!trackingEnabled) return null;
-    final gating = _gatingRules.toList();
-    final source = _studyFront
-        .where(
-          (s) => gating.any((r) => r.sources.any((c) => matchesSource(c, s))),
-        )
-        .firstOrNull;
+    final source = _studyRuleSource;
     if (source == null || restrictionForSource(source) != null) return null;
     return (
       start: true,
@@ -625,6 +629,83 @@ class AppController extends ChangeNotifier {
     studying = (id: _uuid.v4(), source: source, start: at, seen: at);
     await _saveStudy();
     _studyChanged();
+  }
+
+  static const studyShortcut = 'Ctrl+Alt+Shift+S';
+
+  /// Whether Windows gave Grindset [studyShortcut], system-wide. It is
+  /// asked for only while tracking is on.
+  bool studyHotkeyRegistered = false;
+  bool _studyTipShown = false;
+
+  Future<void> _setStudyHotkey(bool enabled) async {
+    if (!tracker.isWindows) return;
+    var registered = false;
+    try {
+      registered = await tracker
+          .setWindowsStudyHotkey(enabled)
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {}
+    if (registered == studyHotkeyRegistered) return;
+    studyHotkeyRegistered = registered;
+    _changed();
+  }
+
+  /// [studyShortcut] was pressed: ends the running study period, or starts
+  /// one for the app in front, and says which in a notification.
+  Future<void> studyHotkeyPressed() async {
+    if (!trackingEnabled || _disposed) return;
+    final alerts = completionAlerts;
+    final active = studying;
+    if (active != null) {
+      await endStudy();
+      await alerts?.showStudy(
+        'Done studying',
+        '${_studyName(active.source)} counts again.',
+      );
+      return;
+    }
+    final offer = studySwitch;
+    if (offer != null && offer.start) {
+      await startStudy(offer.source);
+      if (studying?.source == offer.source) {
+        await alerts?.showStudy(
+          'Studying: ${_studyName(offer.source)}',
+          "This time doesn't count. Press $studyShortcut again when you're done.",
+        );
+      }
+      return;
+    }
+    final blocked = _studyRuleSource;
+    await alerts?.showStudy(
+      'Study switch',
+      blocked != null && restrictionForSource(blocked) != null
+          ? "${_studyName(blocked)} is blocked now. The study switch can't open it."
+          : 'Open an app or site from your blocking rules to study in it.',
+    );
+  }
+
+  /// The first time the switch offers a start on this Windows device, says
+  /// once that [studyShortcut] turns it on.
+  void _offerStudyTip() {
+    if (_studyTipShown || !tracker.isWindows || !studyHotkeyRegistered) {
+      return;
+    }
+    final alerts = completionAlerts;
+    final offer = studySwitch;
+    if (alerts == null || offer == null || !offer.start) return;
+    _studyTipShown = true;
+    unawaited(
+      store.saveSetting('study_tip_shown', 'true').catchError((Object _) {}),
+    );
+    unawaited(
+      alerts
+          .showStudy(
+            'Studying in ${_studyName(offer.source)}?',
+            "Press $studyShortcut so it doesn't count.",
+          )
+          .catchError((Object _) {}),
+    );
   }
 
   /// Ends the running study period, at the last time its app was in front.
@@ -725,6 +806,7 @@ class AppController extends ChangeNotifier {
       _studyFront = front == null ? const [] : List.unmodifiable(front);
     }
     if (_studyFront.isNotEmpty) requestAppDetails(_studyFront);
+    _offerStudyTip();
     final active = studying;
     if (active == null || front == null) return;
     final at = now;
@@ -1216,10 +1298,14 @@ class AppController extends ChangeNotifier {
         trackingEnabled ||
         rules.isNotEmpty ||
         await store.setting('cloud_owner') != null;
+    _studyTipShown = await store.setting('study_tip_shown') == 'true';
     if (tracker.isWindows) {
+      tracker.onWindowsStudyHotkey = () =>
+          unawaited(studyHotkeyPressed().catchError((Object _) {}));
       tracker.bindWindowsForeground(requestForegroundCheck);
       final watching = await tracker.setWindowsForegroundWatch(trackingEnabled);
       windowsForegroundEventsActive = trackingEnabled && watching;
+      await _setStudyHotkey(trackingEnabled);
       if (!watching) {
         throw StateError(
           'Windows foreground restriction monitoring is unavailable.',
@@ -1795,6 +1881,7 @@ class AppController extends ChangeNotifier {
     }
     await store.saveSetting('tracking_enabled', 'true');
     trackingEnabled = true;
+    await _setStudyHotkey(true);
     if (tracker.isAndroid) {
       await _adoptAndroidStatus(await tracker.setAndroidTracking(true));
     }
@@ -1818,6 +1905,7 @@ class AppController extends ChangeNotifier {
     if (tracker.isWindows) {
       await tracker.setWindowsForegroundWatch(false);
       windowsForegroundEventsActive = false;
+      await _setStudyHotkey(false);
     }
     _openInterval = null;
     _previousObservation = null;
@@ -2330,6 +2418,10 @@ class AppController extends ChangeNotifier {
     if (tracker.isAndroid) NativeTracker.channel.setMethodCallHandler(null);
     if (tracker.isWindows) {
       tracker.bindWindowsForeground(null);
+      tracker.onWindowsStudyHotkey = null;
+      unawaited(
+        tracker.setWindowsStudyHotkey(false).catchError((Object _) => false),
+      );
       unawaited(
         tracker
             .setWindowsForegroundWatch(false)

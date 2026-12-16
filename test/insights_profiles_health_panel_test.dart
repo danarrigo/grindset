@@ -17,6 +17,8 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 class _Windows extends NativeTracker {
   @override
   bool get isWindows => true;
+  @override
+  Future<bool> setWindowsStudyHotkey(bool enabled) async => false;
   // No native side here: no installed app icons.
   @override
   Future<Map<String, ({String label, Uint8List icon})>> windowsAppDetails(

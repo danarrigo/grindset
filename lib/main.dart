@@ -192,7 +192,14 @@ Future<void> main(List<String> args) async {
               .catchError((Object _) {}),
         );
         void showStudyItem() => unawaited(
-          desktop!.setStudyItem(controller.studySwitch).catchError((_) {}),
+          desktop!
+              .setStudyItem(
+                controller.studySwitch,
+                shortcut: controller.studyHotkeyRegistered
+                    ? AppController.studyShortcut
+                    : null,
+              )
+              .catchError((_) {}),
         );
         controller.addListener(showStudyItem);
         showStudyItem();

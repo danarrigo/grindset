@@ -207,6 +207,19 @@ class CompletionAlerts {
     );
   }
 
+  /// Windows: what the study switch's shortcut did.
+  Future<void> showStudy(String title, String body) async {
+    await _initialize();
+    await _plugin.show(
+      id: 4308,
+      title: title,
+      body: body,
+      notificationDetails: const NotificationDetails(
+        windows: WindowsNotificationDetails(),
+      ),
+    );
+  }
+
   /// Windows, without the browser extension: a blocked site's tab was closed.
   Future<void> showSiteClosed(String host, String reason) async {
     await _initialize();

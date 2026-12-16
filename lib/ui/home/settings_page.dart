@@ -126,29 +126,48 @@ extension _SettingsPage on _HomeState {
                     ? null
                     : (value) => _run(() => c.setStrictMode(value)),
               ),
-              _switchRow(
-                'Earned time',
-                c.earnedTimeEnabled
-                    ? 'Apps in your blocking rules open only on minutes you earn by focusing: every ${c.focusPerEarnedMinute} focused min ${c.focusPerEarnedMinute == 1 ? 'earns' : 'earn'} 1 min. Resets at midnight. On all your devices.'
-                    : 'Off. Apps in your rules follow only their own limits and times. On all your devices.',
-                value: c.earnedTimeEnabled,
-                onChanged: _busy
-                    ? null
-                    : (value) => _run(
-                        () => c.setEarnedTime(
-                          enabled: value,
-                          focusMinutes: c.focusPerEarnedMinute,
+              Column(
+                key: const ValueKey('earned-time'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _switchRow(
+                    'Earned time',
+                    c.earnedTimeEnabled
+                        ? 'Apps in your blocking rules open only on minutes you earn by focusing: every ${c.focusPerEarnedMinute} focused min ${c.focusPerEarnedMinute == 1 ? 'earns' : 'earn'} 1 min. Resets at midnight. On all your devices.'
+                        : 'Off. Apps in your rules follow only their own limits and times. On all your devices.',
+                    value: c.earnedTimeEnabled,
+                    onChanged: _busy
+                        ? null
+                        : (value) => _run(
+                            () => c.setEarnedTime(
+                              enabled: value,
+                              focusMinutes: c.focusPerEarnedMinute,
+                            ),
+                          ),
+                    action: c.earnedTimeEnabled
+                        ? TextButton(
+                            key: const ValueKey('earned-rate'),
+                            onPressed: _busy ? null : _chooseEarnedRate,
+                            child: Text(
+                              'Change rate · ${c.focusPerEarnedMinute} min',
+                            ),
+                          )
+                        : null,
+                  ),
+                  if (_studySwitchLine() case final line?)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Text(
+                        line,
+                        key: const ValueKey('study-switch-line'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.5,
+                          color: colors.onSurfaceVariant,
                         ),
                       ),
-                action: c.earnedTimeEnabled
-                    ? TextButton(
-                        key: const ValueKey('earned-rate'),
-                        onPressed: _busy ? null : _chooseEarnedRate,
-                        child: Text(
-                          'Change rate · ${c.focusPerEarnedMinute} min',
-                        ),
-                      )
-                    : null,
+                    ),
+                ],
               ),
               _settingRow(
                 'Pause before unlocking',
@@ -403,6 +422,18 @@ extension _SettingsPage on _HomeState {
     );
     if (minutes == null || !mounted) return;
     await _run(() => c.setEarnedTime(enabled: true, focusMinutes: minutes));
+  }
+
+  /// How to use the study switch here, while tracking is on.
+  String? _studySwitchLine() {
+    if (!c.trackingEnabled) return null;
+    if (c.tracker.isAndroid) {
+      return "Study switch: tap Studying on the Grindset notification so study time doesn't count.";
+    }
+    if (!c.tracker.isWindows) return null;
+    return c.studyHotkeyRegistered
+        ? "Study switch: press ${AppController.studyShortcut}, or use the tray menu, so study time in YouTube and other rule apps doesn't count."
+        : "Study switch: ${AppController.studyShortcut} is in use by another app, so use the tray menu to keep study time in YouTube and other rule apps from counting.";
   }
 
   /// A titled group of settings, one row each, with lines between them.
