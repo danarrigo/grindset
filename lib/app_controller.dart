@@ -42,6 +42,19 @@ class UnlockPauseNeeded implements Exception {
 /// One time the unlock pause was passed on this device.
 typedef UnlockRecord = ({DateTime at, String what, String reason});
 
+/// A stretch of use today on this device in one app or site, pieces less
+/// than a minute apart joined. [studied] when study time covers all its use;
+/// [studyIds] are this device's ended study periods over it, which undo
+/// removes.
+typedef StudySession = ({
+  String source,
+  DateTime start,
+  DateTime end,
+  Duration used,
+  bool studied,
+  List<String> studyIds,
+});
+
 /// An AI's answer to a reason to unlock. [minutes] is how long it allows
 /// one app or site for, when asked about one.
 typedef UnlockVerdict = ({bool allow, String message, int? minutes});
@@ -603,16 +616,24 @@ class AppController extends ChangeNotifier {
   }
 
   /// What the study switch offers now: to start a study period for the app
-  /// in front, or to end the running one. Null when it offers nothing: no
-  /// blocking rule's app is in front, or it is blocked.
+  /// in front, or to end the running one. While the running one is paused
+  /// for another blocking rule's app, it offers to study there instead. Null
+  /// when it offers nothing: no blocking rule's app is in front, or it is
+  /// blocked.
   ({bool start, String source, String label})? get studySwitch {
     final active = studying;
-    if (active != null) {
+    if (active != null &&
+        _studyFront.any((s) => matchesSource(active.source, s))) {
       return (start: false, source: active.source, label: 'Done studying');
     }
-    if (!trackingEnabled) return null;
-    final source = _studyRuleSource;
-    if (source == null || restrictionForSource(source) != null) return null;
+    final source = trackingEnabled ? _studyRuleSource : null;
+    if (source == null ||
+        (active != null && matchesSource(active.source, source)) ||
+        restrictionForSource(source) != null) {
+      return active == null
+          ? null
+          : (start: false, source: active.source, label: 'Done studying');
+    }
     return (
       start: true,
       source: source,
@@ -620,11 +641,13 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// Starts a study period for [source] if the switch offers it now. It
-  /// opens nothing: a blocked app is never offered.
+  /// Starts a study period for [source] if the switch offers it now, after
+  /// ending a paused one when its app was last seen. It opens nothing: a
+  /// blocked app is never offered.
   Future<void> startStudy(String source) async {
     final offer = studySwitch;
     if (offer == null || !offer.start || offer.source != source) return;
+    if (studying != null) await endStudy();
     final at = now;
     studying = (id: _uuid.v4(), source: source, start: at, seen: at);
     await _saveStudy();
@@ -657,7 +680,8 @@ class AppController extends ChangeNotifier {
     if (!trackingEnabled || _disposed) return;
     final alerts = completionAlerts;
     final active = studying;
-    if (active != null) {
+    final offer = studySwitch;
+    if (active != null && offer != null && !offer.start) {
       await endStudy();
       await alerts?.showStudy(
         'Done studying',
@@ -665,7 +689,6 @@ class AppController extends ChangeNotifier {
       );
       return;
     }
-    final offer = studySwitch;
     if (offer != null && offer.start) {
       await startStudy(offer.source);
       if (studying?.source == offer.source) {
@@ -685,12 +708,13 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// The first time the switch offers a start on this Windows device, says
-  /// once that [studyShortcut] turns it on.
+  /// The first time the switch offers a start on this device, says once how
+  /// to turn it on: [studyShortcut] on Windows, the tracking notification's
+  /// button on Android.
   void _offerStudyTip() {
-    if (_studyTipShown || !tracker.isWindows || !studyHotkeyRegistered) {
-      return;
-    }
+    if (_studyTipShown) return;
+    if (tracker.isAndroid) return _offerAndroidStudyTip();
+    if (!tracker.isWindows || !studyHotkeyRegistered) return;
     final alerts = completionAlerts;
     final offer = studySwitch;
     if (alerts == null || offer == null || !offer.start) return;
@@ -704,8 +728,28 @@ class AppController extends ChangeNotifier {
             'Studying in ${_studyName(offer.source)}?',
             "Press $studyShortcut so it doesn't count.",
           )
-          .catchError((Object _) {}),
+          .catchError((Object _) => false),
     );
+  }
+
+  /// Android keeps it unshown when notifications are off, to try again when
+  /// Grindset next starts.
+  void _offerAndroidStudyTip() {
+    final alerts = completionAlerts;
+    final offer = studySwitch;
+    if (alerts == null || offer == null || !offer.start) return;
+    _studyTipShown = true;
+    unawaited(() async {
+      try {
+        final shown = await alerts.showStudy(
+          'Studying in ${_studyName(offer.source)}?',
+          "Tap Studying on the Grindset notification so it doesn't count.",
+        );
+        if (shown && !_disposed) {
+          await store.saveSetting('study_tip_shown', 'true');
+        }
+      } catch (_) {}
+    }());
   }
 
   /// Ends the running study period, at the last time its app was in front.
@@ -755,8 +799,9 @@ class AppController extends ChangeNotifier {
     _studySavedSeen = active.seen;
   }
 
-  /// A period still running when Grindset last stopped ends when its app
-  /// was last seen in front.
+  /// A period still running when Grindset last stopped goes on if its app
+  /// was in front within [studyAwayLimit] the same day, and otherwise ends
+  /// when its app was last seen in front.
   Future<void> _loadStudy() async {
     studyPeriods = await store.studyPeriods();
     final saved = await store.setting('active_study');
@@ -774,12 +819,14 @@ class AppController extends ChangeNotifier {
       await store.saveSetting('active_study', '');
       return;
     }
-    await _closeStudy(studying!.seen);
+    _studySavedSeen = studying!.seen;
+    await _endFinishedStudy();
   }
 
   /// How long a study period's app or site may be out of front, whatever
-  /// is there instead, before the period ends when it was last seen.
-  static const studyAwayLimit = Duration(minutes: 2);
+  /// is there instead, before the period ends when it was last seen. Until
+  /// then it is paused: other apps count, and coming back goes on with it.
+  static const studyAwayLimit = Duration(minutes: 5);
 
   Future<void> _endFinishedStudy() async {
     final active = studying;
@@ -793,12 +840,10 @@ class AppController extends ChangeNotifier {
   }
 
   /// [front] is the real app in front and, for a browser, its site first;
-  /// null for Grindset, the system's own surfaces or a lock screen. With
-  /// [siteUnknown] a browser's site is not known yet, so it ends nothing.
-  Future<void> _observeStudy(
-    List<String>? front, {
-    bool siteUnknown = false,
-  }) async {
+  /// null for Grindset, the system's own surfaces or a lock screen. Another
+  /// app in front pauses the running period, which [_endFinishedStudy] ends
+  /// once it is away too long.
+  Future<void> _observeStudy(List<String>? front) async {
     if (front != null && front.any(_studyIgnored.contains)) front = null;
     if (tracker.isWindows) {
       if (front != null) _studyFront = List.unmodifiable(front);
@@ -820,8 +865,6 @@ class AppController extends ChangeNotifier {
       if (at.difference(_studySavedSeen) >= const Duration(seconds: 10)) {
         await _saveStudy();
       }
-    } else if (!siteUnknown) {
-      await _closeStudy(active.seen);
     }
   }
 
@@ -847,6 +890,133 @@ class AppController extends ChangeNotifier {
     if (tracker.isAndroid) {
       unawaited(_showAndroidStudy().catchError((Object _) {}));
     }
+  }
+
+  (DateTime, DateTime) _utcDay(DateTime at) {
+    final (start, end) = accountDay(at, location);
+    DateTime utc(DateTime t) => DateTime.fromMicrosecondsSinceEpoch(
+      t.microsecondsSinceEpoch,
+      isUtc: true,
+    );
+    return (utc(start), utc(end));
+  }
+
+  bool _countedByStudySwitch(String source) => _gatingRules.any(
+    (r) => r.sources.any((c) => matchesSource(c, source)),
+  );
+
+  /// Today's sessions on this device in those of [sources] the study switch
+  /// counts, oldest first.
+  List<StudySession> studySessions(Iterable<String> sources) {
+    final at = now;
+    final (dayStart, dayEnd) = _utcDay(at);
+    final until = at.isBefore(dayEnd) ? at : dayEnd;
+    final study = _studyTime;
+    final sessions = <StudySession>[];
+    for (final source in sources.toSet()) {
+      if (!_countedByStudySwitch(source)) continue;
+      final pieces = [
+        for (final i in usage)
+          if (i.deviceId == deviceId &&
+              i.source == source &&
+              i.end.isAfter(dayStart) &&
+              i.start.isBefore(until))
+            UsageInterval(
+              id: i.id,
+              deviceId: i.deviceId,
+              source: source,
+              start: i.start.isBefore(dayStart) ? dayStart : i.start,
+              end: i.end.isAfter(until) ? until : i.end,
+            ),
+      ]..sort((a, b) => a.start.compareTo(b.start));
+      final group = <UsageInterval>[];
+      var end = dayStart;
+      void close() {
+        if (group.isEmpty) return;
+        final start = group.first.start;
+        sessions.add((
+          source: source,
+          start: start,
+          end: end,
+          used: combinedUsage(group),
+          studied: outsidePasses(group, study).isEmpty,
+          studyIds: [
+            for (final p in studyPeriods)
+              if (p.deviceId == deviceId &&
+                  matchesSource(p.source, source) &&
+                  p.end.isAfter(start) &&
+                  p.start.isBefore(end))
+                p.id,
+          ],
+        ));
+        group.clear();
+      }
+
+      for (final piece in pieces) {
+        if (group.isNotEmpty &&
+            piece.start.difference(end) >= const Duration(minutes: 1)) {
+          close();
+        }
+        group.add(piece);
+        if (piece.end.isAfter(end)) end = piece.end;
+      }
+      close();
+    }
+    return sessions..sort((a, b) => a.start.compareTo(b.start));
+  }
+
+  /// Marks [source] from [start] to [end] on this device as study, within
+  /// today and up to now, and never over the running period. Returns
+  /// whether anything was marked.
+  Future<bool> markStudy(String source, DateTime start, DateTime end) async {
+    if (!_countedByStudySwitch(source)) return false;
+    final at = now;
+    final (dayStart, dayEnd) = _utcDay(at);
+    final from = start.isBefore(dayStart) ? dayStart : start.toUtc();
+    var until = end.isAfter(at) ? at : end.toUtc();
+    if (until.isAfter(dayEnd)) until = dayEnd;
+    final active = studying;
+    if (active != null &&
+        matchesSource(active.source, source) &&
+        until.isAfter(active.start)) {
+      until = active.start;
+    }
+    if (!until.isAfter(from)) return false;
+    await store.putStudyPeriods([
+      StudyPeriod(
+        id: _uuid.v4(),
+        deviceId: deviceId,
+        source: source,
+        start: from,
+        end: until,
+      ),
+    ]);
+    await _studyPeriodsChanged();
+    return true;
+  }
+
+  /// Removes this device's ended study periods of today among [ids], here
+  /// and, on the next sync, from the account.
+  Future<void> undoStudy(Iterable<String> ids) async {
+    final dayStart = accountDay(now, location).$1;
+    final wanted = ids.toSet();
+    final mine = {
+      for (final p in studyPeriods)
+        if (p.deviceId == deviceId &&
+            wanted.contains(p.id) &&
+            p.end.isAfter(dayStart))
+          p.id,
+    };
+    if (mine.isEmpty) return;
+    await store.deleteStudyPeriods(mine);
+    await _studyPeriodsChanged();
+  }
+
+  Future<void> _studyPeriodsChanged() async {
+    studyPeriods = await store.studyPeriods();
+    onSharedChange?.call();
+    _studyChanged();
+    requestForegroundCheck();
   }
 
   Future<void> _savePasses() async {
@@ -2099,12 +2269,7 @@ class AppController extends ChangeNotifier {
                 (_addressBar?.source == front.source
                     ? 'web:${_addressBar!.host}'
                     : null);
-            await _observeStudy(
-              [?site, front.source],
-              siteUnknown:
-                  site == null &&
-                  serviceFor(front.source)?.category == 'Whole browser',
-            );
+            await _observeStudy([?site, front.source]);
           } else {
             await _observeStudy(null);
           }

@@ -239,6 +239,7 @@ class CloudSync extends ChangeNotifier {
       // Passes go up before the usage they cover, and are read after the usage
       // here, so a device that sees that usage has its pass in the same sync.
       await _uploadPasses(user.id);
+      await _removeStudy(user.id);
       await _uploadStudy(user.id);
       for (var start = 0; start < pending.length; start += 100) {
         _checkActive(user.id);
@@ -451,7 +452,26 @@ class CloudSync extends ChangeNotifier {
     }
   }
 
+  /// Periods undone here leave the account; other devices drop them when
+  /// their next download no longer finds them.
+  Future<void> _removeStudy(String owner) async {
+    final removed = (await store.removedStudyPeriods()).toList();
+    for (var start = 0; start < removed.length; start += 100) {
+      _checkActive(owner);
+      final batch = removed.skip(start).take(100).toList();
+      await client
+          .from('study_periods')
+          .delete()
+          .eq('user_id', owner)
+          .inFilter('id', batch)
+          .timeout(_requestTimeout);
+      _checkActive(owner);
+      await store.confirmStudyRemoved(batch);
+    }
+  }
+
   Future<void> _downloadStudy(String owner, DateTime since) async {
+    final remote = <String>{};
     for (var offset = 0; ; offset += 500) {
       _checkActive(owner);
       final rows = await client
@@ -463,12 +483,12 @@ class CloudSync extends ChangeNotifier {
           .range(offset, offset + 499)
           .timeout(_requestTimeout);
       _checkActive(owner);
-      await store.putStudyPeriods(
-        rows.map(StudyPeriod.fromJson),
-        pending: false,
-      );
+      final periods = rows.map(StudyPeriod.fromJson).toList();
+      remote.addAll(periods.map((p) => p.id));
+      await store.putStudyPeriods(periods, pending: false);
       if (rows.length < 500) break;
     }
+    await store.keepRemoteStudyPeriods(remote, since);
   }
 
   Future<void> _synchronizeShared(String owner, String deviceId) async {

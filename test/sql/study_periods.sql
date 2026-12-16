@@ -1,12 +1,16 @@
 -- Source: time marked as study counts against neither earned minutes nor
 -- daily limits on any of the account's devices, so each ended period's app or
--- site, device, start and end must reach the others, and no one else.
+-- site, device, start and end must reach the others, and no one else. Undo
+-- removes a period, from a device still in the account.
 do $$ begin
   if has_table_privilege('anon','public.study_periods','SELECT')
      or has_table_privilege('anon','public.study_periods','INSERT')
-     or has_table_privilege('authenticated','public.study_periods','UPDATE')
-     or has_table_privilege('authenticated','public.study_periods','DELETE') then
-    raise exception 'Study periods have more access than adding and reading';
+     or has_table_privilege('anon','public.study_periods','DELETE')
+     or has_table_privilege('authenticated','public.study_periods','UPDATE') then
+    raise exception 'Study periods have more access than adding, reading and removing';
+  end if;
+  if not has_table_privilege('authenticated','public.study_periods','DELETE') then
+    raise exception 'Study periods cannot be removed';
   end if;
 end $$;
 begin;
@@ -53,24 +57,52 @@ begin
     update public.study_periods set ended_at='2026-12-17T23:00:00Z' where id='s1';
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'A study period was changed'; end if;
-  denied := false;
-  begin
-    delete from public.study_periods where id='s1';
-  exception when insufficient_privilege then denied := true; end;
-  if not denied then raise exception 'A study period was deleted'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
 do $$
 declare denied boolean := false;
 begin
   if exists(select 1 from public.study_periods) then raise exception 'Another account read a study period'; end if;
+  delete from public.study_periods where id='s1';
+  delete from public.study_periods where user_id='11111111-1111-4111-8111-111111111111';
   begin
     insert into public.study_periods(user_id,id,device_id,source,started_at,ended_at)
       values('11111111-1111-4111-8111-111111111111','forged','phone','web:example.com','2026-12-17T12:00:00Z','2026-12-17T12:05:00Z');
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'Another account added a study period'; end if;
 end $$;
+reset role;
+do $$ begin
+  if (select count(*) from public.study_periods) <> 2 then raise exception 'Another account removed a study period'; end if;
+end $$;
+set role anon;
+do $$
+declare denied boolean := false;
+begin
+  begin
+    delete from public.study_periods where id='s1';
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'Anonymous access removed a study period'; end if;
+end $$;
+set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+-- The app's undo: the owner removes a period of their own device.
+delete from public.study_periods where user_id=auth.uid() and id in ('s2');
+do $$ begin
+  if exists(select 1 from public.study_periods where id='s2') then raise exception 'The owner could not remove a study period'; end if;
+  if not exists(select 1 from public.study_periods where id='s1') then raise exception 'Undo removed another study period'; end if;
+end $$;
+-- A device removed from the account removes nothing.
+reset role;
+update public.devices set revoked_at=now() where id='phone';
+set role authenticated;
+delete from public.study_periods where user_id=auth.uid() and id='s1';
+reset role;
+do $$ begin
+  if not exists(select 1 from public.study_periods where id='s1') then raise exception 'A removed device removed a study period'; end if;
+end $$;
+update public.devices set revoked_at=null where id='phone';
+set role authenticated;
 select public.delete_account();
 reset role;
 do $$ begin
