@@ -69,4 +69,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Games'), findsWidgets);
   });
+
+  testWidgets('the phone app is visible only while in front', (tester) async {
+    final visibility = AppVisibility();
+    addTearDown(visibility.dispose);
+    expect(visibility.value, isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    expect(visibility.value, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(visibility.value, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    expect(visibility.value, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(visibility.value, isTrue);
+  });
 }
