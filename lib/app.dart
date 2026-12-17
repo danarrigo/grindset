@@ -603,11 +603,11 @@ class _HomeState extends State<_Home> {
   }
 
   Future<void> _endSession(BuildContext dialogContext) async {
-    if (c.strictLock != null && c.session!.focusing(c.now)) {
+    if (c.strictLock != null && c.focusing) {
       return _run(c.endSession);
     }
     // The pause asks for a reason instead of a plain confirmation.
-    if (c.needsUnlockPause && c.session!.focusing(c.now)) {
+    if (c.needsUnlockPause && c.focusing) {
       if (await _passUnlockPause(
         'end this focus session early',
         action: 'End session',
@@ -982,15 +982,24 @@ class _HomeState extends State<_Home> {
     final active = c.session;
     final now = c.now;
     final running = active?.running(now) ?? false;
+    final paused = c.pausedFocus != null && !running;
+    // A session resumed after a pause is saved in parts.
+    Duration before(String rootId, String? except) => c.history
+        .where((s) => s.rootId == rootId && s.id != except)
+        .fold(Duration.zero, (sum, s) => sum + s.end.difference(s.start));
     final completed =
-        active != null && !now.isBefore(active.end) && !_configuringNext;
+        active != null &&
+        !now.isBefore(active.end) &&
+        !_configuringNext &&
+        !paused;
     // After a finished focus, offer a break; after a break, offer focus. One
     // tap, never started automatically. A session ended early was stopped,
     // not finished (it is shorter than the length it started with), so the
     // same phase is offered again. Offered once, so the menu can change it.
     final finished =
         completed &&
-        active.end.difference(active.start) >=
+        before(active.rootId, active.id) +
+                active.end.difference(active.start) >=
             Duration(minutes: c.preferredMinutes(active.phase));
     if (completed && _offeredAfter != active.id) {
       _offeredAfter = active.id;
@@ -999,7 +1008,11 @@ class _HomeState extends State<_Home> {
           : SessionPhase.focus;
       _minutes = c.preferredMinutes(_phase);
     }
-    final phase = running ? active!.phase : _phase;
+    final phase = running
+        ? active!.phase
+        : paused
+        ? SessionPhase.focus
+        : _phase;
     final setup = setupSteps(c);
     final setupDone = setup.where((s) => s.done).length;
     final nearLimits = c.nearLimits;
@@ -1061,12 +1074,11 @@ class _HomeState extends State<_Home> {
     String at(DateTime time) =>
         TimeOfDay.fromDateTime(tz.TZDateTime.from(time, c.location))
             .format(context);
-    double part(DateTime from, DateTime until) {
-      final total = until.difference(from).inMicroseconds;
-      return total <= 0
-          ? 1.0
-          : (now.difference(from).inMicroseconds / total).clamp(0.0, 1.0);
+    double share(Duration done, Duration left) {
+      final total = (done + left).inMicroseconds;
+      return total <= 0 ? 1.0 : (done.inMicroseconds / total).clamp(0.0, 1.0);
     }
+
     final shut = shutWhileFocusing(c);
     final dayStart = accountDay(now, c.location).$1;
     final sessionsToday = c.history
@@ -1076,32 +1088,51 @@ class _HomeState extends State<_Home> {
               s.start.isBefore(now) &&
               !s.start.isBefore(dayStart),
         )
+        .map((s) => s.rootId)
+        .toSet()
         .length;
     final focused = c.focusedToday;
     return FocusScreen(
       showBrand: !_desktopLayout,
       menuButtonKey: _focusMenuKey,
-      remaining: completed
+      remaining: paused
+          ? c.pausedFocus!.left
+          : completed
           ? Duration(minutes: _minutes)
           : running
           ? active!.remaining(now)
           : Duration(minutes: _minutes),
-      running: running,
-      actionLabel: running
+      running: running || paused,
+      paused: paused,
+      onPause: _busy || !running || phase != SessionPhase.focus
+          ? null
+          : () => _run(c.pauseSession),
+      onResume: _busy || !paused ? null : () => _run(c.resumeSession),
+      actionLabel: running || paused
           ? phase == SessionPhase.rest
                 ? 'End break'
                 : 'End session'
           : phase == SessionPhase.focus
           ? 'Lock in'
           : 'Start break',
-      minutes: running ? null : _minutes,
+      minutes: running || paused ? null : _minutes,
       durations: phase == SessionPhase.focus
           ? const [15, 25, 50, 90]
           : const [5, 10, 15, 30],
-      onDuration: running ? null : _chooseDuration,
-      progress: running
+      onDuration: running || paused ? null : _chooseDuration,
+      progress: paused
           ? FocusProgress(
-              part: part(active!.start, active.end),
+              part: share(before(c.pausedFocus!.id, null), c.pausedFocus!.left),
+              label: 'Focus paused',
+              detail: shut.isEmpty ? '' : 'apps stay shut',
+            )
+          : running
+          ? FocusProgress(
+              part: share(
+                before(active!.rootId, active.id) +
+                    now.difference(active.start),
+                active.remaining(now),
+              ),
               label: phase == SessionPhase.rest ? 'Break' : 'Focus session',
               detail: 'ends ${at(active.end)}',
             )
@@ -1127,7 +1158,9 @@ class _HomeState extends State<_Home> {
               controller: c,
               items: shut,
               locked:
-                  hoursEnd != null || (running && phase == SessionPhase.focus),
+                  hoursEnd != null ||
+                  paused ||
+                  (running && phase == SessionPhase.focus),
             ),
       today: focused == Duration.zero
           ? 'No focus yet'
@@ -1152,10 +1185,12 @@ class _HomeState extends State<_Home> {
           ? null
           : 'Finish setup · $setupDone of ${setup.length} done',
       onSetup: () => setState(() => _page = 4),
-      onMenu: _busy ? null : () => _focusMenu(context, running: running),
+      onMenu: _busy
+          ? null
+          : () => _focusMenu(context, running: running || paused),
       onAction: _busy
           ? null
-          : running
+          : running || paused
           ? () => _endSession(context)
           : phase == SessionPhase.focus
           ? _beginBreathing

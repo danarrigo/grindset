@@ -1,0 +1,161 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/ui/focus_screen.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
+
+void main() {
+  setUpAll(tzdata.initializeTimeZones);
+  var now = DateTime.utc(2026, 11, 10, 10);
+  late LocalStore store;
+  late AppController controller;
+  const game = 'web:game.test';
+
+  setUp(() async {
+    now = DateTime.utc(2026, 11, 10, 10);
+    store = LocalStore.memory();
+    controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: [game]),
+    );
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+  });
+  tearDown(() async {
+    controller.dispose();
+    await store.close();
+  });
+
+  test(
+    'a paused session keeps blocking and resumes with the time left',
+    () async {
+      now = now.add(const Duration(minutes: 10));
+      await controller.pauseSession();
+      expect(controller.pausedFocus!.left, const Duration(minutes: 15));
+      expect(controller.session!.running(now), isFalse);
+      expect(controller.focusing, isTrue);
+      expect(
+        controller.restrictionForSource(game),
+        'Focus session in progress',
+      );
+      expect(controller.blockingNow, 'during your focus session');
+
+      // Paused time is not focus time.
+      now = now.add(const Duration(minutes: 30));
+      expect(controller.focusedToday, const Duration(minutes: 10));
+      expect(controller.pausedFocus!.left, const Duration(minutes: 15));
+
+      await controller.resumeSession();
+      expect(controller.pausedFocus, isNull);
+      expect(controller.session!.remaining(now), const Duration(minutes: 15));
+      expect(controller.history.map((s) => s.rootId).toSet(), hasLength(1));
+      expect(controller.history, hasLength(2));
+
+      now = now.add(const Duration(minutes: 15));
+      expect(controller.focusing, isFalse);
+      expect(controller.restrictionForSource(game), isNull);
+      expect(controller.focusedToday, const Duration(minutes: 25));
+    },
+  );
+
+  test('ending a paused session stops blocking', () async {
+    now = now.add(const Duration(minutes: 5));
+    await controller.pauseSession();
+    await controller.endSession();
+    expect(controller.pausedFocus, isNull);
+    expect(controller.focusing, isFalse);
+    expect(controller.restrictionForSource(game), isNull);
+  });
+
+  test('strict mode allows a pause but not ending it', () async {
+    await controller.setStrictMode(true);
+    now = now.add(const Duration(minutes: 5));
+    await controller.pauseSession();
+    expect(controller.strictLock, 'during your focus session');
+    await expectLater(
+      controller.endSession(),
+      throwsA(isA<StrictModeLocked>()),
+    );
+    expect(controller.pausedFocus, isNotNull);
+  });
+
+  test(
+    'a new session waits until the paused one is resumed or ended',
+    () async {
+      now = now.add(const Duration(minutes: 5));
+      await controller.pauseSession();
+      await expectLater(
+        controller.startSession(const Duration(minutes: 5), SessionPhase.rest),
+        throwsStateError,
+      );
+    },
+  );
+
+  test('a pause survives a restart', () async {
+    now = now.add(const Duration(minutes: 5));
+    await controller.pauseSession();
+    controller.dispose();
+    controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    expect(controller.pausedFocus!.left, const Duration(minutes: 20));
+    expect(controller.restrictionForSource(game), 'Focus session in progress');
+  });
+
+  testWidgets('the Focus page offers Pause while running and Resume paused', (
+    tester,
+  ) async {
+    var paused = 0, resumed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FocusScreen(
+            remaining: const Duration(minutes: 10),
+            running: true,
+            actionLabel: 'End session',
+            onAction: () {},
+            onMenu: () {},
+            onPause: () => paused++,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Resume'), findsNothing);
+    await tester.tap(find.text('Pause'));
+    expect(paused, 1);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FocusScreen(
+            remaining: const Duration(minutes: 10),
+            running: true,
+            paused: true,
+            actionLabel: 'End session',
+            onAction: () {},
+            onMenu: () {},
+            onResume: () => resumed++,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Pause'), findsNothing);
+    expect(find.text('End session'), findsOneWidget);
+    await tester.tap(find.text('Resume'));
+    expect(resumed, 1);
+  });
+}

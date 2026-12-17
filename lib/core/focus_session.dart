@@ -24,6 +24,10 @@ class FocusSession {
   bool running(DateTime now) => !now.isBefore(start) && now.isBefore(end);
   bool focusing(DateTime now) => phase == SessionPhase.focus && running(now);
 
+  /// A session resumed after a pause is saved in parts; they all share the
+  /// first part's id, before any '+'.
+  String get rootId => id.split('+').first;
+
   FocusSession finish(DateTime now) => FocusSession(
     id: id,
     phase: phase,
@@ -45,5 +49,30 @@ class FocusSession {
     start: DateTime.parse(json['started_at'] as String),
     end: DateTime.parse(json['ended_at'] as String),
     label: json['label'] as String,
+  );
+}
+
+/// A focus session paused on this device: what is left of it to resume.
+class PausedFocus {
+  const PausedFocus({
+    required this.id,
+    required this.label,
+    required this.left,
+  });
+
+  /// The [FocusSession.rootId] of the parts saved so far.
+  final String id;
+  final String label;
+  final Duration left;
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'label': label,
+    'left_ms': left.inMilliseconds,
+  };
+  factory PausedFocus.fromJson(Map<String, dynamic> json) => PausedFocus(
+    id: json['id'] as String,
+    label: json['label'] as String,
+    left: Duration(milliseconds: json['left_ms'] as int),
   );
 }
