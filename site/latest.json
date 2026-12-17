@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.7.4",
-  "notes": "You can now pause a focus session. Your apps stay shut until you resume, and Grindset reminds you after 10 minutes paused."
+  "version": "1.7.5",
+  "notes": "Your sign-in is now stored in secure system storage, and Grindset starts even if a saved setting is unreadable."
 }
