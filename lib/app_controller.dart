@@ -493,7 +493,7 @@ class AppController extends ChangeNotifier {
     final at = now;
     final study = _studyTime;
     if (cached != null &&
-        cached.at == at &&
+        _sameSecond(cached.at, at) &&
         identical(cached.rules, rules) &&
         identical(cached.usage, usage) &&
         identical(cached.history, history) &&
@@ -578,7 +578,7 @@ class AppController extends ChangeNotifier {
     final active = studying;
     final cached = _studyTimeCache;
     if (cached != null &&
-        cached.at == at &&
+        _sameSecond(cached.at, at) &&
         identical(cached.periods, studyPeriods) &&
         cached.active == active) {
       return cached.value;
@@ -1244,6 +1244,29 @@ class AppController extends ChangeNotifier {
   DateTime? _previousObservation;
   ({String id, String source, DateTime start})? _openInterval;
   DateTime get now => _clock().toUtc();
+
+  /// What startup had to set aside because it could not be read.
+  final List<String> startupNotices = [];
+
+  static bool _knownZone(String name) {
+    try {
+      tz.getLocation(name);
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  T? _readSaved<T>(String what, T Function() read) {
+    try {
+      return read();
+    } on Object {
+      startupNotices.add('$what could not be read and was left out.');
+      return null;
+    }
+  }
+  static bool _sameSecond(DateTime a, DateTime b) =>
+      a.millisecondsSinceEpoch ~/ 1000 == b.millisecondsSinceEpoch ~/ 1000;
   String deviceId = '';
   String timezone = 'UTC';
   tz.Location get location => tz.getLocation(timezone);
@@ -1367,10 +1390,18 @@ class AppController extends ChangeNotifier {
   }) async {
     deviceId = await store.setting('device_id') ?? _uuid.v4();
     await store.saveSetting('device_id', deviceId);
+    startupNotices.clear();
     timezone = await store.setting('timezone') ?? initialTimezone;
-    tz.getLocation(
-      timezone,
-    ); // Invalid persisted zones must not silently reset days.
+    try {
+      tz.getLocation(timezone);
+    } on Object {
+      final unknown = timezone;
+      timezone = _knownZone(initialTimezone) ? initialTimezone : 'UTC';
+      startupNotices.add(
+        'The saved timezone "$unknown" is not known, so $timezone is used. '
+        'Check it in Settings.',
+      );
+    }
     await store.saveSetting('timezone', timezone);
     trackingEnabled = await store.setting('tracking_enabled') == 'true';
     _focusMinutes =
@@ -1388,33 +1419,52 @@ class AppController extends ChangeNotifier {
     final profiles = await store.setting('focus_profiles');
     focusProfiles = profiles == null
         ? []
-        : (jsonDecode(profiles) as List)
-              .map(
-                (p) =>
-                    FocusProfile.fromJson(Map<String, dynamic>.from(p as Map)),
-              )
-              .toList();
+        : _readSaved(
+                'Focus profiles',
+                () => (jsonDecode(profiles) as List)
+                    .map(
+                      (p) => FocusProfile.fromJson(
+                        Map<String, dynamic>.from(p as Map),
+                      ),
+                    )
+                    .toList(),
+              ) ??
+              [];
     _appliedProfileId = await store.setting('active_focus_profile') ?? '';
     final active = await store.setting('active_session');
     if (active != null) {
-      session = FocusSession.fromJson(
-        jsonDecode(active) as Map<String, dynamic>,
+      session = _readSaved(
+        'The running focus session',
+        () => FocusSession.fromJson(jsonDecode(active) as Map<String, dynamic>),
       );
     }
     final paused = await store.setting('paused_focus');
     if (paused != null) {
-      pausedFocus = PausedFocus.fromJson(
-        jsonDecode(paused) as Map<String, dynamic>,
+      pausedFocus = _readSaved(
+        'The paused focus session',
+        () => PausedFocus.fromJson(jsonDecode(paused) as Map<String, dynamic>),
       );
     }
     final rows = await store.customSelect('SELECT value FROM sessions').get();
-    history = rows
-        .map(
-          (r) => FocusSession.fromJson(
-            jsonDecode(r.read<String>('value')) as Map<String, dynamic>,
-          ),
-        )
-        .toList();
+    var skippedSessions = 0;
+    history = [
+      for (final r in rows)
+        ?() {
+          try {
+            return FocusSession.fromJson(
+              jsonDecode(r.read<String>('value')) as Map<String, dynamic>,
+            );
+          } on Object {
+            skippedSessions++;
+            return null;
+          }
+        }(),
+    ];
+    if (skippedSessions > 0) {
+      startupNotices.add(
+        '$skippedSessions saved focus sessions could not be read and were left out.',
+      );
+    }
     themeMode =
         ThemeMode.values.asNameMap()[await store.setting('theme')] ??
         ThemeMode.system;
@@ -1471,7 +1521,11 @@ class AppController extends ChangeNotifier {
     _budgetWarningDay = await store.setting('budget_warning_day') ?? '';
     final warned = await store.setting('budget_warning_rules');
     if (warned != null) {
-      _budgetWarnedRules.addAll((jsonDecode(warned) as List).cast<String>());
+      try {
+        _budgetWarnedRules.addAll((jsonDecode(warned) as List).cast<String>());
+      } on Object {
+        _budgetWarnedRules.clear();
+      }
     }
     completionAlertsEnabled =
         await store.setting('completion_alerts_enabled') == 'true';

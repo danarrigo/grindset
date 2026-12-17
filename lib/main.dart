@@ -16,6 +16,7 @@ import 'app_controller.dart';
 import 'core/activity.dart';
 import 'data/cloud_sync.dart';
 import 'data/device_auth_storage.dart';
+import 'data/secure_auth_storage.dart';
 import 'data/device_data.dart';
 import 'data/legacy_names.dart';
 import 'data/local_store.dart';
@@ -68,14 +69,20 @@ Future<void> main(List<String> args) async {
     const key = String.fromEnvironment('SUPABASE_PUBLISHABLE_KEY');
     CloudSync? cloud;
     DeviceAuthStorage? authStorage;
-    String? startupWarning;
+    String? startupWarning = controller.startupNotices.isEmpty
+        ? null
+        : controller.startupNotices.join(' ');
     // Isolated native acceptance must not reuse a real account's auth storage.
     if (!args.contains('--local-only') && url.isNotEmpty && key.isNotEmpty) {
       try {
+        final sessionKey =
+            'sb-${Uri.parse(url).host.split('.').first}-auth-token';
         final storage = DeviceAuthStorage(
-          SharedPreferencesLocalStorage(
-            persistSessionKey:
-                'sb-${Uri.parse(url).host.split('.').first}-auth-token',
+          SecureAuthStorage(
+            key: sessionKey,
+            legacy: SharedPreferencesLocalStorage(
+              persistSessionKey: sessionKey,
+            ),
           ),
         );
         await Supabase.initialize(
@@ -94,8 +101,10 @@ Future<void> main(List<String> args) async {
         controller.onSharedChange = cloud.requestSync;
         controller.askAi = cloud.checkUnlock;
       } catch (error) {
-        startupWarning =
-            'Cloud setup failed; local mode remains available. $error';
+        startupWarning = [
+          ?startupWarning,
+          'Cloud setup failed; local mode remains available. $error',
+        ].join(' ');
       }
     }
     DesktopLifecycle? desktop;
@@ -171,8 +180,10 @@ Future<void> main(List<String> args) async {
         await bridge.start();
         controller.browserBridge = bridge;
       } catch (error) {
-        startupWarning =
-            'The browser extension bridge could not start. App tracking still works: $error';
+        startupWarning = [
+          ?startupWarning,
+          'The browser extension bridge could not start. App tracking still works: $error',
+        ].join(' ');
       }
       desktop = DesktopLifecycle(
         quit: quit,
@@ -214,8 +225,10 @@ Future<void> main(List<String> args) async {
         });
         controller.requestForegroundCheck();
       } catch (error) {
-        startupWarning =
-            'Tray setup failed. Background operation is not ready: $error';
+        startupWarning = [
+          ?startupWarning,
+          'Tray setup failed. Background operation is not ready: $error',
+        ].join(' ');
         // Do not hide the only window when no usable tray exists.
         await windowManager.setPreventClose(false);
         await windowManager.show();
@@ -284,12 +297,17 @@ Future<void> main(List<String> args) async {
             : null,
         exportData: () => ExportFiles.save(store, exportedAt: controller.now),
         resetDevice: resetDevice,
-        changes: desktop == null
-            ? null
-            : WhileVisible(
-                Listenable.merge([controller, ?cloud]),
-                desktop.visible,
-              ),
+        changes: switch ((desktop, Platform.isAndroid)) {
+          (final desktop?, _) => WhileVisible(
+            Listenable.merge([controller, ?cloud]),
+            desktop.visible,
+          ),
+          (_, true) => WhileVisible(
+            Listenable.merge([controller, ?cloud]),
+            AppVisibility(),
+          ),
+          _ => null,
+        },
       ),
     );
     if (alerts != null && controller.updates != null) {

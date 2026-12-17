@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 /// Passes on [source]'s changes only while [visible] is true, and one change
 /// when it becomes true again if any were held back. A window hidden in the
@@ -33,6 +34,26 @@ class WhileVisible extends ChangeNotifier {
   void dispose() {
     source.removeListener(_changed);
     visible.removeListener(_shown);
+    super.dispose();
+  }
+}
+
+/// True while the app is in front, for the phone to pass to [WhileVisible].
+class AppVisibility extends ValueNotifier<bool> with WidgetsBindingObserver {
+  AppVisibility() : super(true) {
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    value =
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 }
