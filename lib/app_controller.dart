@@ -1644,7 +1644,7 @@ class AppController extends ChangeNotifier {
     final alerts = completionAlerts;
     if (alerts == null) return;
     final key =
-        '$completionAlertsEnabled:${session?.id}:${session?.end.microsecondsSinceEpoch}';
+        '$completionAlertsEnabled:${session?.id}:${session?.end.microsecondsSinceEpoch}:${pausedFocus != null}';
     if (!force && key == _alertKey) return;
     _alertKey = key;
     final generation = ++_alertGeneration;
@@ -1653,6 +1653,7 @@ class AppController extends ChangeNotifier {
       notice = await alerts.synchronize(
         enabled: completionAlertsEnabled,
         session: session,
+        paused: pausedFocus != null && !(session?.running(now) ?? false),
       );
     } catch (error) {
       notice = 'Completion alerts are unavailable: $error';
@@ -1766,6 +1767,7 @@ class AppController extends ChangeNotifier {
       );
       pausedFocus = null;
       _changed();
+      await _updateCompletionAlerts();
       return;
     }
     // An immediate stop must still produce a positive, valid interval.

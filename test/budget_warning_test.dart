@@ -23,6 +23,7 @@ class _Alerts extends CompletionAlerts {
   Future<String?> synchronize({
     required bool enabled,
     FocusSession? session,
+    bool paused = false,
   }) async => null;
   @override
   Future<String?> showBudgetWarnings(
