@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.7.3",
-  "notes": "The limit bar and the near-limit warning no longer count study time, so they match when an app actually blocks."
+  "version": "1.7.4",
+  "notes": "You can now pause a focus session. Your apps stay shut until you resume, and Grindset reminds you after 10 minutes paused."
 }
