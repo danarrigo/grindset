@@ -271,6 +271,35 @@ void main() {
     },
   );
 
+  test('a paused focus session gets a reminder instead of its end', () async {
+    await controller.setCompletionAlertsEnabled(true);
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    now = now.add(const Duration(minutes: 5));
+    await controller.pauseSession();
+    final alarm = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
+    final due = controller.session!.end.add(CompletionAlerts.pauseReminder);
+    expect(alarm.isBefore(due), isFalse);
+    expect(alarm.difference(due), lessThan(const Duration(seconds: 1)));
+    expect(scheduled!['title'], 'Focus is still paused');
+
+    await controller.resumeSession();
+    expect(scheduled!['title'], 'Focus complete');
+    final end = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
+    expect(
+      end.difference(controller.session!.end),
+      lessThan(const Duration(seconds: 1)),
+    );
+
+    now = now.add(const Duration(minutes: 1));
+    await controller.pauseSession();
+    expect(scheduled!['title'], 'Focus is still paused');
+    await controller.endSession();
+    expect(scheduled, isNull);
+  });
+
   test('denied exact alarms use an explicitly delayed fallback', () async {
     exact = false;
     await controller.setCompletionAlertsEnabled(true);

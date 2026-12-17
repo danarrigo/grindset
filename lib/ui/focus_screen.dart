@@ -130,6 +130,9 @@ class FocusScreen extends StatelessWidget {
     this.today,
     this.earned,
     this.onEarned,
+    this.paused = false,
+    this.onPause,
+    this.onResume,
   });
 
   final Duration remaining;
@@ -169,6 +172,12 @@ class FocusScreen extends StatelessWidget {
 
   /// Explains earned time.
   final VoidCallback? onEarned;
+
+  /// A paused focus session shows [onResume] above its action; a running
+  /// one [onPause].
+  final bool paused;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
 
   String get _clock {
     final seconds = (remaining.inMicroseconds / Duration.microsecondsPerSecond)
@@ -370,6 +379,41 @@ class FocusScreen extends StatelessWidget {
                                   palette: p,
                                 ),
                                 const SizedBox(height: 14),
+                              ],
+                              if (showAction && paused && onResume != null) ...[
+                                CupertinoButton(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size.fromHeight(54),
+                                  color: p.clock,
+                                  borderRadius: BorderRadius.circular(12),
+                                  onPressed: onResume,
+                                  child: Text(
+                                    'Resume',
+                                    style: TextStyle(
+                                      color: p.background,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ] else if (showAction &&
+                                  running &&
+                                  onPause != null) ...[
+                                CupertinoButton(
+                                  padding: EdgeInsets.zero,
+                                  minimumSize: const Size.fromHeight(54),
+                                  color: p.chip,
+                                  borderRadius: BorderRadius.circular(12),
+                                  onPressed: onPause,
+                                  child: Text(
+                                    'Pause',
+                                    style: TextStyle(
+                                      color: p.ink,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
                               ],
                               if (showAction)
                                 running

@@ -133,7 +133,7 @@ class AppController extends ChangeNotifier {
   /// Why blocking is in force right now, as in "locked during Focus hours",
   /// or null when nothing blocks. A break does not count.
   String? get blockingNow {
-    if (session?.focusing(now) ?? false) return 'during your focus session';
+    if (focusing) return 'during your focus session';
     if (inFocusHours) return 'during Lock hours';
     for (final rule in rules) {
       final reason = blockingReason(
@@ -290,6 +290,8 @@ class AppController extends ChangeNotifier {
     switch (restrictionForSource(source)) {
       case 'Focus session in progress':
         final current = session!;
+        // Paused, it has no end yet.
+        if (!current.focusing(now)) return null;
         return (
           label: 'Focus session',
           from: current.start,
@@ -1249,6 +1251,13 @@ class AppController extends ChangeNotifier {
   List<ActivityRule> rules = [];
   FocusSession? session;
   List<FocusSession> history = [];
+
+  /// A focus session paused on this device. Its apps stay shut until it is
+  /// resumed or ended.
+  PausedFocus? pausedFocus;
+
+  /// Whether a focus session runs or is paused: either way it blocks.
+  bool get focusing => (session?.focusing(now) ?? false) || pausedFocus != null;
   List<FocusProfile> focusProfiles = [];
   String _appliedProfileId = '';
   bool windowsForegroundEventsActive = false;
@@ -1390,6 +1399,12 @@ class AppController extends ChangeNotifier {
     if (active != null) {
       session = FocusSession.fromJson(
         jsonDecode(active) as Map<String, dynamic>,
+      );
+    }
+    final paused = await store.setting('paused_focus');
+    if (paused != null) {
+      pausedFocus = PausedFocus.fromJson(
+        jsonDecode(paused) as Map<String, dynamic>,
       );
     }
     final rows = await store.customSelect('SELECT value FROM sessions').get();
@@ -1629,7 +1644,7 @@ class AppController extends ChangeNotifier {
     final alerts = completionAlerts;
     if (alerts == null) return;
     final key =
-        '$completionAlertsEnabled:${session?.id}:${session?.end.microsecondsSinceEpoch}';
+        '$completionAlertsEnabled:${session?.id}:${session?.end.microsecondsSinceEpoch}:${pausedFocus != null}';
     if (!force && key == _alertKey) return;
     _alertKey = key;
     final generation = ++_alertGeneration;
@@ -1638,6 +1653,7 @@ class AppController extends ChangeNotifier {
       notice = await alerts.synchronize(
         enabled: completionAlertsEnabled,
         session: session,
+        paused: pausedFocus != null && !(session?.running(now) ?? false),
       );
     } catch (error) {
       notice = 'Completion alerts are unavailable: $error';
@@ -1718,6 +1734,9 @@ class AppController extends ChangeNotifier {
     if (session?.running(now) ?? false) {
       throw StateError('End the active session first.');
     }
+    if (pausedFocus != null) {
+      throw StateError('Resume or end the paused session first.');
+    }
     final started = now;
     final next = FocusSession(
       id: _uuid.v4(),
@@ -1733,24 +1752,81 @@ class AppController extends ChangeNotifier {
 
   Future<void> endSession() async {
     final active = session;
-    if (active == null) return;
-    if (strictMode && active.focusing(now)) {
+    if (active == null && pausedFocus == null) return;
+    if (strictMode && focusing) {
       throw StrictModeLocked(
         'Strict mode: this focus session runs to the end.',
       );
     }
-    if (active.focusing(now) && needsUnlockPause) {
+    if (focusing && needsUnlockPause) {
       throw UnlockPauseNeeded('end this focus session early');
+    }
+    if (active == null || !active.running(now)) {
+      await store.customStatement(
+        "DELETE FROM settings WHERE key='paused_focus'",
+      );
+      pausedFocus = null;
+      _changed();
+      await _updateCompletionAlerts();
+      return;
     }
     // An immediate stop must still produce a positive, valid interval.
     if (!now.isAfter(active.start)) return;
     await _saveSession(active.finish(now));
   }
 
-  Future<void> _saveSession(FocusSession next, {int? presetMinutes}) async {
+  /// Stops the running focus session's clock. What it blocks stays shut, so
+  /// strict mode and the unlock pause allow it.
+  Future<void> pauseSession() async {
+    final active = session;
+    if (active == null || !active.focusing(now)) {
+      throw StateError('No focus session is running.');
+    }
+    if (!now.isAfter(active.start)) return;
+    await _saveSession(
+      active.finish(now),
+      paused: PausedFocus(
+        id: active.rootId,
+        label: active.label,
+        left: active.remaining(now),
+      ),
+    );
+  }
+
+  /// Goes on with the paused focus session, as a new part for the time left.
+  Future<void> resumeSession() async {
+    final paused = pausedFocus;
+    if (paused == null) return;
+    if (session?.running(now) ?? false) {
+      throw StateError('End the active session first.');
+    }
+    final started = now;
+    await _saveSession(
+      FocusSession(
+        id: '${paused.id}+${_uuid.v4()}',
+        phase: SessionPhase.focus,
+        start: started,
+        end: started.add(paused.left),
+        label: paused.label,
+      ),
+    );
+  }
+
+  Future<void> _saveSession(
+    FocusSession next, {
+    int? presetMinutes,
+    PausedFocus? paused,
+  }) async {
     await store.transaction(() async {
       if (presetMinutes != null) {
         await store.saveSetting('preset_${next.phase.name}', '$presetMinutes');
+      }
+      if (paused != null) {
+        await store.saveSetting('paused_focus', jsonEncode(paused.toJson()));
+      } else {
+        await store.customStatement(
+          "DELETE FROM settings WHERE key='paused_focus'",
+        );
       }
       await store.saveSetting('active_session', jsonEncode(next.toJson()));
       await sharedState.queue('focus', 'active', next.toJson());
@@ -1768,6 +1844,7 @@ class AppController extends ChangeNotifier {
       }
     }
     session = next;
+    pausedFocus = paused;
     history = [...history.where((s) => s.id != next.id), next];
     _changed();
     onSharedChange?.call();
@@ -2509,7 +2586,7 @@ class AppController extends ChangeNotifier {
         now: now,
         location: location,
         intervals: usage,
-        focusing: session?.focusing(now) ?? false,
+        focusing: focusing,
         focusHours: inFocusHours,
         study: _studyTime,
       );
@@ -2526,7 +2603,7 @@ class AppController extends ChangeNotifier {
         _gatingRules.any(
           (r) => r.sources.any((c) => matchesSource(c, source)),
         ) &&
-        ((!breaking && (session?.focusing(now) ?? false)) || earnedLeft <= 0)) {
+        ((!breaking && focusing) || earnedLeft <= 0)) {
       return noEarnedTime;
     }
     return reason;

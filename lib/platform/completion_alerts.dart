@@ -249,7 +249,16 @@ class CompletionAlerts {
     );
   }
 
-  Future<String?> synchronize({required bool enabled, FocusSession? session}) {
+  /// How long a focus session stays paused before a reminder.
+  static const pauseReminder = Duration(minutes: 10);
+
+  /// Schedules the alert for [session]'s end or, when it is [paused], a
+  /// reminder [pauseReminder] after the pause began.
+  Future<String?> synchronize({
+    required bool enabled,
+    FocusSession? session,
+    bool paused = false,
+  }) {
     final generation = ++_generation;
     final operation = _tail.then((_) async {
       if (generation != _generation) return null;
@@ -257,11 +266,9 @@ class CompletionAlerts {
       // Both platforms cancel pending schedules, including unpackaged Windows.
       // Windows requires MSIX identity only for removing already-delivered toasts.
       await _plugin.cancel(id: _id);
-      if (!enabled ||
-          session == null ||
-          !session.end.isAfter(_clock().toUtc())) {
-        return null;
-      }
+      if (!enabled || session == null) return null;
+      final due = paused ? session.end.add(pauseReminder) : session.end;
+      if (!due.isAfter(_clock().toUtc())) return null;
       var exact = true;
       if (android) {
         final implementation = _plugin
@@ -276,21 +283,25 @@ class CompletionAlerts {
       // A permission dialog or OS call may have outlived the requested deadline.
       // A shared session's start can be slightly ahead of this device's clock.
       // Its confirmed end still needs an alarm; only expired ends are skipped.
-      if (generation != _generation || !session.end.isAfter(_clock().toUtc())) {
+      if (generation != _generation || !due.isAfter(_clock().toUtc())) {
         return null;
       }
       // The SDK serializes whole seconds. Round up so an alarm cannot claim
       // completion before the timer's real, sub-second deadline.
       final alarmEnd = DateTime.fromMillisecondsSinceEpoch(
-        ((session.end.microsecondsSinceEpoch + 999999) ~/ 1000000) * 1000,
+        ((due.microsecondsSinceEpoch + 999999) ~/ 1000000) * 1000,
         isUtc: true,
       );
       await _plugin.zonedSchedule(
         id: _id,
-        title: session.phase == SessionPhase.focus
+        title: paused
+            ? 'Focus is still paused'
+            : session.phase == SessionPhase.focus
             ? 'Focus complete'
             : 'Break complete',
-        body: 'Open Grindset when you are ready to start the next phase.',
+        body: paused
+            ? 'Your apps stay shut. Open Grindset to resume or end the session.'
+            : 'Open Grindset when you are ready to start the next phase.',
         scheduledDate: tz.TZDateTime.from(alarmEnd, tz.UTC),
         notificationDetails: const NotificationDetails(
           android: AndroidNotificationDetails(
