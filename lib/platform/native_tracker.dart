@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart';
@@ -184,29 +185,36 @@ class NativeTracker {
     final pid = calloc<Uint32>();
     try {
       GetWindowThreadProcessId(window, pid);
-      var targetPid = pid.value;
-      var name = _processExecutableName(targetPid);
+      final name = _processExecutableName(pid.value);
       if (name == null) return null;
+      String? hosted;
       if (name == 'applicationframehost.exe') {
-        final childPid = _uwpChildPid(window, targetPid);
-        if (childPid != 0) {
-          final childName = _processExecutableName(childPid);
-          if (childName != null) {
-            targetPid = childPid;
-            name = childName;
-          }
-        }
+        final childPid = _uwpChildPid(window, pid.value);
+        if (childPid != 0) hosted = _processExecutableName(childPid);
       }
-      if (['lockapp.exe', 'logonui.exe'].contains(name)) return null;
-      // Never read or store window titles or executable paths.
-      return ForegroundApp(
-        'windows:$name',
-        name.replaceFirst(RegExp(r'\.exe$'), ''),
-        processId: targetPid,
-      );
+      return windowsForeground(name, pid.value, hostedName: hosted);
     } finally {
       calloc.free(pid);
     }
+  }
+
+  /// The app in front. A Store app is named after the app inside its frame
+  /// host, but keeps the frame host's pid: that process owns the window that
+  /// is in front, which is what blocking and activity checks compare with.
+  @visibleForTesting
+  static ForegroundApp? windowsForeground(
+    String name,
+    int processId, {
+    String? hostedName,
+  }) {
+    final source = hostedName ?? name;
+    if (['lockapp.exe', 'logonui.exe'].contains(source)) return null;
+    // Never read or store window titles or executable paths.
+    return ForegroundApp(
+      'windows:$source',
+      source.replaceFirst(RegExp(r'\.exe$'), ''),
+      processId: processId,
+    );
   }
 
   /// Closes the current tab of the browser [processId] while it is in front.
