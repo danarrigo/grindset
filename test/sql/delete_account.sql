@@ -7,12 +7,15 @@ end $$;
 begin;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.devices(user_id,id,label,platform) values(auth.uid(),'mine','Mine','Android');
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"22222222-2222-4222-8222-22222222222a"}',false);
 insert into public.devices(user_id,id,label,platform) values(auth.uid(),'theirs','Theirs','Windows');
 select public.apply_shared_changes('theirs','[{"kind":"setting","id":"timezone","mutation_id":"cccccccc-cccc-4ccc-8ccc-ccccccccccc1","base_revision":0,"value":{"timezone":"UTC"}}]');
 select public.delete_account();
 select set_config('request.jwt.claim.sub','',false);
+select set_config('request.jwt.claims','',false);
 do $$ declare denied boolean := false; begin
   begin perform public.delete_account(); exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'Deletion without a signed-in user was allowed'; end if;

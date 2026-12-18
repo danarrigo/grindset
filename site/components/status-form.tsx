@@ -1,19 +1,31 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Result } from "@/lib/supabase";
 
 export function useAction() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
-  async function run(work: () => Promise<Result>, working: string) {
+  const running = useRef(false);
+
+  async function run<T extends Result>(work: () => Promise<T>, working: string): Promise<T | undefined> {
+    if (running.current) return undefined;
+    running.current = true;
     setBusy(true);
     setStatus(working);
-    const result = await work();
-    setStatus(result.message);
-    setDone(result.ok);
-    setBusy(false);
+    try {
+      const result = await work();
+      setStatus(result.message);
+      setDone(result.ok);
+      return result;
+    } catch {
+      setStatus("Something went wrong. Please try again.");
+      return undefined;
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
   }
   return { status, setStatus, busy, done, run };
 }

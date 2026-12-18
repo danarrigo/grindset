@@ -45,9 +45,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "blocked.html",
-        "blocked.js",
-        "styles.css"
+        "blocked.html"
       ],
       "matches": [
         "<all_urls>"
@@ -55,7 +53,7 @@
     }
   ],
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:47831"
+    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://127.0.0.1:47831; frame-ancestors 'none'"
   },
   "browser_specific_settings": {
     "gecko": {

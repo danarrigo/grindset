@@ -155,10 +155,24 @@ class _CloudServer {
         final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
         response = passes.skip(offset).take(limit).toList();
       } else if (path == '/rest/v1/study_periods' && request.method == 'POST') {
-        expect(request.headers.value('prefer'), contains('ignore-duplicates'));
         for (final row in jsonDecode(body) as List) {
-          if (!studies.any((p) => p['id'] == (row as Map)['id'])) {
-            studies.add(Map<String, dynamic>.from(row as Map));
+          final incoming = Map<String, dynamic>.from(row as Map);
+          final existingIndex = studies.indexWhere(
+            (p) => p['id'] == incoming['id'],
+          );
+          if (existingIndex < 0) {
+            studies.add(incoming);
+          } else {
+            final currentEnd = DateTime.parse(
+              studies[existingIndex]['ended_at'] as String,
+            );
+            final nextEnd = DateTime.parse(incoming['ended_at'] as String);
+            if (nextEnd.isAfter(currentEnd)) {
+              studies[existingIndex] = {
+                ...studies[existingIndex],
+                'ended_at': incoming['ended_at'],
+              };
+            }
           }
         }
       } else if (path == '/rest/v1/study_periods' &&
@@ -257,6 +271,7 @@ class _CloudServer {
               ? before!['enabled_at']
               : earnedClock.toIso8601String(),
         };
+        response = [earnedTime];
       } else if (path == '/rest/v1/earned_time') {
         response = [?earnedTime];
       } else if (path == '/functions/v1/unlock-check') {
@@ -1211,10 +1226,7 @@ void main() {
       server.earnedTime,
       containsPair('enabled_at', '2026-11-10T10:01:00.000Z'),
     );
-    // The upload's own sync keeps this device's time; the next takes the
-    // server's.
-    expect(desktop.earnedTimeEnabledAt, clock);
-    await syncDesktop();
+    // The upload's own sync adopts the server's enabled_at immediately.
     expect(desktop.earnedTimeEnabledAt, serverAt);
     // A device joining takes it with the rest of the account's setting.
     await phone.initialize(poll: false);

@@ -2,6 +2,7 @@ package app.grindset
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterShellArgs
@@ -9,7 +10,12 @@ import io.flutter.embedding.engine.FlutterShellArgs
 class MainActivity : FlutterActivity() {
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         TrackingRuntime.attach(this)
-        return TrackingRuntime.engine(context, FlutterShellArgs.fromIntent(intent).toArray())
+        val shellArgs = if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            FlutterShellArgs.fromIntent(intent).toArray()
+        } else {
+            null
+        }
+        return TrackingRuntime.engine(context, shellArgs)
     }
 
     override fun shouldDestroyEngineWithHost(): Boolean = false

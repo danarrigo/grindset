@@ -106,4 +106,26 @@ class AppBlockerTest {
         assertEquals("1 hr 5 min left · ends 9:00", blockDetail(0L, 65 * minute, 0L, "9:00"))
         assertEquals("Under a minute left · ends 9:00", blockDetail(0L, 1_000L, 5_000L, "9:00"))
     }
+
+    @Test
+    fun anOrphanedBlockEndsWhenItWasLastSeen() {
+        val raw = AppBlocker.activeBlockValue("com.example.video", 1_000L, 31_000L)
+        assertEquals(Triple("com.example.video", 1_000L, 31_000L), AppBlocker.orphanedPeriod(raw, 14_400_000L))
+        assertEquals(Triple("com.example.video", 1_000L, 20_000L), AppBlocker.orphanedPeriod(raw, 20_000L))
+    }
+
+    @Test
+    fun anOldOrphanedBlockCountsForOneRefreshAtMost() {
+        val end = 1_000L + AppBlocker.ACTIVE_BLOCK_REFRESH_MS
+        assertEquals(Triple("com.example.video", 1_000L, end), AppBlocker.orphanedPeriod("com.example.video,1000", 14_400_000L))
+    }
+
+    @Test
+    fun damagedOrphanedBlocksAreDropped() {
+        assertNull(AppBlocker.orphanedPeriod("com.example.video", 5_000L))
+        assertNull(AppBlocker.orphanedPeriod(",1000,2000", 5_000L))
+        assertNull(AppBlocker.orphanedPeriod("com.example.video,abc,2000", 5_000L))
+        assertNull(AppBlocker.orphanedPeriod("com.example.video,2000,1000", 5_000L))
+        assertNull(AppBlocker.orphanedPeriod("com.example.video,0,1000", 5_000L))
+    }
 }

@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { ConfirmationStatus } from "@/app/confirmed/status";
 import { confirmationState } from "@/lib/confirmation";
@@ -23,10 +24,14 @@ test("URL input is never reflected in the page text", () => {
   expect(JSON.stringify(state)).not.toContain("secret-marker");
 });
 
-test("the page removes both query and fragment, then shows the result", async () => {
+test("the page removes both query and fragment and keeps state under StrictMode", async () => {
   window.history.replaceState(null, "", "/confirmed/?code=not-a-real-code#access_token=not-a-real-token");
   const replace = vi.spyOn(window.history, "replaceState");
-  render(<ConfirmationStatus />);
+  render(
+    <StrictMode>
+      <ConfirmationStatus />
+    </StrictMode>,
+  );
   expect(await screen.findByText("Email confirmed")).toBeTruthy();
   expect(replace).toHaveBeenCalledWith(null, "", "/confirmed/");
   expect(window.location.href).not.toContain("not-a-real");

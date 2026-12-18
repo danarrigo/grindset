@@ -4,11 +4,12 @@
 set -euo pipefail
 
 repository="${RELEASES_REPOSITORY:-danarrigo/grindset-releases}"
-version=$(sed -n 's/^version: *\([0-9][0-9.]*\).*/\1/p' pubspec.yaml)
-if [ -z "$version" ]; then
-  echo '::error::Could not read the version from pubspec.yaml.'
+mapfile -t version_lines < <(tr -d '\r' < pubspec.yaml | grep '^version:' || true)
+if [ "${#version_lines[@]}" -ne 1 ] || [[ ! "${version_lines[0]}" =~ ^version:\ *([0-9]+\.[0-9]+\.[0-9]+)(\+[0-9]+)?$ ]]; then
+  echo '::error::Could not read a valid version from pubspec.yaml.'
   exit 1
 fi
+version="${BASH_REMATCH[1]}"
 
 release=false
 if [ "${GITHUB_EVENT_NAME:-}" = push ] && [ "${GITHUB_REF:-}" = refs/heads/main ]; then

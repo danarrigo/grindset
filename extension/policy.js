@@ -27,22 +27,25 @@ export function restrictionForHost(config, value, now = Date.now()) {
   return (config.blocked ?? []).find(entry => matches(entry.domain)) ?? null;
 }
 
-export function buildRules(config, blockedPage, now = Date.now()) {
+export const MAX_DYNAMIC_RULES = 1000;
+
+export function buildRules(config, blockedPage, now = Date.now(), maxRules = MAX_DYNAMIC_RULES) {
   if (!config.enabled) return [];
+  const limit = Number.isInteger(maxRules) && maxRules >= 0 ? maxRules : MAX_DYNAMIC_RULES;
   const passes = activePasses(config, now);
   const blocked = [...new Set((config.blocked ?? []).map(entry => websiteHost(entry.domain)).filter(Boolean))].sort();
   let id = 1;
   const rules = [];
   for (const domain of blocked) {
+    if (rules.length >= limit) break;
     if (passes.some(pass => domain === pass || domain.endsWith(`.${pass}`))) continue;
     const excluded = passes.filter(pass => pass.endsWith(`.${domain}`));
     const condition = {
       regexFilter: "^https?://.*$",
       requestDomains: [domain],
       ...(excluded.length ? {excludedRequestDomains: excluded} : {}),
-      resourceTypes: ["main_frame"],
+      resourceTypes: ["main_frame", "sub_frame"],
     };
-    // The blocked page keeps the address, to go back to if an AI allows a few minutes.
     rules.push({id: id++, priority: 1, action: {type: "redirect", redirect: {regexSubstitution: `${blockedPage}#${encodeURIComponent(domain)}|\\0`}}, condition});
   }
   return rules;

@@ -857,6 +857,27 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     logo: 'zen-browser.app',
   ),
   const CatalogService(
+    'LibreWolf',
+    _browser,
+    {'windows:librewolf.exe'},
+    aliases: ['browser'],
+    logo: 'librewolf.net',
+  ),
+  const CatalogService(
+    'Floorp',
+    _browser,
+    {'windows:floorp.exe'},
+    aliases: ['browser'],
+    logo: 'floorp.app',
+  ),
+  const CatalogService(
+    'Waterfox',
+    _browser,
+    {'windows:waterfox.exe'},
+    aliases: ['browser'],
+    logo: 'waterfox.net',
+  ),
+  const CatalogService(
     'Brave',
     _browser,
     {'android:com.brave.browser', 'windows:brave.exe'},

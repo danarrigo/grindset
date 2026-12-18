@@ -1086,7 +1086,7 @@ class _HomeState extends State<_Home> {
           (s) =>
               s.phase == SessionPhase.focus &&
               s.start.isBefore(now) &&
-              !s.start.isBefore(dayStart),
+              s.end.isAfter(dayStart),
         )
         .map((s) => s.rootId)
         .toSet()

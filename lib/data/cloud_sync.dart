@@ -348,17 +348,20 @@ class CloudSync extends ChangeNotifier {
     final pending = await store.setting('earned_time_pending') == 'true';
     final local = await store.setting('earned_time');
     final upload = pending && local != null && (joined || rows.isEmpty);
+    Map<String, dynamic>? confirmed = rows.firstOrNull;
     if (upload) {
       final value = decodeEarnedTime(local);
-      await client
+      final saved = await client
           .from('earned_time')
           .upsert({
             'user_id': owner,
             'enabled': value.enabled,
             'focus_minutes': value.focusMinutes,
           }, onConflict: 'user_id')
+          .select()
           .timeout(_requestTimeout);
       _checkActive(owner);
+      if (saved.isNotEmpty) confirmed = saved.first;
     }
     // A change made here meanwhile stays pending for the next sync.
     await store.transaction(() async {
@@ -368,9 +371,11 @@ class CloudSync extends ChangeNotifier {
         }
         return;
       }
-      final row = rows.firstOrNull;
-      if (!upload && row?['enabled'] is bool && row?['focus_minutes'] is int) {
-        final enabledAt = row!['enabled_at'];
+      final row = confirmed;
+      if (row != null &&
+          row['enabled'] is bool &&
+          row['focus_minutes'] is int) {
+        final enabledAt = row['enabled_at'];
         await store.saveSetting(
           'earned_time',
           encodeEarnedTime((
@@ -428,7 +433,6 @@ class CloudSync extends ChangeNotifier {
     }
   }
 
-  /// Ended study periods only: the active one stays on this device.
   Future<void> _uploadStudy(String owner) async {
     final pending = <StudyPeriod>[];
     final local = <StudyPeriod>[];
@@ -444,7 +448,6 @@ class CloudSync extends ChangeNotifier {
           .upsert(
             batch.map((p) => {...p.toJson(), 'user_id': owner}).toList(),
             onConflict: 'user_id,id',
-            ignoreDuplicates: true,
           )
           .timeout(_requestTimeout);
       _checkActive(owner);

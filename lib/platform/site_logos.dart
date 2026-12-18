@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import '../core/activity.dart';
+
 /// Website logos, fetched once from the site itself and kept on disk.
 ///
 /// Requests go only to the site being shown (its home page and icon files),
@@ -35,8 +37,86 @@ class SiteLogos {
         });
   }
 
+  static bool _isPublicHost(String host) {
+    final normalized = websiteHost(host);
+    if (normalized == null || !normalized.contains('.')) return false;
+    if (normalized == 'localhost' ||
+        normalized.endsWith('.localhost') ||
+        normalized.endsWith('.local') ||
+        normalized.endsWith('.internal') ||
+        normalized.endsWith('.lan') ||
+        normalized.endsWith('.home.arpa')) {
+      return false;
+    }
+    if (InternetAddress.tryParse(normalized) != null) return false;
+    return true;
+  }
+
+  static bool _isPublicAddress(InternetAddress address) {
+    if (address.isLoopback || address.isLinkLocal || address.isMulticast) {
+      return false;
+    }
+    final raw = address.rawAddress;
+    if (address.type == InternetAddressType.IPv4 && raw.length == 4) {
+      final a = raw[0];
+      final b = raw[1];
+      if (a == 0 ||
+          a == 10 ||
+          a == 127 ||
+          (a == 100 && b >= 64 && b <= 127) ||
+          (a == 169 && b == 254) ||
+          (a == 172 && b >= 16 && b <= 31) ||
+          (a == 192 && b == 168) ||
+          (a == 198 && (b == 18 || b == 19)) ||
+          a >= 224) {
+        return false;
+      }
+      return true;
+    }
+    if (address.type == InternetAddressType.IPv6 && raw.length == 16) {
+      final allZero = raw.every((byte) => byte == 0);
+      if (allZero) return false;
+      // Unique local (fc00::/7), link-local (fe80::/10), IPv4-mapped (::ffff:0:0/96)
+      if ((raw[0] & 0xfe) == 0xfc) return false;
+      if (raw[0] == 0xfe && (raw[1] & 0xc0) == 0x80) return false;
+      final ipv4Mapped =
+          raw.sublist(0, 10).every((b) => b == 0) &&
+          raw[10] == 0xff &&
+          raw[11] == 0xff;
+      if (ipv4Mapped) {
+        return _isPublicAddress(
+          InternetAddress.fromRawAddress(Uint8List.fromList(raw.sublist(12))),
+        );
+      }
+      return true;
+    }
+    return false;
+  }
+
+  static bool _allowedTargetHost(String targetHost, String baseHost) {
+    final target = websiteHost(targetHost);
+    final base = websiteHost(baseHost);
+    if (target == null || base == null || !_isPublicHost(target)) return false;
+    if (target == base || target.endsWith('.$base')) return true;
+    final baseParts = base.split('.');
+    if (baseParts.length >= 2) {
+      final parent = baseParts.sublist(baseParts.length - 2).join('.');
+      if (target == parent || target.endsWith('.$parent')) return true;
+    }
+    return false;
+  }
+
+  static String _cacheFileName(String host) =>
+      'logo_${base64Url.encode(utf8.encode(host)).replaceAll('=', '')}';
+
   Future<Uint8List?> _load(String host) async {
-    final file = File('${directory.path}${Platform.pathSeparator}$host');
+    final normalized = websiteHost(host);
+    if (normalized == null || !_isPublicHost(normalized)) {
+      return _memory[host] = null;
+    }
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}${_cacheFileName(normalized)}',
+    );
     Uint8List? logo;
     try {
       final stat = file.statSync();
@@ -58,7 +138,7 @@ class SiteLogos {
       ..userAgent = 'Mozilla/5.0 (compatible; Grindset)';
     try {
       // A slow or stalling site gives up quickly and keeps its letter tile.
-      (logo, reached) = await _fetch(host, client).timeout(
+      (logo, reached) = await _fetch(normalized, client).timeout(
         const Duration(seconds: 20),
         onTimeout: () {
           client.close(force: true);
@@ -106,8 +186,13 @@ class SiteLogos {
   /// The logo, and whether the site answered at all.
   Future<(Uint8List?, bool)> _fetch(String host, HttpClient client) async {
     var reached = false;
-    Future<(Uint8List, Uri)?> get(Uri uri, {bool start = false}) =>
-        _get(client, uri, start: start, answered: () => reached = true);
+    Future<(Uint8List, Uri)?> get(Uri uri, {bool start = false}) => _get(
+      client,
+      uri,
+      baseHost: host,
+      start: start,
+      answered: () => reached = true,
+    );
     try {
       final home = Uri.https(host, '/');
       final candidates = <Uri>[];
@@ -127,7 +212,12 @@ class SiteLogos {
       Uint8List? best;
       var bestWidth = 0;
       for (final uri in candidates) {
-        if (uri.scheme != 'https' || !tried.add(uri) || tried.length > 6) {
+        if (uri.scheme != 'https' ||
+            uri.userInfo.isNotEmpty ||
+            (uri.hasPort && uri.port != 443) ||
+            !_allowedTargetHost(uri.host, host) ||
+            !tried.add(uri) ||
+            tried.length > 6) {
           continue;
         }
         final body = await get(uri);
@@ -151,38 +241,64 @@ class SiteLogos {
   Future<(Uint8List, Uri)?> _get(
     HttpClient client,
     Uri uri, {
+    required String baseHost,
     bool start = false,
     required void Function() answered,
   }) async {
     try {
-      final request = await client
-          .getUrl(uri)
-          .timeout(const Duration(seconds: 8));
-      final response = await request.close().timeout(
-        const Duration(seconds: 10),
-      );
-      answered();
-      if (response.statusCode != 200 ||
-          (!start && response.contentLength > _maxBytes)) {
-        await response
-            .drain<void>()
-            .timeout(const Duration(seconds: 5))
-            .catchError((_) {});
-        return null;
-      }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 10))) {
-        bytes.add(chunk);
-        if (bytes.length > _maxBytes) {
-          if (!start) return null;
-          break;
+      var current = uri;
+      for (var hops = 0; hops < 5; hops++) {
+        if (current.scheme != 'https' ||
+            current.userInfo.isNotEmpty ||
+            (current.hasPort && current.port != 443) ||
+            !_allowedTargetHost(current.host, baseHost)) {
+          return null;
         }
+        final resolved = await InternetAddress.lookup(
+          current.host,
+        ).timeout(const Duration(seconds: 5));
+        if (resolved.isEmpty || !resolved.every(_isPublicAddress)) {
+          return null;
+        }
+        final request = await client
+            .getUrl(current)
+            .timeout(const Duration(seconds: 8));
+        request.followRedirects = false;
+        final response = await request.close().timeout(
+          const Duration(seconds: 10),
+        );
+        answered();
+        if (response.isRedirect) {
+          final location = response.headers.value(HttpHeaders.locationHeader);
+          await response
+              .drain<void>()
+              .timeout(const Duration(seconds: 5))
+              .catchError((_) {});
+          if (location == null || location.isEmpty) return null;
+          current = current.resolve(location);
+          continue;
+        }
+        if (response.statusCode != 200 ||
+            (!start && response.contentLength > _maxBytes)) {
+          await response
+              .drain<void>()
+              .timeout(const Duration(seconds: 5))
+              .catchError((_) {});
+          return null;
+        }
+        final bytes = BytesBuilder(copy: false);
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 10),
+        )) {
+          bytes.add(chunk);
+          if (bytes.length > _maxBytes) {
+            if (!start) return null;
+            break;
+          }
+        }
+        return (bytes.takeBytes(), current);
       }
-      var at = uri;
-      for (final redirect in response.redirects) {
-        at = at.resolveUri(redirect.location);
-      }
-      return (bytes.takeBytes(), at);
+      return null;
     } catch (_) {
       return null;
     }

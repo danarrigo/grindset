@@ -39,6 +39,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
   List<UsageInterval>? _rows;
   DateTime? _snapshotAt;
   List<ActivityRule>? _projectedRules;
+  List<StudyPeriod>? _projectedStudy;
   WeeklyInsights? _report;
   String _scope(AppController c) =>
       '${c.deviceId}/${c.timezone}/${accountDay(c.now, c.location).$1}';
@@ -133,15 +134,18 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
     if (!_loading &&
         _error == null &&
         _rows != null &&
-        !identical(_projectedRules, c.rules)) {
+        (!identical(_projectedRules, c.rules) ||
+            !identical(_projectedStudy, c.studyPeriods))) {
       _report = WeeklyInsights(
         intervals: _rows!,
         rules: c.rules,
         deviceId: _device,
         now: _snapshotAt!,
         location: c.location,
+        study: c.studyPeriods,
       );
       _projectedRules = c.rules;
+      _projectedStudy = c.studyPeriods;
     }
     final report = _report;
     return Column(

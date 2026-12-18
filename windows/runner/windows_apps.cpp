@@ -32,11 +32,14 @@ std::wstring Wide(const std::string& value) {
 }
 struct App { std::wstring executable, name; bool running; };
 using Apps = std::map<std::wstring, App>;
-std::optional<App> ReadApp(const std::wstring& path, bool running) {
-  // Never probe UNC paths or mapped network drives for file metadata.
-  if (path.size() < 4 || path[1] != L':' || path[2] != L'\\') return std::nullopt;
+bool IsLocalDrivePath(const std::wstring& path) {
+  if (path.size() < 4 || !std::iswalpha(path[0]) || path[1] != L':' || path[2] != L'\\') return false;
   const auto drive = path.substr(0, 3);
-  if (GetDriveTypeW(drive.c_str()) != DRIVE_FIXED && GetDriveTypeW(drive.c_str()) != DRIVE_REMOVABLE) return std::nullopt;
+  const auto type = GetDriveTypeW(drive.c_str());
+  return type == DRIVE_FIXED || type == DRIVE_REMOVABLE;
+}
+std::optional<App> ReadApp(const std::wstring& path, bool running) {
+  if (!IsLocalDrivePath(path)) return std::nullopt;
   const auto file = path.substr(path.find_last_of(L"\\/") + 1);
   const auto executable = Lower(file);
   if (executable.size() < 5 || executable.substr(executable.size() - 4) != L".exe" || IsProtectedWindowsApp(executable)) return std::nullopt;
@@ -123,7 +126,10 @@ std::optional<std::wstring> LocateExecutable(const std::wstring& executable) {
       std::vector<wchar_t> path(32768); DWORD size = static_cast<DWORD>(path.size());
       const bool found = QueryFullProcessImageNameW(process, 0, path.data(), &size) != FALSE;
       CloseHandle(process);
-      if (found) { CloseHandle(snapshot); return std::wstring(path.data(), size); }
+      if (found) {
+        std::wstring resolved(path.data(), size);
+        if (IsLocalDrivePath(resolved)) { CloseHandle(snapshot); return resolved; }
+      }
     }
     CloseHandle(snapshot);
   }
@@ -137,7 +143,7 @@ std::optional<std::wstring> LocateExecutable(const std::wstring& executable) {
       if (count == 0 || count > expanded.size()) continue;
       std::wstring path(expanded.data());
       if (path.size() > 1 && path.front() == L'"' && path.back() == L'"') path = path.substr(1, path.size() - 2);
-      if (!path.empty() && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
+      if (IsLocalDrivePath(path) && GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return path;
     }
   }
   return std::nullopt;

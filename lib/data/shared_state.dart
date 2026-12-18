@@ -139,8 +139,10 @@ class SharedState {
     await store.saveSetting('focus_flags', jsonEncode(flags));
   }
 
-  static Map<String, dynamic> sharedRule(ActivityRule rule) =>
-      Map<String, dynamic>.from(rule.toJson())..remove('focus_block');
+  static Map<String, dynamic> sharedRule(ActivityRule rule) => {
+    ...Map<String, dynamic>.from(rule.toJson())..remove('focus_block'),
+    'earned_block': rule.gatesEarnedTime,
+  };
 
   /// Whether this device has joined its account's shared state yet.
   Future<bool> seeded() async => await store.setting('shared_seeded') == 'true';
@@ -217,7 +219,20 @@ class SharedState {
         }
         final active = _decode(await store.setting('active_session'));
         if (active != null) {
-          await seedOne('focus', 'active', active, bootstrap: false);
+          final pausedRaw = _decode(await store.setting('paused_focus'));
+          final seededFocus = Map<String, dynamic>.from(active);
+          if (pausedRaw != null) {
+            try {
+              final paused = PausedFocus.fromJson(pausedRaw);
+              final activeSession = FocusSession.fromJson(active);
+              if (paused.id == activeSession.rootId) {
+                seededFocus['paused_left_ms'] = paused.left.inMilliseconds;
+              }
+            } on Object {
+              // Ignore corrupt paused_focus when seeding.
+            }
+          }
+          await seedOne('focus', 'active', seededFocus, bootstrap: false);
         }
         for (final row
             in await store.customSelect('SELECT value FROM sessions').get()) {
@@ -440,12 +455,33 @@ class SharedState {
           await store.customStatement(
             "DELETE FROM settings WHERE key='active_session'",
           );
+          await store.customStatement(
+            "DELETE FROM settings WHERE key='paused_focus'",
+          );
         } else {
           final effective = await _history(next);
           await store.saveSetting(
             'active_session',
             jsonEncode(effective.toJson()),
           );
+          final pausedLeftMs = value?['paused_left_ms'];
+          if (pausedLeftMs is int &&
+              pausedLeftMs > 0 &&
+              effective.phase == SessionPhase.focus) {
+            final paused = PausedFocus(
+              id: effective.rootId,
+              label: effective.label,
+              left: Duration(milliseconds: pausedLeftMs),
+            );
+            await store.saveSetting(
+              'paused_focus',
+              jsonEncode(paused.toJson()),
+            );
+          } else {
+            await store.customStatement(
+              "DELETE FROM settings WHERE key='paused_focus'",
+            );
+          }
         }
       case 'session':
         if (value == null) {
@@ -462,6 +498,9 @@ class SharedState {
             await store.saveSetting(
               'active_session',
               jsonEncode(next.toJson()),
+            );
+            await store.customStatement(
+              "DELETE FROM settings WHERE key='paused_focus'",
             );
           }
         }

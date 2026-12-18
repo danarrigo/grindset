@@ -1,0 +1,7 @@
+{
+  "name": "grindset-web-ext",
+  "private": true,
+  "dependencies": {
+    "web-ext": "10.8.0"
+  }
+}

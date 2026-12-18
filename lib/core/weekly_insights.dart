@@ -27,6 +27,7 @@ class WeeklyInsights {
     required String? deviceId,
     required DateTime now,
     required tz.Location location,
+    Iterable<StudyPeriod> study = const [],
   }) {
     final local = tz.TZDateTime.from(now, location);
     final start = tz.TZDateTime(
@@ -43,6 +44,7 @@ class WeeklyInsights {
               i.start.isBefore(now),
         )
         .toList();
+    final studyList = study.toList();
     days = [
       for (var index = 0; index < 7; index++)
         _day(
@@ -55,6 +57,7 @@ class WeeklyInsights {
           recorded,
           rules,
           now,
+          studyList,
         ),
     ];
     total = combinedUsage(recorded, from: start, until: now);
@@ -92,6 +95,7 @@ class WeeklyInsights {
     List<UsageInterval> recorded,
     Iterable<ActivityRule> rules,
     DateTime now,
+    List<StudyPeriod> study,
   ) {
     final start = date.toUtc();
     final next = tz.TZDateTime(
@@ -110,7 +114,13 @@ class WeeklyInsights {
           (
             name: rule.name,
             limit: Duration(minutes: rule.dailyMinutes!),
-            used: combinedUsage(usageOf(rule, rows), from: start, until: until),
+            used: combinedUsage(
+              study.isEmpty
+                  ? usageOf(rule, rows)
+                  : outsidePasses(usageOf(rule, rows), study),
+              from: start,
+              until: until,
+            ),
           ),
     ];
     return RecordedDay(

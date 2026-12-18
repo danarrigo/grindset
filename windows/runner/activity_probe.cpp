@@ -14,8 +14,10 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cwctype>
+#include <deque>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -128,20 +130,113 @@ bool IsPlaying(const MediaManager& manager, DWORD pid) {
 struct AddressBar {
   winrt::com_ptr<IUIAutomation> automation;
   HWND window = nullptr;
+  DWORD pid = 0;
   winrt::com_ptr<IUIAutomationElement> bar;
   ULONGLONG searched_at = 0;
   std::wstring host;
 };
 
+enum class BrowserEngine { kUnknown, kChromium, kGecko };
+
+std::wstring WindowExecutable(HWND window) {
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  if (pid == 0) return L"";
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return L"";
+  wchar_t image[32768];
+  DWORD size = static_cast<DWORD>(std::size(image));
+  std::wstring executable;
+  if (QueryFullProcessImageNameW(process, 0, image, &size)) {
+    executable = Lower(std::wstring(image, size));
+    executable = executable.substr(executable.find_last_of(L"\\/") + 1);
+  }
+  CloseHandle(process);
+  return executable;
+}
+
+BrowserEngine EngineForWindow(HWND window) {
+  const auto exe = WindowExecutable(window);
+  if (exe.empty()) return BrowserEngine::kUnknown;
+  static const wchar_t* gecko[] = {
+    L"firefox.exe", L"zen.exe", L"librewolf.exe", L"floorp.exe", L"waterfox.exe",
+    L"palemoon.exe", L"tor.exe",
+  };
+  for (const auto* name : gecko) {
+    if (exe == name) return BrowserEngine::kGecko;
+  }
+  static const wchar_t* chromium[] = {
+    L"chrome.exe", L"msedge.exe", L"brave.exe", L"vivaldi.exe", L"opera.exe",
+    L"chromium.exe", L"arc.exe", L"thorium.exe",
+  };
+  for (const auto* name : chromium) {
+    if (exe == name) return BrowserEngine::kChromium;
+  }
+  return BrowserEngine::kUnknown;
+}
+
+bool MatchesAddressBar(IUIAutomationElement* element, BrowserEngine engine) {
+  BSTR value = nullptr;
+  const HRESULT hr = engine == BrowserEngine::kChromium
+                         ? element->get_CurrentClassName(&value)
+                         : element->get_CurrentAutomationId(&value);
+  if (FAILED(hr) || !value) {
+    if (value) SysFreeString(value);
+    return false;
+  }
+  const wchar_t* expected = engine == BrowserEngine::kChromium ? L"OmniboxViewViews" : L"urlbar-input";
+  const bool matched = CompareStringOrdinal(value, -1, expected, -1, FALSE) == CSTR_EQUAL;
+  SysFreeString(value);
+  return matched;
+}
+
+winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, HWND window, BrowserEngine engine) {
+  if (engine == BrowserEngine::kUnknown) return nullptr;
+  winrt::com_ptr<IUIAutomationElement> root;
+  winrt::com_ptr<IUIAutomationTreeWalker> walker;
+  if (FAILED(automation->ElementFromHandle(window, root.put())) || !root ||
+      FAILED(automation->get_ControlViewWalker(walker.put())) || !walker) {
+    return nullptr;
+  }
+  constexpr int kMaxNodes = 2048;
+  constexpr int kMaxDepth = 24;
+  std::deque<std::pair<winrt::com_ptr<IUIAutomationElement>, int>> queue;
+  queue.emplace_back(std::move(root), 0);
+  int visited = 0;
+  while (!queue.empty() && visited < kMaxNodes) {
+    auto [element, depth] = std::move(queue.front());
+    queue.pop_front();
+    ++visited;
+    CONTROLTYPEID type = 0;
+    if (FAILED(element->get_CurrentControlType(&type))) continue;
+    if (type == UIA_DocumentControlTypeId) continue;
+    if (type == UIA_EditControlTypeId && MatchesAddressBar(element.get(), engine)) {
+      return element;
+    }
+    if (depth >= kMaxDepth) continue;
+    winrt::com_ptr<IUIAutomationElement> child;
+    if (FAILED(walker->GetFirstChildElement(element.get(), child.put()))) continue;
+    while (child && visited + static_cast<int>(queue.size()) < kMaxNodes) {
+      queue.emplace_back(child, depth + 1);
+      winrt::com_ptr<IUIAutomationElement> next;
+      if (FAILED(walker->GetNextSiblingElement(child.get(), next.put()))) break;
+      child = std::move(next);
+    }
+  }
+  return nullptr;
+}
+
 std::wstring HostOf(std::wstring text) {
-  if (text.empty() || text.find_first_of(L" \t") != std::wstring::npos) return L"";
+  if (text.empty()) return L"";
+  const auto delim = text.find_first_of(L"/?#");
   const auto scheme = text.find(L"://");
-  if (scheme != std::wstring::npos) {
+  if (scheme != std::wstring::npos && (delim == std::wstring::npos || scheme < delim)) {
     const auto name = Lower(text.substr(0, scheme));
     if (name != L"http" && name != L"https") return L"";
     text = text.substr(scheme + 3);
   }
   text = text.substr(0, text.find_first_of(L"/?#"));
+  if (text.empty() || text.find_first_of(L" \t\r\n") != std::wstring::npos) return L"";
   if (const auto at = text.rfind(L'@'); at != std::wstring::npos) text = text.substr(at + 1);
   text = Lower(text.substr(0, text.find(L':')));
   if (text.size() > 253 || text.find(L'.') == std::wstring::npos) return L"";
@@ -155,45 +250,69 @@ std::wstring BrowserHost(AddressBar& state, HWND window) {
   if (!state.automation &&
       FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
                               __uuidof(IUIAutomation), state.automation.put_void()))) return L"";
+  DWORD pid = 0;
+  if (window) GetWindowThreadProcessId(window, &pid);
   const auto now = GetTickCount64();
-  if (window != state.window) {
-    state = AddressBar{state.automation, window};
+  if (window != state.window || pid != state.pid) {
+    state = AddressBar{state.automation, window, pid};
   }
   if (!state.bar && now - state.searched_at >= 5000) {
     state.searched_at = now;
-    winrt::com_ptr<IUIAutomationElement> root;
-    winrt::com_ptr<IUIAutomationCondition> chromium, gecko, either;
-    VARIANT chromium_class{};
-    chromium_class.vt = VT_BSTR;
-    chromium_class.bstrVal = SysAllocString(L"OmniboxViewViews");
-    VARIANT gecko_id{};
-    gecko_id.vt = VT_BSTR;
-    gecko_id.bstrVal = SysAllocString(L"urlbar-input");
-    if (SUCCEEDED(state.automation->ElementFromHandle(window, root.put())) &&
-        SUCCEEDED(state.automation->CreatePropertyCondition(UIA_ClassNamePropertyId, chromium_class, chromium.put())) &&
-        SUCCEEDED(state.automation->CreatePropertyCondition(UIA_AutomationIdPropertyId, gecko_id, gecko.put())) &&
-        SUCCEEDED(state.automation->CreateOrCondition(chromium.get(), gecko.get(), either.put()))) {
-      root->FindFirst(TreeScope_Descendants, either.get(), state.bar.put());
-    }
-    VariantClear(&chromium_class);
-    VariantClear(&gecko_id);
+    state.bar = FindAddressBar(state.automation.get(), window, EngineForWindow(window));
   }
-  if (!state.bar) return L"";
-  // While someone types in the bar it holds their text, not the page's site.
+  if (!state.bar) {
+    state.host.clear();
+    return L"";
+  }
   VARIANT focused{};
-  if (SUCCEEDED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
-    const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
-    VariantClear(&focused);
-    if (has_focus) return state.host;
+  if (FAILED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
+    state.bar = nullptr;
+    state.host.clear();
+    return L"";
   }
+  const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
+  VariantClear(&focused);
+  // While the bar has focus its value is typed text, so keep the site read before.
+  if (has_focus) return state.host;
   VARIANT value{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value))) {
     state.bar = nullptr;
+    state.host.clear();
     return L"";
   }
   state.host = value.vt == VT_BSTR && value.bstrVal ? HostOf(value.bstrVal) : L"";
   VariantClear(&value);
   return state.host;
+}
+
+std::optional<DWORD> ProcessIntegrityLevel(HANDLE process) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return std::nullopt;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
+    CloseHandle(token);
+    return std::nullopt;
+  }
+  std::vector<BYTE> buffer(size);
+  const bool ok = GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size) != FALSE;
+  CloseHandle(token);
+  if (!ok) return std::nullopt;
+  const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer.data());
+  if (!label->Label.Sid || !IsValidSid(label->Label.Sid)) return std::nullopt;
+  const auto count = *GetSidSubAuthorityCount(label->Label.Sid);
+  if (count == 0) return std::nullopt;
+  return *GetSidSubAuthority(label->Label.Sid, count - 1);
+}
+
+bool CanSendInputToProcess(DWORD target_pid) {
+  const auto own = ProcessIntegrityLevel(GetCurrentProcess());
+  if (!own) return false;
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target_pid);
+  if (!process) return false;
+  const auto target = ProcessIntegrityLevel(process);
+  CloseHandle(process);
+  return target.has_value() && *target <= *own;
 }
 
 std::string Utf8(const std::wstring& text) {
@@ -270,7 +389,7 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       try {
         const auto manager = request.GetResults();
         const std::lock_guard<std::mutex> guard(state->mutex);
-        state->manager = manager;
+        if (state->alive) state->manager = manager;
       } catch (const winrt::hresult_error&) { /* Conservative idle behavior if unavailable. */ }
     });
   } catch (const winrt::hresult_error&) { /* Older Windows or denied media capability. */ }
@@ -362,8 +481,6 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       return;
     }
     if (call.method_name() == "closeTab") {
-      // Closes the current tab of a browser on a blocked site, only while that
-      // browser is still the window in front.
       DWORD pid = 0;
       if (args) {
         const auto it = args->find(flutter::EncodableValue("pid"));
@@ -372,9 +489,13 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
           if (const auto* pid64 = std::get_if<int64_t>(&it->second)) pid = static_cast<DWORD>(*pid64);
         }
       }
+      const HWND target_window = GetForegroundWindow();
       DWORD foreground = 0;
-      GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
-      if (pid == 0 || pid != foreground) { result->Success(flutter::EncodableValue(false)); return; }
+      if (target_window) GetWindowThreadProcessId(target_window, &foreground);
+      if (pid == 0 || pid != foreground || !CanSendInputToProcess(pid)) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
       std::vector<INPUT> keys;
       auto push = [&](WORD vk, DWORD flags = 0) {
         INPUT in{};
@@ -383,8 +504,7 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
         in.ki.dwFlags = flags;
         keys.push_back(in);
       };
-      // Release held Shift/Alt so Ctrl+W does not become Ctrl+Shift+W (close window).
-      constexpr WORD mods[] = {VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU};
+      constexpr WORD mods[] = {VK_LSHIFT, VK_RSHIFT, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN};
       for (const WORD mod : mods) {
         if (GetAsyncKeyState(mod) & 0x8000) push(mod, KEYEVENTF_KEYUP);
       }
@@ -392,6 +512,13 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       push('W');
       push('W', KEYEVENTF_KEYUP);
       push(VK_CONTROL, KEYEVENTF_KEYUP);
+      DWORD current_pid = 0;
+      const HWND current_window = GetForegroundWindow();
+      if (current_window) GetWindowThreadProcessId(current_window, &current_pid);
+      if (current_window != target_window || current_pid != pid) {
+        result->Success(flutter::EncodableValue(false));
+        return;
+      }
       const UINT count = static_cast<UINT>(keys.size());
       result->Success(flutter::EncodableValue(SendInput(count, keys.data(), sizeof(INPUT)) == count));
       return;
@@ -549,6 +676,11 @@ std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam,
     return 0;
   }
   if (message == kForegroundChanged) {
+    {
+      const std::lock_guard<std::mutex> guard(state_->mutex);
+      state_->cached_window = nullptr;
+      state_->cached_host.clear();
+    }
     if (foreground_hook_) channel_->InvokeMethod("foregroundChanged", nullptr);
     return 0;
   }
@@ -559,6 +691,7 @@ ActivityProbe::~ActivityProbe() {
   {
     const std::lock_guard<std::mutex> guard(state_->mutex);
     state_->alive = false;
+    state_->manager = nullptr;
     state_->catalog_result.reset();
     state_->pending_details.clear();
     state_->details.clear();

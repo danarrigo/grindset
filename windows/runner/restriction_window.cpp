@@ -7,21 +7,27 @@
 #include <vector>
 
 namespace {
+std::wstring Executable(DWORD pid) {
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return L"";
+  std::vector<wchar_t> buffer(32768);
+  DWORD length = static_cast<DWORD>(buffer.size());
+  const bool queried = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
+  CloseHandle(process);
+  if (!queried) return L"";
+  std::wstring executable(buffer.data(), length);
+  executable = executable.substr(executable.find_last_of(L"\\/") + 1);
+  std::transform(executable.begin(), executable.end(), executable.begin(), towlower);
+  return executable;
+}
+
 bool MatchesApp(DWORD pid, const std::string& source) {
   if (source.rfind("windows:", 0) != 0 || pid == 0 || pid == GetCurrentProcessId()) return false;
   DWORD own_session = 0, target_session = 0;
   if (!ProcessIdToSessionId(GetCurrentProcessId(), &own_session) ||
       !ProcessIdToSessionId(pid, &target_session) || own_session != target_session) return false;
-  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!process) return false;
-  std::vector<wchar_t> buffer(32768);
-  DWORD length = static_cast<DWORD>(buffer.size());
-  const bool queried = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
-  CloseHandle(process);
-  if (!queried) return false;
-  std::wstring executable(buffer.data(), length);
-  executable = executable.substr(executable.find_last_of(L"\\/") + 1);
-  std::transform(executable.begin(), executable.end(), executable.begin(), towlower);
+  const std::wstring executable = Executable(pid);
+  if (executable.empty()) return false;
   if (IsProtectedWindowsApp(executable)) return false;
   const std::string expected_utf8 = source.substr(8);
   const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, expected_utf8.data(), static_cast<int>(expected_utf8.size()), nullptr, 0);
@@ -30,6 +36,31 @@ bool MatchesApp(DWORD pid, const std::string& source) {
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, expected_utf8.data(), static_cast<int>(expected_utf8.size()), expected.data(), size);
   std::transform(expected.begin(), expected.end(), expected.begin(), towlower);
   return CompareStringOrdinal(expected.c_str(), -1, executable.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+struct HostedApp {
+  DWORD host_pid;
+  const std::string* source;
+  bool found;
+};
+
+BOOL CALLBACK FindHostedApp(HWND child, LPARAM param) {
+  auto* search = reinterpret_cast<HostedApp*>(param);
+  DWORD child_pid = 0;
+  GetWindowThreadProcessId(child, &child_pid);
+  if (child_pid != 0 && child_pid != search->host_pid && MatchesApp(child_pid, *search->source)) {
+    search->found = true;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+// A Store app's window sits inside ApplicationFrameHost, which owns the window in front.
+bool HostsApp(HWND window, DWORD host_pid, const std::string& source) {
+  if (Executable(host_pid) != L"applicationframehost.exe") return false;
+  HostedApp search{host_pid, &source, false};
+  EnumChildWindows(window, FindHostedApp, reinterpret_cast<LPARAM>(&search));
+  return search.found;
 }
 
 bool FocusOwned(HWND window) {
@@ -49,20 +80,29 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   HWND foreground = GetForegroundWindow();
   DWORD actual = 0;
   GetWindowThreadProcessId(foreground, &actual);
-  if (actual != pid || !MatchesApp(pid, source)) return "stale";
-  const HWND target = GetAncestor(foreground, GA_ROOT);
+  if (actual != pid || !(MatchesApp(pid, source) || HostsApp(foreground, pid, source))) {
+    return "stale";
+  }
+  HWND root_owner = GetAncestor(foreground, GA_ROOTOWNER);
+  DWORD owner_pid = 0;
+  if (root_owner) GetWindowThreadProcessId(root_owner, &owner_pid);
+  const HWND target = (root_owner && owner_pid == pid)
+                          ? root_owner
+                          : GetAncestor(foreground, GA_ROOT);
+  if (!target) return "stale";
   MONITORINFO display{sizeof(MONITORINFO)};
   if (!GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &display)) return "refused";
   DWORD_PTR ignored = 0;
-  const bool responded = SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
-                                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored) != FALSE;
-  if (!responded) return "refused";
+  SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
+                      SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored);
   bool hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
   if (!hidden) {
-    ShowWindow(target, SW_MINIMIZE);
-    hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+    ShowWindowAsync(target, SW_MINIMIZE);
+    for (int i = 0; i < 15 && !hidden; ++i) {
+      Sleep(10);
+      hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+    }
   }
-  if (!hidden) return "refused";
   target_ = target;
   if (!active_) {
     was_visible_ = IsWindowVisible(window_) != FALSE;
@@ -81,11 +121,10 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   CoverMonitor();
   RECT covered{};
   const bool covers_monitor = GetWindowRect(window_, &covered) && EqualRect(&covered, &monitor_);
-  if (!covers_monitor || !FocusOwned(window_)) {
-    // The app is still minimized, but do not obscure an allowed app if Windows
-    // refuses focus. A later attempt can present the full-screen explanation.
+  const bool focused = FocusOwned(window_);
+  if (!covers_monitor || (hidden && !focused)) {
     Dismiss();
-    return "minimized";
+    return hidden ? "minimized" : "refused";
   }
   return "shown";
 }
@@ -110,26 +149,33 @@ void RestrictionWindow::CoverMonitor() {
 void RestrictionWindow::Dismiss() {
   if (!active_) return;
   active_ = false;
+  const HWND z_order = (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST;
+  auto restore_bounds = [&](UINT flags) {
+    const int width = bounds_.right - bounds_.left;
+    const int height = bounds_.bottom - bounds_.top;
+    SetWindowPos(window_, z_order, bounds_.left, bounds_.top, width, height, flags);
+    RECT restored{};
+    if (!GetWindowRect(window_, &restored) || !EqualRect(&restored, &bounds_)) {
+      SetWindowPos(window_, z_order, bounds_.left, bounds_.top, width, height, flags);
+    }
+  };
   if (!was_visible_) {
-    // Hide before stripping WS_VISIBLE so WM_SHOWWINDOW(FALSE) reaches Flutter.
     ShowWindow(window_, SW_HIDE);
     SetWindowLongPtrW(window_, GWL_STYLE, style_ & ~WS_VISIBLE);
     SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
     auto placement = placement_;
     placement.showCmd = SW_HIDE;
     SetWindowPlacement(window_, &placement);
-    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 bounds_.left, bounds_.top, bounds_.right - bounds_.left,
-                 bounds_.bottom - bounds_.top,
-                 SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+    restore_bounds(SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_HIDEWINDOW);
     return;
   }
   SetWindowLongPtrW(window_, GWL_STYLE, style_);
   SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
   if (placement_.showCmd == SW_SHOWMAXIMIZED) {
     SetWindowPlacement(window_, &placement_);
-    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    if (!IsZoomed(window_)) SetWindowPlacement(window_, &placement_);
+    SetWindowPos(window_, z_order, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
     if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
     return;
   }
@@ -142,9 +188,7 @@ void RestrictionWindow::Dismiss() {
       OffsetRect(&bounds_, display.rcWork.left - bounds_.left, display.rcWork.top - bounds_.top);
     }
   }
-  SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-               bounds_.left, bounds_.top, bounds_.right - bounds_.left,
-               bounds_.bottom - bounds_.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+  restore_bounds(SWP_FRAMECHANGED | SWP_NOACTIVATE);
   if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
 }
 

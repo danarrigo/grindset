@@ -41,4 +41,11 @@ class UsageReaderTest {
             withoutBlocked(pkg, 0L, 50L, listOf(Triple(pkg, 10L, 20L), Triple(pkg, 30L, 40L), Triple(pkg, 60L, 70L))),
         )
     }
+
+    @Test
+    fun anEmptyOrBackwardBlockRemovesNothing() {
+        val pkg = "com.example.video"
+        assertEquals(listOf(10L to 20L), withoutBlocked(pkg, 10L, 20L, listOf(Triple(pkg, 15L, 15L))))
+        assertEquals(listOf(10L to 20L), withoutBlocked(pkg, 10L, 20L, listOf(Triple(pkg, 18L, 12L))))
+    }
 }

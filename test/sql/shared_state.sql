@@ -15,6 +15,7 @@ $$;
 begin;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.devices(user_id,id,label,platform) values
  ('11111111-1111-4111-8111-111111111111','desktop','Desktop','Windows'),
  ('11111111-1111-4111-8111-111111111111','phone','Phone','Android');
@@ -31,6 +32,7 @@ declare
   malformed jsonb;
 begin
   if public.valid_source('web:https://example.com/private') or public.valid_source('windows:C:\private\app.exe')
+     or public.valid_source('web:.') or public.valid_source('web:...')
      or not public.valid_source('windows:some app.exe') or not public.valid_source('android:com.android.chrome') then raise exception 'Source privacy validation failed'; end if;
   denied := false;
   begin perform public.apply_shared_changes('desktop','[]','22222222-2222-4222-8222-222222222222'); exception when raise_exception then denied := sqlerrm='An authenticated device is required'; end;
@@ -66,6 +68,8 @@ begin
 
   for malformed in select value from jsonb_array_elements(jsonb_build_array(
     '{"id":"video","name":"Bad","sources":["web:https://example.com/private?q=secret"],"schedules":[]}'::jsonb,
+    '{"id":"video","name":"Bad","sources":["web:example.com"],"daily_minutes":"60","schedules":[]}'::jsonb,
+    '{"id":"video","name":"Bad","sources":["web:example.com"],"earned_block":"yes","schedules":[]}'::jsonb,
     '{"id":"video","name":"Bad","sources":["web:example.com"],"schedules":[{"weekdays":[1],"end_minute":100}]}'::jsonb,
     '{"id":"video","name":"Bad","sources":["web:example.com"],"schedules":[{"weekdays":["1"],"start_minute":50,"end_minute":100}]}'::jsonb
   )) loop
@@ -85,12 +89,21 @@ begin
   denied := false;
   begin insert into public.shared_state values(auth.uid(),'setting','timezone',999,'{"timezone":"UTC"}','desktop'); exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'Direct writes bypassed the revision protocol'; end if;
+  -- Optional earned_block boolean on rules and paused_left_ms on focus/active.
+  result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','earned-rule','mutation_id',gen_random_uuid(),'base_revision',0,'value','{"id":"earned-rule","name":"Games","sources":["web:example.com"],"daily_minutes":null,"schedules":[],"earned_block":false}'::jsonb)));
+  if result->0->'applied'<>'true'::jsonb then raise exception 'earned_block rule flag was rejected'; end if;
+  result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(select revision from public.shared_state where kind='focus' and id='active'),'value',jsonb_build_object('id','paused-1','phase','focus','started_at',now()-interval '10 minutes','ended_at',now()-interval '1 second','label','Deep work','paused_left_ms',900000))));
+  if result->0->'applied'<>'true'::jsonb then raise exception 'Paused focus state was rejected'; end if;
+  -- Competing session with a different rootId cannot overwrite a paused focus.
+  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
+  if result->0->'applied'<>'false'::jsonb then raise exception 'Competing session overwrote a paused focus'; end if;
 end;
 $$;
 
 -- A second authenticated user sees none of the first user's rows and cannot
 -- use the first user's device as an authenticated mutation identity.
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"22222222-2222-4222-8222-22222222222a"}',false);
 do $$
 declare denied boolean := false;
 begin

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { confirmationState, recoveryRedirect, type Confirmation } from "@/lib/confirmation";
 
 const initial: Confirmation = {
@@ -10,15 +10,17 @@ const initial: Confirmation = {
 
 export function ConfirmationStatus() {
   const [state, setState] = useState(initial);
+  const handled = useRef(false);
 
   useEffect(() => {
+    if (handled.current) return;
+    handled.current = true;
     const redirect = recoveryRedirect(window.location.hash);
     if (redirect) {
       window.location.replace(redirect);
       return;
     }
     const next = confirmationState(window.location.search, window.location.hash);
-    // Never persist, exchange, display or forward credentials from the callback.
     window.history.replaceState(null, "", window.location.pathname);
     setState(next);
   }, []);

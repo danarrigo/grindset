@@ -46,7 +46,10 @@ class SecureAuthStorage extends LocalStorage {
 
   @override
   Future<void> removePersistedSession() async {
-    await _secure.delete(key: key);
-    await legacy.removePersistedSession();
+    try {
+      await _secure.delete(key: key);
+    } finally {
+      await legacy.removePersistedSession();
+    }
   }
 }

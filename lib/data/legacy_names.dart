@@ -41,12 +41,30 @@ Future<File> databaseFile(Directory directory) async {
   final file = File(p.join(directory.path, databaseName));
   final legacy = p.join(directory.path, _legacyDatabaseName);
   if (!await file.exists() && await File(legacy).exists()) {
-    for (final suffix in _databaseSuffixes) {
-      final part = File('$legacy$suffix');
-      if (await part.exists()) await part.rename('${file.path}$suffix');
+    final leaseFile = File('$legacy.instance');
+    final lease = leaseFile.openSync(mode: FileMode.append);
+    try {
+      try {
+        lease.lockSync(FileLock.exclusive);
+      } on FileSystemException {
+        throw StateError(
+          'This data folder is already open in Grindset. Open the existing app from its system tray.',
+        );
+      }
+      for (final suffix in _databaseSuffixes) {
+        final part = File('$legacy$suffix');
+        if (await part.exists()) await part.rename('${file.path}$suffix');
+      }
+    } finally {
+      lease.closeSync();
     }
-    final lease = File('$legacy.instance');
-    if (await lease.exists()) await lease.delete();
+    if (await leaseFile.exists()) {
+      try {
+        await leaseFile.delete();
+      } on FileSystemException {
+        // Leave stale lease file if deletion races; database move succeeded.
+      }
+    }
   }
   return file;
 }

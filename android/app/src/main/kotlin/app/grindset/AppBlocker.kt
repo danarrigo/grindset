@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -30,21 +31,24 @@ import android.widget.TextView
  * that touches the overlay runs on the main thread.
  */
 object AppBlocker {
+    private val stateLock = Any()
+    private val blockLock = Any()
     private var overlay: View? = null
-    @Volatile private var blocked: String? = null
-    @Volatile private var foreground: String? = null
-    @Volatile private var scannedUntil = 0L
+    private var blocked: String? = null
+    private var foreground: String? = null
+    private var scannedUntil = 0L
 
     /**
      * Resumed activities ("package/class" to package), oldest first. Opening
      * Recents resumes the launcher without pausing the app underneath; picking
-     * that app again only pauses the launcher. The newest one left is in front.
+     * that app again only pauses the launcher.
      */
     private val resumed = LinkedHashMap<String, String>()
-    @Volatile private var lastSource: String? = null
+    @Volatile private var lastSources: Set<String> = emptySet()
     @Volatile private var system: Pair<Long, Set<String>>? = null
-    @Volatile private var blockedSince = 0L
-    @Volatile private var notedAt = 0L
+    private var blockedSince = 0L
+    private var notedAtMono = 0L
+    private var notedAtWall = 0L
 
     /** Set by the Play Store edition's instant blocking service while Android runs it. */
     @Volatile var instantConnected = false
@@ -54,26 +58,32 @@ object AppBlocker {
      * front can still send a window event (YouTube does); until usage history
      * shows the app opened again, instant blocking ignores its events.
      */
-    @Volatile private var closed: Pair<String, Long>? = null
+    private var closed: Pair<String, Long>? = null
 
-    /** When the user last left a blocked app with "Go home". */
+    /** When the user last left a blocked app with "Go home" (elapsedRealtime). */
     @Volatile var leftAt = 0L
         private set
     private const val PERIODS = "blocked_periods"
+    private const val ACTIVE_BLOCK = "active_block"
+    internal const val ACTIVE_BLOCK_REFRESH_MS = 30_000L
     private const val KEEP_MS = 3 * 86_400_000L
     private const val NOTE_LEADS_MS = 2_000L
+    internal const val EVENT_ACTIVITY_DESTROYED = 24
     private val protectedPackages = setOf(
         "com.android.settings", "com.android.systemui", "com.android.permissioncontroller",
         "com.google.android.permissioncontroller", "com.android.packageinstaller",
         "com.google.android.packageinstaller",
     )
 
+    internal fun activityKey(event: UsageEvents.Event): String =
+        "${event.packageName}/${event.className}"
+
     /**
      * Android's own surfaces: never restricted and never reported as app usage.
      * Includes every installed launcher, not only the current default.
      */
     fun systemPackages(context: Context): Set<String> {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         system?.let { (at, packages) -> if (now - at < 60_000L) return packages }
         val launchers = context.packageManager.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0,
@@ -86,19 +96,56 @@ object AppBlocker {
     private fun prefs(context: Context) =
         RuntimePreferences.get(context)
 
+    private fun readStoredPeriodsLocked(context: Context): List<Triple<String, Long, Long>> =
+        parseBlockedPeriods(prefs(context).getString(PERIODS, "") ?: "")
+
+    private fun flushOrphanedBlockLocked(context: Context) {
+        if (blocked != null) return
+        val raw = prefs(context).getString(ACTIVE_BLOCK, null) ?: return
+        orphanedPeriod(raw, System.currentTimeMillis())?.let { (pkg, start, end) ->
+            recordPeriodLocked(context, pkg, start, end)
+        }
+        prefs(context).edit().remove(ACTIVE_BLOCK).apply()
+    }
+
+    internal fun activeBlockValue(pkg: String, start: Long, lastSeen: Long) = "$pkg,$start,$lastSeen"
+
+    /**
+     * The period a block screen that vanished with its process covered: from its
+     * start to when it was last seen up. An old "pkg,start" value has no
+     * last-seen time, so it counts for at most one refresh interval.
+     */
+    internal fun orphanedPeriod(raw: String, now: Long): Triple<String, Long, Long>? {
+        val parts = raw.split(",")
+        if (parts.size != 2 && parts.size != 3) return null
+        val pkg = parts[0]
+        val start = parts[1].toLongOrNull() ?: return null
+        val lastSeen = if (parts.size == 3) {
+            parts[2].toLongOrNull() ?: return null
+        } else {
+            start + ACTIVE_BLOCK_REFRESH_MS
+        }
+        val end = minOf(lastSeen, now)
+        if (pkg.isEmpty() || start <= 0L || end <= start) return null
+        return Triple(pkg, start, end)
+    }
+
     /**
      * Periods when a restriction screen covered an app, as (package, start, end).
      * The covered app stays "resumed" to Android, so usage import subtracts these.
      */
-    fun blockedPeriods(context: Context): List<Triple<String, Long, Long>> {
-        val periods = parseBlockedPeriods(prefs(context).getString(PERIODS, "") ?: "").toMutableList()
+    fun blockedPeriods(context: Context): List<Triple<String, Long, Long>> = synchronized(blockLock) {
+        flushOrphanedBlockLocked(context)
+        val periods = readStoredPeriodsLocked(context).toMutableList()
         val pkg = blocked?.removePrefix("android:")
         if (pkg != null && blockedSince > 0L) periods.add(Triple(pkg, blockedSince, Long.MAX_VALUE))
-        return periods
+        periods
     }
 
-    private fun recordPeriod(context: Context, pkg: String, start: Long, end: Long) {
-        val all = withRecordedPeriod(blockedPeriods(context), pkg, start, end, KEEP_MS)
+    private fun recordPeriodLocked(context: Context, pkg: String, start: Long, end: Long) {
+        if (end <= start) return
+        val kept = readStoredPeriodsLocked(context).filter { it.third > it.second }
+        val all = withRecordedPeriod(kept, pkg, start, end, KEEP_MS)
         prefs(context).edit().putString(PERIODS, encodeBlockedPeriods(all)).apply()
     }
 
@@ -107,33 +154,77 @@ object AppBlocker {
     private fun windows(context: Context) =
         context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    /** Applies new activity events since the last scan. */
-    private fun scan(context: Context) {
+    private data class ActivityEvent(val type: Int, val activity: String, val pkg: String?, val timestamp: Long)
+
+    /** Applies new activity events since the last scan and returns the front app, if restrictable. */
+    private fun scan(context: Context, system: Set<String>): List<String> {
         val now = System.currentTimeMillis()
-        // Seed from the last day once, then re-read a short overlap in case an
-        // event becomes queryable slightly after its timestamp. Replaying events
-        // in order is idempotent for the set of resumed activities.
-        val from = if (scannedUntil == 0L) now - 86_400_000L else scannedUntil - 5_000L
+        val from = synchronized(stateLock) {
+            if (now < scannedUntil) {
+                resumed.clear()
+                scannedUntil = 0L
+                notedAtMono = 0L
+                notedAtWall = 0L
+                closed = null
+                foreground = null
+            }
+            if (scannedUntil == 0L) maxOf(0L, now - 86_400_000L) else maxOf(0L, scannedUntil - 5_000L)
+        }
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val events = manager.queryEvents(from, now) ?: return
-        val event = UsageEvents.Event()
-        var changed = 0L
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
-            if (!applyActivityEvent(resumed, event.eventType, pkg, event.className)) continue
-            // Older history must not undo a newer instant blocking note.
-            if (event.timeStamp >= notedAt) changed = event.timeStamp
+        val events = manager.queryEvents(from, now)
+        val batch = ArrayList<ActivityEvent>()
+        if (events != null) {
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val type = event.eventType
+                val relevant = type == UsageEvents.Event.ACTIVITY_RESUMED ||
+                    type == UsageEvents.Event.ACTIVITY_PAUSED ||
+                    type == UsageEvents.Event.DEVICE_SHUTDOWN ||
+                    type == UsageEvents.Event.DEVICE_STARTUP ||
+                    (Build.VERSION.SDK_INT >= 29 &&
+                        (type == UsageEvents.Event.ACTIVITY_STOPPED || type == EVENT_ACTIVITY_DESTROYED))
+                if (!relevant) continue
+                val pkg = event.packageName
+                if (pkg == null && type != UsageEvents.Event.DEVICE_SHUTDOWN && type != UsageEvents.Event.DEVICE_STARTUP) continue
+                batch.add(ActivityEvent(type, if (pkg != null) activityKey(event) else "", pkg, event.timeStamp))
+            }
         }
-        // A window note leads only until usage history catches up. Some
-        // phones note the Recents screen closing after the app it opened, and
-        // that note must not hide the app for good.
-        if (changed > 0L || (notedAt > 0L && now - notedAt > NOTE_LEADS_MS)) {
-            foreground = resumed.values.lastOrNull()
-            // The app whose block screen closed is in front again.
-            if (reopened(closed, foreground, changed, now, NOTE_LEADS_MS)) closed = null
+        val nowMono = SystemClock.elapsedRealtime()
+        return synchronized(stateLock) {
+            if (events != null) {
+                var changed = 0L
+                for (item in batch) {
+                    when (item.type) {
+                        UsageEvents.Event.ACTIVITY_RESUMED -> {
+                            val pkg = item.pkg ?: continue
+                            resumed.remove(item.activity)
+                            resumed[item.activity] = pkg
+                        }
+                        UsageEvents.Event.ACTIVITY_PAUSED -> resumed.remove(item.activity)
+                        UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
+                        else -> if (Build.VERSION.SDK_INT >= 29 &&
+                            (item.type == UsageEvents.Event.ACTIVITY_STOPPED || item.type == EVENT_ACTIVITY_DESTROYED)) {
+                            resumed.remove(item.activity)
+                        } else continue
+                    }
+                    if (item.timestamp >= notedAtWall) changed = item.timestamp
+                }
+                val noteExpired = notedAtMono > 0L && nowMono - notedAtMono > NOTE_LEADS_MS
+                if (changed > 0L || noteExpired || notedAtMono == 0L) {
+                    notedAtMono = 0L
+                    notedAtWall = 0L
+                    foreground = resumed.values.lastOrNull()
+                    if (reopened(closed, foreground, changed, now, NOTE_LEADS_MS)) closed = null
+                }
+                scannedUntil = now
+            }
+            val noteLeading = notedAtMono > 0L && nowMono - notedAtMono <= NOTE_LEADS_MS
+            if (noteLeading && (foreground == null || foreground == context.packageName)) {
+                return@synchronized emptyList()
+            }
+            listOfNotNull(foreground?.let { restrictableSource(it, system) })
         }
-        scannedUntil = now
     }
 
     private val launchable = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
@@ -145,7 +236,9 @@ object AppBlocker {
      * notification shade, keyboards and dialogs keep the app behind them.
      */
     fun noteForeground(context: Context, pkg: String): Boolean {
-        if (closed?.first == pkg) return false
+        synchronized(stateLock) {
+            if (closed?.first == pkg) return false
+        }
         val counts = launchable.getOrPut(pkg) {
             context.packageManager.getLaunchIntentForPackage(pkg) != null ||
                 pkg in systemPackages(context)
@@ -154,41 +247,65 @@ object AppBlocker {
         val ime = (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
             .enabledInputMethodList.any { it.packageName == pkg }
         if (ime || pkg == "com.android.systemui") return false
-        closed = null
-        notedAt = System.currentTimeMillis()
-        foreground = pkg
+        val nowMono = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        synchronized(stateLock) {
+            if (closed?.first == pkg) return false
+            closed = null
+            notedAtMono = nowMono
+            notedAtWall = nowWall
+            foreground = pkg
+        }
         return true
     }
 
-    /** The restrictable foreground app, or null. Background thread only. */
-    fun detect(context: Context): String? {
+    /** The restrictable foreground app as a list of at most one. Background thread only. */
+    fun detectAll(context: Context): List<String> {
         if (!TrackingRuntime.enabled(context) || !permitted(context) || !UsageReader.hasAccess(context)) {
-            foreground = null
-            scannedUntil = 0L
-            resumed.clear()
-            return null
+            synchronized(stateLock) {
+                foreground = null
+                scannedUntil = 0L
+                notedAtMono = 0L
+                notedAtWall = 0L
+                closed = null
+                resumed.clear()
+            }
+            return emptyList()
         }
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        if (!power.isInteractive || keyguard.isKeyguardLocked) return null
-        scan(context)
-        val pkg = foreground ?: return null
-        return restrictableSource(pkg, systemPackages(context))
+        if (!power.isInteractive || keyguard.isKeyguardLocked) return emptyList()
+        val system = systemPackages(context)
+        return scan(context, system)
+    }
+
+    /** The restrictable foreground app, or null. Background thread only. */
+    fun detect(context: Context): String? = detectAll(context).firstOrNull()
+
+    /** Applies a [detectAll] result on the main thread. */
+    fun applyDetected(context: Context, sources: List<String>) {
+        val current = sources.toSet()
+        lastSources = current
+        val active = synchronized(blockLock) { blocked }
+        if (active != null && active !in current) hideBlock(context)
     }
 
     /** Applies a [detect] result on the main thread. */
     fun applyDetected(context: Context, source: String?) {
-        lastSource = source
-        if (source != blocked) hideBlock(context)
+        applyDetected(context, listOfNotNull(source))
     }
 
     /** Grindset itself is in front: no app can be restricted behind it. */
     fun enteredGrindset(context: Context) {
-        val now = System.currentTimeMillis()
-        leftAt = now
-        notedAt = now
-        foreground = context.packageName
-        lastSource = null
+        val nowMono = SystemClock.elapsedRealtime()
+        val nowWall = System.currentTimeMillis()
+        synchronized(stateLock) {
+            leftAt = nowMono
+            notedAtMono = nowMono
+            notedAtWall = nowWall
+            foreground = context.packageName
+        }
+        lastSources = emptySet()
         hideBlock(context)
         TrackingRuntime.dismissRequested()
     }
@@ -206,8 +323,8 @@ object AppBlocker {
     ) {
         require(target.startsWith("android:")) { "Only Android apps can be blocked here." }
         check(permitted(context)) { "Allow Grindset to display over other apps to block apps." }
-        if (lastSource != target) return
-        if (overlay != null && blocked == target) return
+        if (target !in lastSources) return
+        if (overlay != null && synchronized(blockLock) { blocked == target }) return
         hideBlock(context)
         val app = context.applicationContext
         val pkg = target.removePrefix("android:")
@@ -329,12 +446,15 @@ object AppBlocker {
         }
         column.addView(action("Back to work", true) {
             hideBlock(app)
-            // Usage history and checks already under way still describe the
-            // blocked app; neither may bring the block back over home.
-            leftAt = System.currentTimeMillis()
-            notedAt = leftAt
-            foreground = null
-            lastSource = null
+            val nowMono = SystemClock.elapsedRealtime()
+            val nowWall = System.currentTimeMillis()
+            synchronized(stateLock) {
+                leftAt = nowMono
+                notedAtMono = nowMono
+                notedAtWall = nowWall
+                foreground = null
+            }
+            lastSources = emptySet()
             TrackingRuntime.dismissRequested()
             app.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
@@ -362,9 +482,25 @@ object AppBlocker {
         }
         windows(app).addView(content, params)
         content.requestApplyInsets()
-        blocked = target
-        blockedSince = System.currentTimeMillis()
-        overlay = content
+        val startedAt = System.currentTimeMillis()
+        synchronized(blockLock) {
+            blocked = target
+            blockedSince = startedAt
+            overlay = content
+            prefs(app).edit().putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, startedAt)).apply()
+        }
+        val seen = object : Runnable {
+            override fun run() {
+                synchronized(blockLock) {
+                    if (overlay !== content || blocked != target) return
+                    prefs(app).edit()
+                        .putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, System.currentTimeMillis()))
+                        .apply()
+                }
+                content.postDelayed(this, ACTIVE_BLOCK_REFRESH_MS)
+            }
+        }
+        content.postDelayed(seen, ACTIVE_BLOCK_REFRESH_MS)
         update?.let { refresh ->
             val tick = object : Runnable {
                 override fun run() {
@@ -378,12 +514,22 @@ object AppBlocker {
     }
 
     fun hideBlock(context: Context) {
-        val view = overlay
-        val pkg = blocked?.removePrefix("android:")
-        val since = blockedSince
-        overlay = null
-        blocked = null
-        blockedSince = 0L
+        val view: View?
+        val pkg: String?
+        synchronized(blockLock) {
+            view = overlay
+            pkg = blocked?.removePrefix("android:")
+            val since = blockedSince
+            if (pkg != null && since > 0L) {
+                recordPeriodLocked(context, pkg, since, System.currentTimeMillis())
+            } else {
+                flushOrphanedBlockLocked(context)
+            }
+            overlay = null
+            blocked = null
+            blockedSince = 0L
+            if (pkg != null) prefs(context).edit().remove(ACTIVE_BLOCK).apply()
+        }
         if (view != null) {
             try {
                 windows(context).removeView(view)
@@ -391,8 +537,11 @@ object AppBlocker {
                 // Already detached by Android (e.g. overlay permission revoked).
             }
         }
-        if (pkg != null && since > 0L) recordPeriod(context, pkg, since, System.currentTimeMillis())
-        if (pkg != null && view != null) closed = pkg to System.currentTimeMillis()
+        if (pkg != null && view != null) {
+            synchronized(stateLock) {
+                closed = pkg to System.currentTimeMillis()
+            }
+        }
     }
 }
 

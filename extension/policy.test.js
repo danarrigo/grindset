@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget, badge} from "./policy.js";
+import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget, badge, MAX_DYNAMIC_RULES} from "./policy.js";
 
 test("only host identifiers leave URL parsing", () => {
   assert.equal(hostFromUrl("https://www.Example.com/private/path?secret=value#fragment"), "example.com");
@@ -83,4 +83,18 @@ test("active AI passes unblock matching hosts and subdomains in both rules and o
 test("malformed percent-encoding in blocked page hash does not throw", () => {
   assert.deepEqual(blockedTarget("%E0%A4%A|https://youtube.com/"), {domain: null, back: null});
   assert.deepEqual(blockedTarget("youtube.com|https://youtube.com/%E0%A4%A"), {domain: "youtube.com", back: "https://youtube.com/%E0%A4%A"});
+});
+
+test("blocking rules cover both main_frame and sub_frame iframes", () => {
+  const rules = buildRules({enabled: true, blocked: [{domain: "youtube.com"}]}, "chrome-extension://fixture/blocked.html");
+  assert.equal(rules.length, 1);
+  assert.deepEqual(rules[0].condition.resourceTypes, ["main_frame", "sub_frame"]);
+});
+
+test("buildRules caps dynamic rules at the configured browser limit", () => {
+  const blocked = Array.from({length: MAX_DYNAMIC_RULES + 50}, (_, i) => ({domain: `site${i}.example.com`}));
+  const defaultCapped = buildRules({enabled: true, blocked}, "chrome-extension://fixture/blocked.html");
+  assert.equal(defaultCapped.length, MAX_DYNAMIC_RULES);
+  const customCapped = buildRules({enabled: true, blocked}, "chrome-extension://fixture/blocked.html", Date.now(), 5);
+  assert.equal(customCapped.length, 5);
 });

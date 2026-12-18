@@ -45,18 +45,18 @@ object UsageReader {
         var began = from
         var unlocked = true
         var interactive = true
-        fun close(at: Long) {
-            val pkg = foreground
-            // Preserve identity across query/day boundaries, but split at a new
-            // consent window so stopped or permission-disabled gaps stay empty.
-            val start = maxOf(began, consentFrom)
+        fun emit(pkg: String, since: Long, at: Long) {
+            val start = maxOf(since, consentFrom)
             val end = minOf(at, until)
-            if (pkg != null && pkg !in system && end > start && end > from) {
+            if (pkg !in system && end > start && end > from) {
                 for ((a, b) in withoutBlocked(pkg, start, end, blocked)) records.add(mapOf("source" to "android:$pkg", "start" to a, "end" to b))
             }
+        }
+        fun close(at: Long) {
+            foreground?.let { emit(it, began, at) }
             foreground = null
         }
-        fun syncForeground(at: Long) {
+        fun syncActive(at: Long) {
             val next = if (unlocked && interactive) resumed.values.lastOrNull() else null
             if (next != foreground) {
                 close(at)
@@ -68,7 +68,7 @@ object UsageReader {
         }
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val activity = "${event.packageName}/${event.className}"
+            val activity = AppBlocker.activityKey(event)
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     val pkg = event.packageName
@@ -76,37 +76,43 @@ object UsageReader {
                         resumed.remove(activity)
                         resumed[activity] = pkg
                     }
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED -> {
                     resumed.remove(activity)
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
                     interactive = false
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.KEYGUARD_SHOWN -> {
                     unlocked = false
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.SCREEN_INTERACTIVE -> {
                     interactive = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
                     unlocked = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.DEVICE_SHUTDOWN -> {
                     resumed.clear()
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.DEVICE_STARTUP -> {
                     resumed.clear()
                     interactive = true
                     unlocked = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
+                }
+                else -> if (Build.VERSION.SDK_INT >= 29 &&
+                    (event.eventType == UsageEvents.Event.ACTIVITY_STOPPED ||
+                        event.eventType == AppBlocker.EVENT_ACTIVITY_DESTROYED)) {
+                    resumed.remove(activity)
+                    syncActive(event.timeStamp)
                 }
             }
         }
@@ -122,7 +128,7 @@ object UsageReader {
 internal fun withoutBlocked(pkg: String, start: Long, end: Long, blocked: List<Triple<String, Long, Long>>): List<Pair<Long, Long>> {
     var pieces = listOf(start to end)
     for ((blockedPkg, blockStart, blockEnd) in blocked) {
-        if (blockedPkg != pkg) continue
+        if (blockedPkg != pkg || blockEnd <= blockStart) continue
         pieces = pieces.flatMap { (a, b) ->
             listOfNotNull(
                 if (blockStart > a) a to minOf(b, blockStart) else null,
