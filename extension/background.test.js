@@ -325,11 +325,11 @@ test("tabs.onUpdated filters background tabs, preserves mediaPlaying, and sends 
   assert.equal(heartbeats[3].mediaPlaying, false);
 });
 
-test("detects Chromium forks (Brave, Vivaldi, Opera) separately from Chrome", async () => {
+test("detects Brave and Opera separately from Chrome, and Vivaldi as Chrome", async () => {
   const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
   const cases = [
     {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36 OPR/110.0.0.0"}, expected: "opera"},
-    {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36 Vivaldi/6.7.3329.24"}, expected: "vivaldi"},
+    {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36 Vivaldi/6.7.3329.24"}, expected: "chrome"},
     {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36", brave: {}}, expected: "brave"},
   ];
   try {
@@ -359,4 +359,54 @@ test("detects Chromium forks (Brave, Vivaldi, Opera) separately from Chrome", as
   } finally {
     if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
   }
+});
+
+test("heartbeats say whether the browser window is focused, even on pages without a web domain", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  const heartbeats = [];
+  let activeTab = {id: 1, windowId: 10, active: true, url: "chrome://newtab/"};
+  let focusedWindowId = 10;
+  let idleState = "active";
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token: "paired"}), remove: async () => {}}},
+    declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {query: async () => [activeTab], update: async () => {}, onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {get: async id => ({focused: id === focusedWindowId}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => idleState, onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    if (new URL(url).pathname === "/v1/heartbeat") heartbeats.push(JSON.parse(init.body));
+    return {ok: true, status: 200, json: async () => ({enabled: true, blocked: []})};
+  };
+  await import(`./background.js?case=window-focus-${Date.now()}`);
+
+  await listeners.focus();
+  assert.equal(heartbeats.at(-1).focused, false);
+  assert.equal(heartbeats.at(-1).domain, null);
+  assert.equal(heartbeats.at(-1).windowFocused, true);
+
+  activeTab = {id: 2, windowId: 10, active: true, url: "chrome-extension://fixture/blocked.html#youtube.com|https://youtube.com/"};
+  await listeners.activated();
+  assert.equal(heartbeats.at(-1).focused, false);
+  assert.equal(heartbeats.at(-1).windowFocused, true);
+
+  activeTab = {id: 3, windowId: 10, active: true, url: "https://docs.example.com/"};
+  await listeners.activated();
+  assert.equal(heartbeats.at(-1).focused, true);
+  assert.equal(heartbeats.at(-1).windowFocused, true);
+
+  activeTab = {id: 1, windowId: 10, active: true, url: "chrome://newtab/"};
+  const before = heartbeats.length;
+  await listeners.alarm();
+  assert.equal(heartbeats.length, before + 1);
+  assert.equal(heartbeats.at(-1).windowFocused, true);
+
+  focusedWindowId = 20;
+  await listeners.focus();
+  assert.equal(heartbeats.at(-1).focused, false);
+  assert.equal(heartbeats.at(-1).windowFocused, false);
 });
