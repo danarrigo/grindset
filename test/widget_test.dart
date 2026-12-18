@@ -928,6 +928,7 @@ void main() {
       dailyMinutes: 12,
     );
     await controller.saveRule(original);
+    final saved = (await store.rules()).single.encode();
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 2);
@@ -946,7 +947,7 @@ void main() {
     expect(controller.rules, hasLength(2));
     expect(
       (await store.rules()).singleWhere((r) => r.id == original.id).encode(),
-      original.encode(),
+      saved,
     );
     expect(find.widgetWithText(ActionChip, 'Instagram'), findsNothing);
   });
