@@ -843,7 +843,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _studySavedSeen = studying!.seen;
-    await _endFinishedStudy();
+    await _endFinishedStudy(notify: false);
   }
 
   /// How long a study period's app or site may be out of front, whatever
@@ -851,7 +851,7 @@ class AppController extends ChangeNotifier {
   /// then it is paused: other apps count, and coming back goes on with it.
   static const studyAwayLimit = Duration(minutes: 5);
 
-  Future<void> _endFinishedStudy() async {
+  Future<void> _endFinishedStudy({bool notify = true}) async {
     final active = studying;
     if (active == null) return;
     final at = now;
@@ -860,6 +860,26 @@ class AppController extends ChangeNotifier {
       return;
     }
     await _closeStudy(active.seen);
+    if (notify) _noteStudyEnded(active.source);
+  }
+
+  void _noteStudyEnded(String source) {
+    final alerts = completionAlerts;
+    if (alerts == null || _disposed) return;
+    final name = _studyName(source);
+    final String action;
+    if (tracker.isAndroid) {
+      action = "Tap Studying if you're still studying.";
+    } else if (studyHotkeyRegistered) {
+      action = "Press $studyShortcut if you're still studying.";
+    } else {
+      action = "Use Studying in the tray menu if you're still studying.";
+    }
+    unawaited(
+      alerts
+          .showStudy('Study ended', '$name counts again. $action')
+          .catchError((Object _) => false),
+    );
   }
 
   /// [front] is the real app in front and, for a browser, its site first;
