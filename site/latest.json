@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.7.5",
-  "notes": "Your sign-in is now stored in secure system storage, and Grindset starts even if a saved setting is unreadable."
+  "version": "1.8.0",
+  "notes": "A notice when study ends on its own, live study sync, Brave and Opera support, and safer device sign-out. Update Grindset on all your devices together."
 }
