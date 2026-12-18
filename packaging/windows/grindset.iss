@@ -25,7 +25,6 @@ DisableDirPage=auto
 CloseApplications=force
 RestartApplications=no
 SetupMutex=Grindset.Installer
-AppMutex=Local\Grindset.SingleInstance
 UninstallDisplayName=Grindset
 UninstallDisplayIcon={app}\grindset.exe
 SetupIconFile={#BuildDir}\data\flutter_assets\assets\tray.ico
