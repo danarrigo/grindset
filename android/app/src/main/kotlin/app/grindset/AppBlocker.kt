@@ -65,6 +65,7 @@ object AppBlocker {
         private set
     private const val PERIODS = "blocked_periods"
     private const val ACTIVE_BLOCK = "active_block"
+    internal const val ACTIVE_BLOCK_REFRESH_MS = 30_000L
     private const val KEEP_MS = 3 * 86_400_000L
     private const val NOTE_LEADS_MS = 2_000L
     internal const val EVENT_ACTIVITY_DESTROYED = 24
@@ -107,16 +108,32 @@ object AppBlocker {
     private fun flushOrphanedBlockLocked(context: Context) {
         if (blocked != null) return
         val raw = prefs(context).getString(ACTIVE_BLOCK, null) ?: return
-        val parts = raw.split(",")
-        if (parts.size == 2) {
-            val pkg = parts[0]
-            val since = parts[1].toLongOrNull()
-            val now = System.currentTimeMillis()
-            if (pkg.isNotEmpty() && since != null && since > 0L && now > since) {
-                recordPeriodLocked(context, pkg, since, now)
-            }
+        orphanedPeriod(raw, System.currentTimeMillis())?.let { (pkg, start, end) ->
+            recordPeriodLocked(context, pkg, start, end)
         }
         prefs(context).edit().remove(ACTIVE_BLOCK).apply()
+    }
+
+    internal fun activeBlockValue(pkg: String, start: Long, lastSeen: Long) = "$pkg,$start,$lastSeen"
+
+    /**
+     * The period a block screen that vanished with its process covered: from its
+     * start to when it was last seen up. An old "pkg,start" value has no
+     * last-seen time, so it counts for at most one refresh interval.
+     */
+    internal fun orphanedPeriod(raw: String, now: Long): Triple<String, Long, Long>? {
+        val parts = raw.split(",")
+        if (parts.size != 2 && parts.size != 3) return null
+        val pkg = parts[0]
+        val start = parts[1].toLongOrNull() ?: return null
+        val lastSeen = if (parts.size == 3) {
+            parts[2].toLongOrNull() ?: return null
+        } else {
+            start + ACTIVE_BLOCK_REFRESH_MS
+        }
+        val end = minOf(lastSeen, now)
+        if (pkg.isEmpty() || start <= 0L || end <= start) return null
+        return Triple(pkg, start, end)
     }
 
     /**
@@ -146,7 +163,7 @@ object AppBlocker {
 
     private data class ActivityEvent(val type: Int, val activity: String, val pkg: String?, val timestamp: Long)
 
-    /** Applies new activity events since the last scan and returns active non-system sources. */
+    /** Applies new activity events since the last scan and returns the front app, if restrictable. */
     private fun scan(context: Context, system: Set<String>): List<String> {
         val now = System.currentTimeMillis()
         val from = synchronized(stateLock) {
@@ -206,7 +223,7 @@ object AppBlocker {
                     notedAtWall = 0L
                     foreground = resumed.values.lastOrNull()
                     closed?.let { (pkg, at) ->
-                        if ((pkg == foreground || pkg in resumed.values) && maxOf(changed, now - NOTE_LEADS_MS) > at) {
+                        if (pkg == foreground && maxOf(changed, now - NOTE_LEADS_MS) > at) {
                             closed = null
                         }
                     }
@@ -217,15 +234,8 @@ object AppBlocker {
             if (noteLeading && (foreground == null || foreground == context.packageName)) {
                 return@synchronized emptyList()
             }
-            val active = LinkedHashSet<String>()
             val top = foreground
-            if (top != null && top !in system) active.add("android:$top")
-            val entries = resumed.values.toList()
-            for (i in entries.indices.reversed()) {
-                val pkg = entries[i]
-                if (pkg !in system) active.add("android:$pkg")
-            }
-            active.toList()
+            if (top == null || top in system) emptyList() else listOf("android:$top")
         }
     }
 
@@ -261,7 +271,7 @@ object AppBlocker {
         return true
     }
 
-    /** All restrictable resumed foreground apps, most-recent first. Background thread only. */
+    /** The restrictable foreground app as a list of at most one. Background thread only. */
     fun detectAll(context: Context): List<String> {
         if (!TrackingRuntime.enabled(context) || !permitted(context) || !UsageReader.hasAccess(context)) {
             synchronized(stateLock) {
@@ -496,8 +506,20 @@ object AppBlocker {
             blocked = target
             blockedSince = startedAt
             overlay = content
-            prefs(app).edit().putString(ACTIVE_BLOCK, "$pkg,$startedAt").apply()
+            prefs(app).edit().putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, startedAt)).apply()
         }
+        val seen = object : Runnable {
+            override fun run() {
+                synchronized(blockLock) {
+                    if (overlay !== content || blocked != target) return
+                    prefs(app).edit()
+                        .putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, System.currentTimeMillis()))
+                        .apply()
+                }
+                content.postDelayed(this, ACTIVE_BLOCK_REFRESH_MS)
+            }
+        }
+        content.postDelayed(seen, ACTIVE_BLOCK_REFRESH_MS)
         update?.let { refresh ->
             val tick = object : Runnable {
                 override fun run() {
