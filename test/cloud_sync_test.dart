@@ -619,8 +619,15 @@ void main() {
       await otherSync.close();
       await otherStore.close();
     });
-    await store.putStudyPeriods([period('undone', 'phone'), period('kept', 'phone')]);
-    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    await store.putStudyPeriods([
+      period('undone', 'phone'),
+      period('kept', 'phone'),
+    ]);
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
     await otherStore.putStudyPeriods([
       period('desktop-local', 'desktop', source: 'windows:setup.tmp'),
     ]);
@@ -645,7 +652,11 @@ void main() {
     expect((await store.studyPeriods()).map((p) => p.id), ['kept']);
 
     server.failStudyDeletes = false;
-    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
     expect(server.studyDeletes, ['undone']);
     expect(server.studies.map((r) => r['id']), ['kept']);
     expect(await store.removedStudyPeriods(), isEmpty);
@@ -661,7 +672,11 @@ void main() {
       unorderedEquals(['kept', 'desktop-local']),
     );
     // Nothing more to remove on the next sync.
-    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
     expect(server.studyDeletes, ['undone']);
   });
 
@@ -1267,16 +1282,28 @@ void main() {
   // Source: "for the devices there should be option to like revoke".
   test('removing another device hides it, and the removed device signs out '
       'on its next sync', () async {
-    await sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since);
+    await sync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
     expect(sync.devices.map((d) => d['id']), ['phone']);
     await sync.revokeDevice('phone');
     expect(server.revoked, {'phone'});
     expect(sync.devices, isEmpty);
-    await sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since);
+    await sync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
     expect(sync.devices, isEmpty, reason: 'a removed device stays hidden');
     final uploadsBefore = server.uploads;
     await store.putUsage(interval('from-phone', device: 'phone'));
-    await sync.synchronize(deviceId: 'phone', platform: 'Android', since: since);
+    await sync.synchronize(
+      deviceId: 'phone',
+      platform: 'Android',
+      since: since,
+    );
     expect(sync.removed, isTrue);
     expect(client.auth.currentUser, isNull);
     expect(server.uploads, uploadsBefore, reason: 'nothing more is uploaded');
@@ -1346,34 +1373,31 @@ void main() {
     },
   );
 
-  test(
-    'deleteRule uses the authoritative SQLite revision when in-memory cache is stale',
-    () async {
-      final controller = AppController(store: store, tracker: NativeTracker());
-      await controller.initialize(poll: false);
-      addTearDown(controller.dispose);
-      await controller.saveRule(
-        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-      );
-      await sync.synchronize(
-        deviceId: controller.deviceId,
-        platform: 'Windows',
-        since: since,
-      );
-      // Do NOT call reloadSharedState(): controller._ruleRevisions still has 0,
-      // while SQLite sync_entities has revision 1.
-      expect(controller.ruleRevision('games'), 0);
-      await controller.deleteRule('games');
-      await sync.synchronize(
-        deviceId: controller.deviceId,
-        platform: 'Windows',
-        since: since,
-      );
-      expect(sync.conflicts, isEmpty);
-      expect(
-        server.sharedRows.singleWhere((r) => r['id'] == 'games')['value'],
-        isNull,
-      );
-    },
-  );
+  test('deleteRule uses the authoritative SQLite revision when in-memory cache is stale', () async {
+    final controller = AppController(store: store, tracker: NativeTracker());
+    await controller.initialize(poll: false);
+    addTearDown(controller.dispose);
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await sync.synchronize(
+      deviceId: controller.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    // Do NOT call reloadSharedState(): controller._ruleRevisions still has 0,
+    // while SQLite sync_entities has revision 1.
+    expect(controller.ruleRevision('games'), 0);
+    await controller.deleteRule('games');
+    await sync.synchronize(
+      deviceId: controller.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    expect(sync.conflicts, isEmpty);
+    expect(
+      server.sharedRows.singleWhere((r) => r['id'] == 'games')['value'],
+      isNull,
+    );
+  });
 }

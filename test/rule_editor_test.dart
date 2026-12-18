@@ -341,11 +341,7 @@ void main() {
   testWidgets('the summary mentions earned time only while it is on', (
     tester,
   ) async {
-    await open(
-      tester,
-      RuleEditor(sources: const {}, rule: existing()),
-      (_) {},
-    );
+    await open(tester, RuleEditor(sources: const {}, rule: existing()), (_) {});
     expect(
       find.textContaining('It opens only on time you earned by focusing'),
       findsOneWidget,

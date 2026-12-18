@@ -843,7 +843,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     _studySavedSeen = studying!.seen;
-    await _endFinishedStudy();
+    await _endFinishedStudy(notify: false);
   }
 
   /// How long a study period's app or site may be out of front, whatever
@@ -851,7 +851,7 @@ class AppController extends ChangeNotifier {
   /// then it is paused: other apps count, and coming back goes on with it.
   static const studyAwayLimit = Duration(minutes: 5);
 
-  Future<void> _endFinishedStudy() async {
+  Future<void> _endFinishedStudy({bool notify = true}) async {
     final active = studying;
     if (active == null) return;
     final at = now;
@@ -860,6 +860,26 @@ class AppController extends ChangeNotifier {
       return;
     }
     await _closeStudy(active.seen);
+    if (notify) _noteStudyEnded(active.source);
+  }
+
+  void _noteStudyEnded(String source) {
+    final alerts = completionAlerts;
+    if (alerts == null || _disposed) return;
+    final name = _studyName(source);
+    final String action;
+    if (tracker.isAndroid) {
+      action = "Tap Studying if you're still studying.";
+    } else if (studyHotkeyRegistered) {
+      action = "Press $studyShortcut if you're still studying.";
+    } else {
+      action = "Use Studying in the tray menu if you're still studying.";
+    }
+    unawaited(
+      alerts
+          .showStudy('Study ended', '$name counts again. $action')
+          .catchError((Object _) => false),
+    );
   }
 
   /// [front] is the real app in front and, for a browser, its site first;
@@ -924,9 +944,8 @@ class AppController extends ChangeNotifier {
     return (utc(start), utc(end));
   }
 
-  bool _countedByStudySwitch(String source) => _gatingRules.any(
-    (r) => r.sources.any((c) => matchesSource(c, source)),
-  );
+  bool _countedByStudySwitch(String source) =>
+      _gatingRules.any((r) => r.sources.any((c) => matchesSource(c, source)));
 
   /// Today's sessions on this device in those of [sources] the study switch
   /// counts, oldest first.
@@ -1289,6 +1308,7 @@ class AppController extends ChangeNotifier {
       return null;
     }
   }
+
   static bool _sameSecond(DateTime a, DateTime b) =>
       a.millisecondsSinceEpoch ~/ 1000 == b.millisecondsSinceEpoch ~/ 1000;
   String deviceId = '';
@@ -1787,6 +1807,7 @@ class AppController extends ChangeNotifier {
     from: accountDay(now, location).$1,
     until: now,
   );
+
   /// Today's time toward [rule]'s daily limit: study time is left out.
   Duration ruleUsage(ActivityRule rule) => combinedUsage(
     outsidePasses(usageOf(rule, usage), _studyTime),
@@ -1895,11 +1916,7 @@ class AppController extends ChangeNotifier {
     if (left <= Duration.zero) return;
     await _saveSession(
       active.finish(at),
-      paused: PausedFocus(
-        id: active.rootId,
-        label: active.label,
-        left: left,
-      ),
+      paused: PausedFocus(id: active.rootId, label: active.label, left: left),
     );
   }
 
@@ -2195,9 +2212,7 @@ class AppController extends ChangeNotifier {
     }
     if (earnedTimeEnabled &&
         (!enabled || focusMinutes < focusPerEarnedMinute)) {
-      requireUnlocked(
-        enabled ? 'earn time faster' : 'turn off earned time',
-      );
+      requireUnlocked(enabled ? 'earn time faster' : 'turn off earned time');
     }
     final enabledAt = !enabled
         ? null
@@ -2371,8 +2386,7 @@ class AppController extends ChangeNotifier {
           _strictLocked = locked;
           _strictLockListener = listener;
         } catch (error) {
-          strictError =
-              'Strict mode background protection unavailable: $error';
+          strictError = 'Strict mode background protection unavailable: $error';
           trackingError = strictError;
         }
       }
@@ -2402,7 +2416,9 @@ class AppController extends ChangeNotifier {
             _foregroundSource = current?.source;
             _foregroundSince = now;
           }
-          if (current == null && blockedSource != null && !_holdingWindowsBlock) {
+          if (current == null &&
+              blockedSource != null &&
+              !_holdingWindowsBlock) {
             dismissBlock();
           }
           if (blockedSource != null &&

@@ -235,22 +235,19 @@ void main() {
     },
   );
 
-  test(
-    'putUsage ignores sub-millisecond intervals without violating the SQLite check constraint',
-    () async {
-      final store = LocalStore.memory();
-      addTearDown(store.close);
-      final at = DateTime.utc(2026, 11, 10, 10, 0, 0, 100);
-      await store.putUsage(
-        UsageInterval(
-          id: 'sub-ms',
-          deviceId: 'd1',
-          source: 'web:example.com',
-          start: at,
-          end: at.add(const Duration(microseconds: 500)),
-        ),
-      );
-      expect(await store.usage(), isEmpty);
-    },
-  );
+  test('putUsage ignores sub-millisecond intervals without violating the SQLite check constraint', () async {
+    final store = LocalStore.memory();
+    addTearDown(store.close);
+    final at = DateTime.utc(2026, 11, 10, 10, 0, 0, 100);
+    await store.putUsage(
+      UsageInterval(
+        id: 'sub-ms',
+        deviceId: 'd1',
+        source: 'web:example.com',
+        start: at,
+        end: at.add(const Duration(microseconds: 500)),
+      ),
+    );
+    expect(await store.usage(), isEmpty);
+  });
 }

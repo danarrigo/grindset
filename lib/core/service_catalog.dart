@@ -582,18 +582,12 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     aliases: ['coc'],
     logo: 'clashofclans.com',
   ),
-  const CatalogService(
-    'Clash Royale',
-    _games,
-    {'android:com.supercell.clashroyale'},
-    logo: 'clashroyale.com',
-  ),
-  const CatalogService(
-    'Brawl Stars',
-    _games,
-    {'android:com.supercell.brawlstars'},
-    logo: 'brawlstars.com',
-  ),
+  const CatalogService('Clash Royale', _games, {
+    'android:com.supercell.clashroyale',
+  }, logo: 'clashroyale.com'),
+  const CatalogService('Brawl Stars', _games, {
+    'android:com.supercell.brawlstars',
+  }, logo: 'brawlstars.com'),
   const CatalogService(
     'Candy Crush Saga',
     _games,
@@ -615,21 +609,13 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     aliases: ['cod', 'warzone'],
     logo: 'callofduty.com',
   ),
-  const CatalogService(
-    'Among Us',
-    _games,
-    {
-      'android:com.innersloth.spacemafia',
-      'windows:among us.exe',
-    },
-    logo: 'innersloth.com',
-  ),
-  const CatalogService(
-    'Subway Surfers',
-    _games,
-    {'android:com.kiloo.subwaysurf'},
-    logo: 'subwaysurfers.com',
-  ),
+  const CatalogService('Among Us', _games, {
+    'android:com.innersloth.spacemafia',
+    'windows:among us.exe',
+  }, logo: 'innersloth.com'),
+  const CatalogService('Subway Surfers', _games, {
+    'android:com.kiloo.subwaysurf',
+  }, logo: 'subwaysurfers.com'),
   const CatalogService(
     'Chess.com',
     _games,
@@ -654,12 +640,9 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     {'web:ea.com', 'windows:eadesktop.exe'},
     aliases: ['ea', 'origin'],
   ),
-  const CatalogService(
-    'Dota 2',
-    _games,
-    {'windows:dota2.exe'},
-    logo: 'dota2.com',
-  ),
+  const CatalogService('Dota 2', _games, {
+    'windows:dota2.exe',
+  }, logo: 'dota2.com'),
   const CatalogService(
     'Counter-Strike 2',
     _games,

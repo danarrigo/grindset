@@ -190,30 +190,25 @@ void main() {
     expect(await shared.conflicts(), hasLength(1));
   });
 
-  test(
-    'normal download of a newer focus session does not truncate an already-confirmed prior session under clock skew',
-    () async {
-      final first = FocusSession(
-        id: 'session-1',
-        phase: SessionPhase.focus,
-        start: now.subtract(const Duration(minutes: 20)),
-        // Server clock is 5 minutes ahead of this device's `now`.
-        end: now.add(const Duration(minutes: 5)),
-      );
-      final second = FocusSession(
-        id: 'session-2',
-        phase: SessionPhase.focus,
-        start: now.add(const Duration(minutes: 6)),
-        end: now.add(const Duration(minutes: 31)),
-      );
-      await shared.receive(record('focus', 'active', 1, first.toJson()));
-      await shared.receive(record('focus', 'active', 2, second.toJson()));
-      await controller.reloadSharedState();
-      expect(controller.session!.id, second.id);
-      final savedFirst = controller.history.singleWhere(
-        (s) => s.id == first.id,
-      );
-      expect(savedFirst.end, first.end);
-    },
-  );
+  test('normal download of a newer focus session does not truncate an already-confirmed prior session under clock skew', () async {
+    final first = FocusSession(
+      id: 'session-1',
+      phase: SessionPhase.focus,
+      start: now.subtract(const Duration(minutes: 20)),
+      // Server clock is 5 minutes ahead of this device's `now`.
+      end: now.add(const Duration(minutes: 5)),
+    );
+    final second = FocusSession(
+      id: 'session-2',
+      phase: SessionPhase.focus,
+      start: now.add(const Duration(minutes: 6)),
+      end: now.add(const Duration(minutes: 31)),
+    );
+    await shared.receive(record('focus', 'active', 1, first.toJson()));
+    await shared.receive(record('focus', 'active', 2, second.toJson()));
+    await controller.reloadSharedState();
+    expect(controller.session!.id, second.id);
+    final savedFirst = controller.history.singleWhere((s) => s.id == first.id);
+    expect(savedFirst.end, first.end);
+  });
 }

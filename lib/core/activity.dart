@@ -372,7 +372,8 @@ class ActivityRule {
   final bool? earnedBlock;
 
   bool get gatesEarnedTime =>
-      earnedBlock ?? (focusBlock || dailyMinutes != null || schedules.isNotEmpty);
+      earnedBlock ??
+      (focusBlock || dailyMinutes != null || schedules.isNotEmpty);
 
   Map<String, Object?> toJson() => {
     'id': id,

@@ -239,40 +239,37 @@ void main() {
     expect(controller.blockedSource, 'android:another.app');
   });
 
-  test(
-    'strict mode tells Android when it locks without covering uninstall screens',
-    () async {
-      records = [
-        {
-          'source': 'android:example.app',
-          'start': now
-              .subtract(const Duration(minutes: 2))
-              .millisecondsSinceEpoch,
-          'end': now.millisecondsSinceEpoch,
-        },
-      ];
-      await controller.saveRule(
-        ActivityRule(
-          id: 'activity',
-          name: 'Distractions',
-          dailyMinutes: 1,
-          sources: ['android:example.app'],
-        ),
-      );
-      List<Object?> locks() => [
-        for (final c in calls)
-          if (c.method == 'setStrictLock') (c.arguments as Map)['locked'],
-      ];
-      await controller.refresh();
-      expect(locks(), [false]);
-      await controller.setStrictMode(true);
-      expect(controller.strictLock, 'while a daily limit is reached');
-      foreground = 'android:com.google.android.packageinstaller';
-      await controller.refresh();
-      expect(locks(), [false, true]);
-      expect(controller.blockedSource, isNull);
-    },
-  );
+  test('strict mode tells Android when it locks without covering uninstall screens', () async {
+    records = [
+      {
+        'source': 'android:example.app',
+        'start': now
+            .subtract(const Duration(minutes: 2))
+            .millisecondsSinceEpoch,
+        'end': now.millisecondsSinceEpoch,
+      },
+    ];
+    await controller.saveRule(
+      ActivityRule(
+        id: 'activity',
+        name: 'Distractions',
+        dailyMinutes: 1,
+        sources: ['android:example.app'],
+      ),
+    );
+    List<Object?> locks() => [
+      for (final c in calls)
+        if (c.method == 'setStrictLock') (c.arguments as Map)['locked'],
+    ];
+    await controller.refresh();
+    expect(locks(), [false]);
+    await controller.setStrictMode(true);
+    expect(controller.strictLock, 'while a daily limit is reached');
+    foreground = 'android:com.google.android.packageinstaller';
+    await controller.refresh();
+    expect(locks(), [false, true]);
+    expect(controller.blockedSource, isNull);
+  });
 
   test(
     'a notification stop remains authoritative if its Dart callback was lost',
@@ -454,49 +451,58 @@ void main() {
     expect(controller.studying, isNull);
   });
 
-  test('a blocked app that stays in front is asked to be covered on every check', () async {
-    foreground = 'android:example.app';
-    await alwaysRestrict(foreground!);
-    calls.clear();
-    await controller.refresh();
-    await Future<void>.delayed(Duration.zero);
-    expect(controller.blockedSource, 'android:example.app');
-    expect(shows(), hasLength(1));
-    now = now.add(const Duration(seconds: 1));
-    await controller.refresh();
-    await Future<void>.delayed(Duration.zero);
-    expect(controller.blockedSource, 'android:example.app');
-    expect(shows(), hasLength(2));
-  });
+  test(
+    'a blocked app that stays in front is asked to be covered on every check',
+    () async {
+      foreground = 'android:example.app';
+      await alwaysRestrict(foreground!);
+      calls.clear();
+      await controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.blockedSource, 'android:example.app');
+      expect(shows(), hasLength(1));
+      now = now.add(const Duration(seconds: 1));
+      await controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.blockedSource, 'android:example.app');
+      expect(shows(), hasLength(2));
+    },
+  );
 
-  test('a block screen that failed to show is shown on the next check', () async {
-    foreground = 'android:example.app';
-    await alwaysRestrict(foreground!);
-    calls.clear();
-    failShows = 1;
-    await controller.refresh();
-    await Future<void>.delayed(Duration.zero);
-    expect(controller.blockedSource, 'android:example.app');
-    expect(shows(), hasLength(1));
-    expect(failShows, 0);
-    now = now.add(const Duration(seconds: 1));
-    await controller.refresh();
-    await Future<void>.delayed(Duration.zero);
-    expect(shows(), hasLength(2));
-    expect(controller.blockedSource, 'android:example.app');
-  });
+  test(
+    'a block screen that failed to show is shown on the next check',
+    () async {
+      foreground = 'android:example.app';
+      await alwaysRestrict(foreground!);
+      calls.clear();
+      failShows = 1;
+      await controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.blockedSource, 'android:example.app');
+      expect(shows(), hasLength(1));
+      expect(failShows, 0);
+      now = now.add(const Duration(seconds: 1));
+      await controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(shows(), hasLength(2));
+      expect(controller.blockedSource, 'android:example.app');
+    },
+  );
 
-  test('a failing usage import does not stop a restricted app being blocked', () async {
-    foreground = 'android:example.app';
-    await alwaysRestrict(foreground!);
-    calls.clear();
-    failRead = true;
-    await controller.refresh();
-    await Future<void>.delayed(Duration.zero);
-    expect(calls.where((c) => c.method == 'readUsage'), isNotEmpty);
-    expect(controller.trackingError, contains('Unlock the device'));
-    expect(controller.blockedSource, 'android:example.app');
-    expect(controller.blockMessage, 'Scheduled restriction');
-    expect(shows(), hasLength(1));
-  });
+  test(
+    'a failing usage import does not stop a restricted app being blocked',
+    () async {
+      foreground = 'android:example.app';
+      await alwaysRestrict(foreground!);
+      calls.clear();
+      failRead = true;
+      await controller.refresh();
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.where((c) => c.method == 'readUsage'), isNotEmpty);
+      expect(controller.trackingError, contains('Unlock the device'));
+      expect(controller.blockedSource, 'android:example.app');
+      expect(controller.blockMessage, 'Scheduled restriction');
+      expect(shows(), hasLength(1));
+    },
+  );
 }

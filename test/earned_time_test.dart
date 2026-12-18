@@ -404,14 +404,17 @@ void main() {
     expect(c.earnedLeft, 7);
   });
 
-  test('in deficit, nextIn reports total focus needed for a usable minute', () async {
-    focused(7);
-    await use('web:youtube.com', 8 * 60, 2);
-    // 7 min focused (1 earned), 2 min used -> need (2 + 1) * 5 - 7 = 8 more min.
-    expect(c.earnedLeft, 0);
-    expect(c.earnedBalance!.nextIn, 8);
-    expect(c.earnedBalance!.line, '0 min · focus 8 more min to earn 1');
-  });
+  test(
+    'in deficit, nextIn reports total focus needed for a usable minute',
+    () async {
+      focused(7);
+      await use('web:youtube.com', 8 * 60, 2);
+      // 7 min focused (1 earned), 2 min used -> need (2 + 1) * 5 - 7 = 8 more min.
+      expect(c.earnedLeft, 0);
+      expect(c.earnedBalance!.nextIn, 8);
+      expect(c.earnedBalance!.line, '0 min · focus 8 more min to earn 1');
+    },
+  );
 
   // Source: turning earned time on showed "focus 189 more min to earn 1" for
   // app use from before it was on.

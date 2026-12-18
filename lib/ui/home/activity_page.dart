@@ -284,95 +284,94 @@ extension _ActivityPage on _HomeState {
 
   /// Today's sessions on this device in [sources], each to mark as study
   /// afterwards or to undo.
-  Future<void> _studySessions(List<String> sources, String name) =>
-      showDialog<void>(
-        context: context,
-        builder: (context) => ListenableBuilder(
-          listenable: c,
-          builder: (context, _) {
-            final sessions = c.studySessions(sources);
-            final quiet = TextStyle(
-              fontSize: 13,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            );
-            return AlertDialog(
-              scrollable: true,
-              title: Text('$name today'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    "On this device. Mark a session as study so it doesn't count.",
-                    style: quiet,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final (i, session) in sessions.indexed)
-                    Padding(
-                      key: ValueKey('study-session-$i'),
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${_time(session.start)} – ${_time(session.end)}',
-                                ),
-                                Text(
-                                  session.used < const Duration(minutes: 1)
-                                      ? 'Under 1 min'
-                                      : durationLabel(session.used),
-                                  style: quiet,
-                                ),
-                              ],
+  Future<void> _studySessions(
+    List<String> sources,
+    String name,
+  ) => showDialog<void>(
+    context: context,
+    builder: (context) => ListenableBuilder(
+      listenable: c,
+      builder: (context, _) {
+        final sessions = c.studySessions(sources);
+        final quiet = TextStyle(
+          fontSize: 13,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        );
+        return AlertDialog(
+          scrollable: true,
+          title: Text('$name today'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                "On this device. Mark a session as study so it doesn't count.",
+                style: quiet,
+              ),
+              const SizedBox(height: 8),
+              for (final (i, session) in sessions.indexed)
+                Padding(
+                  key: ValueKey('study-session-$i'),
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${_time(session.start)} – ${_time(session.end)}',
+                            ),
+                            Text(
+                              session.used < const Duration(minutes: 1)
+                                  ? 'Under 1 min'
+                                  : durationLabel(session.used),
+                              style: quiet,
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (session.studied)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Text(
+                            'Studied',
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.primary,
                             ),
                           ),
-                          if (session.studied)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                              ),
-                              child: Text(
-                                'Studied',
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ),
-                            )
-                          else
-                            TextButton(
-                              onPressed: () => _run(
-                                () => c.markStudy(
-                                  session.source,
-                                  session.start,
-                                  session.end,
-                                ),
-                              ),
-                              child: const Text('Mark as study'),
+                        )
+                      else
+                        TextButton(
+                          onPressed: () => _run(
+                            () => c.markStudy(
+                              session.source,
+                              session.start,
+                              session.end,
                             ),
-                          if (session.studyIds.isNotEmpty)
-                            TextButton(
-                              onPressed: () =>
-                                  _run(() => c.undoStudy(session.studyIds)),
-                              child: const Text('Undo'),
-                            ),
-                        ],
-                      ),
-                    ),
-                  if (sessions.isEmpty)
-                    Text('No sessions today.', style: quiet),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Done'),
+                          ),
+                          child: const Text('Mark as study'),
+                        ),
+                      if (session.studyIds.isNotEmpty)
+                        TextButton(
+                          onPressed: () =>
+                              _run(() => c.undoStudy(session.studyIds)),
+                          child: const Text('Undo'),
+                        ),
+                    ],
+                  ),
                 ),
-              ],
-            );
-          },
-        ),
-      );
+              if (sessions.isEmpty) Text('No sessions today.', style: quiet),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Done'),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }

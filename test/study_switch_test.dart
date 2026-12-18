@@ -43,8 +43,10 @@ class _Alerts extends CompletionAlerts {
   _Alerts({super.android = false});
   final shown = <(String, String)>[];
   bool enabled = true;
+  bool fail = false;
   @override
   Future<bool> showStudy(String title, String body) async {
+    if (fail) throw StateError('no notifications');
     if (!enabled) return false;
     shown.add((title, body));
     return true;
@@ -358,10 +360,7 @@ void main() {
       expect(live.end, DateTime.utc(2026, 12, 16, 10, 0, 20));
       await at(const Duration(minutes: 5, seconds: 20), source: _player);
       expect(controller.studying?.id, id);
-      expect(
-        controller.studying?.seen,
-        DateTime.utc(2026, 12, 16, 10, 5, 20),
-      );
+      expect(controller.studying?.seen, DateTime.utc(2026, 12, 16, 10, 5, 20));
       await at(const Duration(minutes: 6));
       await controller.endStudy();
       final period = (await store.studyPeriods()).single;
@@ -718,38 +717,44 @@ void main() {
       expect(controller.restrictionForSource(_player), 'Daily budget reached');
     });
 
-    test('paused, the switch offers to study in another rule app in front, '
-        'and starting it ends the paused period when its app was last seen', () async {
-      await controller.saveRule(
-        ActivityRule(
-          id: 'editor',
-          name: 'Editor',
-          sources: ['windows:editor.exe'],
-          focusBlock: false,
-          dailyMinutes: 120,
-        ),
-      );
-      await at(Duration.zero);
-      await controller.startStudy(_player);
-      await at(const Duration(seconds: 10));
-      await at(const Duration(seconds: 20), source: 'windows:editor.exe');
-      expect(controller.studying?.source, _player);
-      expect(controller.studySwitch, (
-        start: true,
-        source: 'windows:editor.exe',
-        label: 'Studying: ${sourceName('windows:editor.exe')}',
-      ));
-      // Opening the tray keeps the offer.
-      await at(const Duration(seconds: 21), source: 'windows:explorer.exe');
-      expect(controller.studySwitch?.source, 'windows:editor.exe');
-      await controller.startStudy('windows:editor.exe');
-      expect(controller.studying?.source, 'windows:editor.exe');
-      expect(controller.studying?.start, DateTime.utc(2026, 12, 16, 10, 0, 21));
-      final period = (await store.studyPeriods()).single;
-      expect(period.source, _player);
-      expect(period.end, DateTime.utc(2026, 12, 16, 10, 0, 10));
-      expect(controller.studySwitch?.label, 'Done studying');
-    });
+    test(
+      'paused, the switch offers to study in another rule app in front, '
+      'and starting it ends the paused period when its app was last seen',
+      () async {
+        await controller.saveRule(
+          ActivityRule(
+            id: 'editor',
+            name: 'Editor',
+            sources: ['windows:editor.exe'],
+            focusBlock: false,
+            dailyMinutes: 120,
+          ),
+        );
+        await at(Duration.zero);
+        await controller.startStudy(_player);
+        await at(const Duration(seconds: 10));
+        await at(const Duration(seconds: 20), source: 'windows:editor.exe');
+        expect(controller.studying?.source, _player);
+        expect(controller.studySwitch, (
+          start: true,
+          source: 'windows:editor.exe',
+          label: 'Studying: ${sourceName('windows:editor.exe')}',
+        ));
+        // Opening the tray keeps the offer.
+        await at(const Duration(seconds: 21), source: 'windows:explorer.exe');
+        expect(controller.studySwitch?.source, 'windows:editor.exe');
+        await controller.startStudy('windows:editor.exe');
+        expect(controller.studying?.source, 'windows:editor.exe');
+        expect(
+          controller.studying?.start,
+          DateTime.utc(2026, 12, 16, 10, 0, 21),
+        );
+        final period = (await store.studyPeriods()).single;
+        expect(period.source, _player);
+        expect(period.end, DateTime.utc(2026, 12, 16, 10, 0, 10));
+        expect(controller.studySwitch?.label, 'Done studying');
+      },
+    );
 
     test('paused, with no rule app or only a blocked one in front, it offers '
         'Done studying for the paused period', () async {
@@ -810,11 +815,10 @@ void main() {
       controller.addListener(() => notified++);
       final session = controller.studySessions([_player]).single;
       expect(session.studied, isFalse);
-      expect(await controller.markStudy(
-        session.source,
-        session.start,
-        session.end,
-      ), isTrue);
+      expect(
+        await controller.markStudy(session.source, session.start, session.end),
+        isTrue,
+      );
       expect(notified, greaterThan(0));
       expect(controller.restrictionForSource(_player), isNull);
       for (var i = 0; i < 100 && controller.blockedSource != null; i++) {
@@ -837,6 +841,7 @@ void main() {
     late DateTime now;
     late String? foreground;
     late List<MethodCall> calls;
+    late _Alerts alerts;
 
     setUp(() async {
       now = DateTime.utc(2026, 12, 16, 10);
@@ -868,9 +873,11 @@ void main() {
             }
           });
       store = LocalStore.memory();
+      alerts = _Alerts(android: true);
       controller = AppController(
         store: store,
         tracker: _Android(),
+        completionAlerts: alerts,
         clock: () => now,
       );
       await controller.initialize(poll: false);
@@ -932,6 +939,28 @@ void main() {
       await controller.reloadUsage();
       expect(controller.restrictionForSource(_video), 'Daily budget reached');
     });
+
+    test(
+      'the away timeout shows one notice that says to tap Studying',
+      () async {
+        await at(Duration.zero, _video);
+        await controller.startStudy(_video);
+        await at(const Duration(seconds: 10), null);
+        await at(const Duration(minutes: 6), null);
+        await at(const Duration(minutes: 7), null);
+        for (var i = 0; i < 5; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        final ended = alerts.shown.where((n) => n.$1 == 'Study ended');
+        expect(ended, [
+          (
+            'Study ended',
+            "${sourceName(_video)} counts again. Tap Studying if you're still "
+                'studying.',
+          ),
+        ]);
+      },
+    );
 
     test('the home screen for under 5 minutes keeps it running', () async {
       await at(Duration.zero, _video);
@@ -1179,6 +1208,132 @@ void main() {
       expect(alerts.shown, hasLength(toasts));
     }
 
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    List<(String, String)> ended() =>
+        alerts.shown.where((n) => n.$1 == 'Study ended').toList();
+
+    test('the away timeout shows one notice with the shortcut', () async {
+      await at(Duration.zero, source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 30));
+      await at(const Duration(seconds: 31), source: 'windows:editor.exe');
+      await at(const Duration(minutes: 5, seconds: 30));
+      await settle();
+      expect(ended(), isEmpty);
+      await at(const Duration(minutes: 5, seconds: 31));
+      await at(const Duration(minutes: 6));
+      await at(const Duration(minutes: 7));
+      await settle();
+      expect(controller.studying, isNull);
+      expect(ended(), [
+        (
+          'Study ended',
+          "player counts again. Press Ctrl+Alt+Shift+S if you're still studying.",
+        ),
+      ]);
+    });
+
+    test('without the shortcut the notice points to the tray menu', () async {
+      free = false;
+      controller.dispose();
+      controller = await open();
+      controller.earnedTimeEnabled = false;
+      expect(controller.studyHotkeyRegistered, isFalse);
+      await at(Duration.zero, source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 30));
+      await at(const Duration(minutes: 6), source: 'windows:editor.exe');
+      await settle();
+      expect(ended(), [
+        (
+          'Study ended',
+          'player counts again. Use Studying in the tray menu if you\'re '
+              'still studying.',
+        ),
+      ]);
+    });
+
+    test('the end of the day shows the notice', () async {
+      await at(const Duration(hours: 13, minutes: 59), source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(hours: 13, minutes: 59, seconds: 59));
+      await at(const Duration(hours: 14, seconds: 1));
+      await settle();
+      expect(controller.studying, isNull);
+      expect(ended(), hasLength(1));
+    });
+
+    test('ending it yourself shows no notice', () async {
+      await at(Duration.zero, source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 30));
+      await controller.endStudy();
+      await at(const Duration(minutes: 20));
+      await settle();
+      expect(ended(), isEmpty);
+    });
+
+    test('the shortcut ending it shows only its own notice', () async {
+      await at(Duration.zero, source: _player);
+      await press(1);
+      await at(const Duration(seconds: 30));
+      await press(2);
+      await at(const Duration(minutes: 20));
+      await settle();
+      expect(alerts.shown.last.$1, 'Done studying');
+      expect(ended(), isEmpty);
+    });
+
+    test(
+      'starting study in another app shows no notice for the paused one',
+      () async {
+        await controller.saveRule(
+          ActivityRule(
+            id: 'editor',
+            name: 'Editor',
+            sources: ['windows:editor.exe'],
+            focusBlock: false,
+            dailyMinutes: 120,
+          ),
+        );
+        await at(Duration.zero, source: _player);
+        await controller.startStudy(_player);
+        await at(const Duration(seconds: 30), source: 'windows:editor.exe');
+        await controller.startStudy('windows:editor.exe');
+        await settle();
+        expect(controller.studying?.source, 'windows:editor.exe');
+        expect(ended(), isEmpty);
+      },
+    );
+
+    test('a period closed at startup shows no notice', () async {
+      await at(Duration.zero, source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 12));
+      controller.dispose();
+      now = now.add(const Duration(minutes: 10));
+      controller = await open();
+      await settle();
+      expect(controller.studying, isNull);
+      expect(ended(), isEmpty);
+    });
+
+    test('a failing notification does not break ending study', () async {
+      alerts.fail = true;
+      await at(Duration.zero, source: _player);
+      await controller.startStudy(_player);
+      await at(const Duration(seconds: 30));
+      await at(const Duration(minutes: 6), source: 'windows:editor.exe');
+      await settle();
+      expect(controller.studying, isNull);
+      expect((await store.studyPeriods()).single.source, _player);
+    });
+
     test('it is held only while tracking is on', () async {
       expect(hotkeyCalls, [true]);
       expect(controller.studyHotkeyRegistered, isTrue);
@@ -1312,9 +1467,8 @@ void main() {
     late DateTime now;
     late String me;
     final day = DateTime.utc(2026, 12, 16);
-    DateTime t(int h, int m, [int s = 0]) => day.add(
-      Duration(hours: h, minutes: m, seconds: s),
-    );
+    DateTime t(int h, int m, [int s = 0]) =>
+        day.add(Duration(hours: h, minutes: m, seconds: s));
 
     setUp(() async {
       now = t(11, 0);
@@ -1346,7 +1500,13 @@ void main() {
       for (final use in [
         _use('y', me, _video, t(-1, 50), const Duration(minutes: 20)),
         _use('a1', me, _video, t(10, 0), const Duration(minutes: 10)),
-        _use('a2', me, _video, t(10, 10, 30), const Duration(minutes: 9, seconds: 30)),
+        _use(
+          'a2',
+          me,
+          _video,
+          t(10, 10, 30),
+          const Duration(minutes: 9, seconds: 30),
+        ),
         _use('b', me, _video, t(10, 30), const Duration(minutes: 10)),
         _use('pc', 'pc', _video, t(9, 0), const Duration(minutes: 5)),
         _use('t', me, 'android:track.app', t(9, 0), const Duration(minutes: 5)),

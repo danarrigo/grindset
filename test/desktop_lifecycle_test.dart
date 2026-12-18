@@ -382,45 +382,39 @@ void main() {
     );
   }
 
-  test(
-    'showRestriction marks visible and dismissRestriction retries after a failed dismissal',
-    () async {
-      var failDismiss = true;
-      var dismissCalls = 0;
-      messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, (
-        call,
-      ) async {
-        if (call.method == 'presentRestriction') return 'shown';
-        if (call.method == 'dismissRestriction') {
-          dismissCalls++;
-          if (failDismiss) throw PlatformException(code: 'DISMISS_FAILED');
-          return null;
-        }
+  test('showRestriction marks visible and dismissRestriction retries after a failed dismissal', () async {
+    var failDismiss = true;
+    var dismissCalls = 0;
+    messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, (
+      call,
+    ) async {
+      if (call.method == 'presentRestriction') return 'shown';
+      if (call.method == 'dismissRestriction') {
+        dismissCalls++;
+        if (failDismiss) throw PlatformException(code: 'DISMISS_FAILED');
         return null;
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(
-          NativeTracker.windowsChannel,
-          null,
-        ),
-      );
-      final lifecycle = DesktopLifecycle(
-        quit: () async {},
-        manageStartup: false,
-      );
-      lifecycle.visible.value = false;
-      expect(await lifecycle.showRestriction(app), isTrue);
-      expect(lifecycle.visible.value, isTrue);
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        NativeTracker.windowsChannel,
+        null,
+      ),
+    );
+    final lifecycle = DesktopLifecycle(quit: () async {}, manageStartup: false);
+    lifecycle.visible.value = false;
+    expect(await lifecycle.showRestriction(app), isTrue);
+    expect(lifecycle.visible.value, isTrue);
 
-      await expectLater(
-        lifecycle.dismissRestriction(),
-        throwsA(isA<PlatformException>()),
-      );
-      expect(dismissCalls, 1);
+    await expectLater(
+      lifecycle.dismissRestriction(),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(dismissCalls, 1);
 
-      failDismiss = false;
-      await lifecycle.dismissRestriction();
-      expect(dismissCalls, 2);
-    },
-  );
+    failDismiss = false;
+    await lifecycle.dismissRestriction();
+    expect(dismissCalls, 2);
+  });
 }

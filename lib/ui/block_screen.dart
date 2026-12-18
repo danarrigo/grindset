@@ -33,7 +33,9 @@ class BlockScreen extends StatelessWidget {
         TimeOfDay.fromDateTime(tz.TZDateTime.from(at, c.location))
             .format(context);
     final from = span?.from;
-    final total = from == null ? 0 : span!.until.difference(from).inMicroseconds;
+    final total = from == null
+        ? 0
+        : span!.until.difference(from).inMicroseconds;
     final progress = span == null
         ? null
         : from == null || total <= 0

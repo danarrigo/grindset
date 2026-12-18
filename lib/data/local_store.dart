@@ -257,8 +257,7 @@ class LocalStore extends GeneratedDatabase {
 
   /// Ids of periods removed here that the account may still have.
   Future<Set<String>> removedStudyPeriods() async => {
-    for (final id
-        in jsonDecode(await setting('study_removed') ?? '[]') as List)
+    for (final id in jsonDecode(await setting('study_removed') ?? '[]') as List)
       id as String,
   };
 
@@ -341,7 +340,9 @@ class LocalStore extends GeneratedDatabase {
         destination.path,
       );
     }
-    final directory = await Directory.systemTemp.createTemp('grindset-snapshot-');
+    final directory = await Directory.systemTemp.createTemp(
+      'grindset-snapshot-',
+    );
     try {
       final snapshot = File('${directory.path}/snapshot.sqlite');
       await customStatement('VACUUM INTO ?', [snapshot.path]);

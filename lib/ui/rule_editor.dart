@@ -282,14 +282,15 @@ class _RuleEditorState extends State<RuleEditor> {
   /// Apps this device has used or found. A known service brings all of its
   /// apps and websites, so picking Instagram here covers Instagram everywhere.
   List<_Choice> _deviceApps() {
-    final observed = {
-      ...widget.sources,
-      ..._windowsApps.keys,
-      ..._installed.keys,
-      ...?widget.rule?.sources,
-    }
-        .map((s) => s.startsWith('windows:') ? s.toLowerCase() : s)
-        .where(syncableSource);
+    final observed =
+        {
+              ...widget.sources,
+              ..._windowsApps.keys,
+              ..._installed.keys,
+              ...?widget.rule?.sources,
+            }
+            .map((s) => s.startsWith('windows:') ? s.toLowerCase() : s)
+            .where(syncableSource);
     return [
       for (final MapEntry(:key, :value) in _group(observed).entries)
         if (serviceNamed(key) case final service?)

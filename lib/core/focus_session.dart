@@ -54,11 +54,7 @@ class FocusSession {
 
 /// A focus session paused on this device: what is left of it to resume.
 class PausedFocus {
-  PausedFocus({
-    required this.id,
-    required this.label,
-    required this.left,
-  }) {
+  PausedFocus({required this.id, required this.label, required this.left}) {
     if (left <= Duration.zero || left > const Duration(days: 1)) {
       throw ArgumentError('Paused focus time must be positive.');
     }

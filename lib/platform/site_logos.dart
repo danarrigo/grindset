@@ -254,9 +254,8 @@ class SiteLogos {
             !_allowedTargetHost(current.host, baseHost)) {
           return null;
         }
-        final resolved = await InternetAddress.lookup(
-          current.host,
-        ).timeout(const Duration(seconds: 5));
+        final resolved = await InternetAddress.lookup(current.host)
+            .timeout(const Duration(seconds: 5));
         if (resolved.isEmpty || !resolved.every(_isPublicAddress)) {
           return null;
         }

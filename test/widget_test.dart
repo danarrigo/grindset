@@ -2009,10 +2009,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(controller.timezone, 'UTC');
-      expect(
-        tester.widget<DropdownMenu<String>>(menu).initialSelection,
-        'UTC',
-      );
+      expect(tester.widget<DropdownMenu<String>>(menu).initialSelection, 'UTC');
       // Editable text inside DropdownMenu reverted back to UTC.
       final field = find.descendant(of: menu, matching: find.byType(TextField));
       expect(tester.widget<TextField>(field).controller?.text, 'UTC');
@@ -2367,7 +2364,10 @@ void main() {
     final marked = (await store.studyPeriods()).firstWhere(
       (p) => p.id != 'studied',
     );
-    expect((marked.deviceId, marked.start, marked.end), (me, t(8, 0), t(8, 20)));
+    expect(
+      (marked.deviceId, marked.start, marked.end),
+      (me, t(8, 0), t(8, 20)),
+    );
     await tester.tap(inSession(1, 'Undo'));
     await tester.pumpAndSettle();
     expect(inSession(1, 'Mark as study'), findsOneWidget);

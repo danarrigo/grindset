@@ -549,11 +549,7 @@ class _Fact extends StatelessWidget {
               alignment: PlaceholderAlignment.middle,
               child: Padding(
                 padding: const EdgeInsets.only(left: 6),
-                child: Icon(
-                  Icons.info_outline,
-                  size: 16,
-                  color: palette.muted,
-                ),
+                child: Icon(Icons.info_outline, size: 16, color: palette.muted),
               ),
             ),
         ],

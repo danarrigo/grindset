@@ -22,42 +22,51 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const key = 'sb-test-auth-token';
 
-  test('a session is kept in secure storage and not in the plain one', () async {
-    FlutterSecureStorage.setMockInitialValues({});
-    final plain = _Plain();
-    final storage = SecureAuthStorage(key: key, legacy: plain);
+  test(
+    'a session is kept in secure storage and not in the plain one',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final plain = _Plain();
+      final storage = SecureAuthStorage(key: key, legacy: plain);
 
-    expect(await storage.hasAccessToken(), isFalse);
-    await storage.persistSession('session-1');
+      expect(await storage.hasAccessToken(), isFalse);
+      await storage.persistSession('session-1');
 
-    expect(await storage.hasAccessToken(), isTrue);
-    expect(await storage.accessToken(), 'session-1');
-    expect(plain.session, isNull);
-    expect(await const FlutterSecureStorage().read(key: key), 'session-1');
-  });
+      expect(await storage.hasAccessToken(), isTrue);
+      expect(await storage.accessToken(), 'session-1');
+      expect(plain.session, isNull);
+      expect(await const FlutterSecureStorage().read(key: key), 'session-1');
+    },
+  );
 
-  test('a session saved by an earlier version moves over once and signs in', () async {
-    FlutterSecureStorage.setMockInitialValues({});
-    final plain = _Plain('old-session');
-    final storage = SecureAuthStorage(key: key, legacy: plain);
+  test(
+    'a session saved by an earlier version moves over once and signs in',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final plain = _Plain('old-session');
+      final storage = SecureAuthStorage(key: key, legacy: plain);
 
-    expect(await storage.hasAccessToken(), isTrue);
-    expect(await storage.accessToken(), 'old-session');
-    expect(await const FlutterSecureStorage().read(key: key), 'old-session');
-    expect(plain.session, isNull);
-    expect(await storage.accessToken(), 'old-session');
-  });
+      expect(await storage.hasAccessToken(), isTrue);
+      expect(await storage.accessToken(), 'old-session');
+      expect(await const FlutterSecureStorage().read(key: key), 'old-session');
+      expect(plain.session, isNull);
+      expect(await storage.accessToken(), 'old-session');
+    },
+  );
 
-  test('the secure session wins over a stale plain one, which is cleared on save', () async {
-    FlutterSecureStorage.setMockInitialValues({key: 'secure-session'});
-    final plain = _Plain('stale');
-    final storage = SecureAuthStorage(key: key, legacy: plain);
+  test(
+    'the secure session wins over a stale plain one, which is cleared on save',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({key: 'secure-session'});
+      final plain = _Plain('stale');
+      final storage = SecureAuthStorage(key: key, legacy: plain);
 
-    expect(await storage.accessToken(), 'secure-session');
-    await storage.persistSession('newer');
-    expect(plain.session, isNull);
-    expect(await storage.accessToken(), 'newer');
-  });
+      expect(await storage.accessToken(), 'secure-session');
+      await storage.persistSession('newer');
+      expect(plain.session, isNull);
+      expect(await storage.accessToken(), 'newer');
+    },
+  );
 
   test('removing the session clears both places', () async {
     FlutterSecureStorage.setMockInitialValues({key: 'secure-session'});

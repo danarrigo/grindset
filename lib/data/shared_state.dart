@@ -335,12 +335,7 @@ class SharedState {
         )
         .getSingleOrNull();
     if (pending == null) {
-      await _apply(
-        kind,
-        id,
-        value,
-        trimUnconfirmedFocus: trimUnconfirmedFocus,
-      );
+      await _apply(kind, id, value, trimUnconfirmedFocus: trimUnconfirmedFocus);
     }
   }
 
