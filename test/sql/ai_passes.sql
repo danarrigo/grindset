@@ -10,6 +10,7 @@ end $$;
 begin;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.devices(user_id,id,label,platform) values(auth.uid(),'phone','Phone','Android');
 -- The app's upload: a retry of the same pass keeps the stored one.
 insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
@@ -36,8 +37,15 @@ begin
     exception when check_violation then denied := true; end;
     if not denied then raise exception 'Invalid pass was accepted: %', bad; end if;
   end loop;
+  denied := false;
+  begin
+    insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'future','phone','web:example.com',now()+interval '1 hour',now()+interval '1 hour 5 minutes');
+  exception when invalid_datetime_format then denied := true; end;
+  if not denied then raise exception 'Future AI pass was accepted'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"22222222-2222-4222-8222-22222222222a"}',false);
 do $$
 declare denied boolean := false;
 begin
@@ -49,6 +57,7 @@ begin
   if not denied then raise exception 'Another account added a pass'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 select public.delete_account();
 reset role;
 do $$ begin

@@ -1,18 +1,25 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Status, useAction } from "@/components/status-form";
-import { recoveryToken, requestReset, setPassword } from "@/lib/reset";
+import { callbackError, recoveryToken, requestReset, setPassword } from "@/lib/reset";
 
 export function ResetForm() {
   const [token, setToken] = useState<string | null>(null);
   const { status, setStatus, busy, done, run } = useAction();
+  const handled = useRef(false);
 
   useEffect(() => {
-    setToken(recoveryToken(window.location.hash));
-    // Remove the one-time sign-in from the address bar and history at once.
+    if (handled.current) return;
+    handled.current = true;
+    const error = callbackError(window.location.search, window.location.hash);
+    if (error) {
+      setStatus(error);
+    } else {
+      setToken(recoveryToken(window.location.hash));
+    }
     window.history.replaceState(null, "", window.location.pathname);
-  }, []);
+  }, [setStatus]);
 
   function request(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -20,7 +27,7 @@ export function ResetForm() {
     run(() => requestReset(globalThis.fetch.bind(globalThis), email), "Sending…");
   }
 
-  function change(event: FormEvent<HTMLFormElement>) {
+  async function change(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const password = String(data.get("password"));
@@ -28,7 +35,8 @@ export function ResetForm() {
       setStatus("The two passwords don’t match.");
       return;
     }
-    run(() => setPassword(globalThis.fetch.bind(globalThis), token!, password), "Saving…");
+    const result = await run(() => setPassword(globalThis.fetch.bind(globalThis), token!, password), "Saving…");
+    if (result?.expired) setToken(null);
   }
 
   return (

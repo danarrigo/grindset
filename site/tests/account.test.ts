@@ -25,9 +25,47 @@ test("an unconfirmed email is explained", async () => {
   expect((await deleteAccount(fetch, "a@example.test", "pw")).message).toMatch(/never confirmed/);
 });
 
-test("server and network failures say nothing was deleted", async () => {
-  let { fetch } = server([{ status: 200, body: { access_token: "t" } }, { status: 500 }]);
-  expect((await deleteAccount(fetch, "a", "b")).message).toMatch(/Nothing was deleted/);
-  ({ fetch } = server([new TypeError("offline")]));
-  expect((await deleteAccount(fetch, "a", "b")).ok).toBe(false);
+test("rate-limit and 5xx auth errors are distinguished from wrong credentials", async () => {
+  const limited = await deleteAccount(server([{ status: 429 }]).fetch, "a@example.test", "pw");
+  expect(limited.ok).toBe(false);
+  expect(limited.message).toMatch(/Too many/);
+  expect(limited.message).not.toMatch(/did not match/);
+
+  const outage = await deleteAccount(server([{ status: 502 }]).fetch, "a@example.test", "pw");
+  expect(outage.ok).toBe(false);
+  expect(outage.message).toMatch(/server had a problem/);
+  expect(outage.message).not.toMatch(/did not match/);
+});
+
+test("malformed or empty access_token fails cleanly without calling delete RPC", async () => {
+  const badJsonFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError("bad json");
+    },
+  });
+  expect((await deleteAccount(badJsonFetch, "a@example.test", "pw")).message).toMatch(/Unexpected response/);
+
+  const { calls, fetch } = server([{ status: 200, body: { access_token: "" } }]);
+  const result = await deleteAccount(fetch, "a@example.test", "pw");
+  expect(result.ok).toBe(false);
+  expect(result.message).toMatch(/Unexpected response/);
+  expect(calls).toHaveLength(1);
+});
+
+test("server and network failures on delete log out best-effort and say nothing was deleted", async () => {
+  const first = server([{ status: 200, body: { access_token: "t1" } }, { status: 500 }, { status: 204 }]);
+  expect((await deleteAccount(first.fetch, "a", "b")).message).toMatch(/Nothing was deleted/);
+  expect(first.calls).toHaveLength(3);
+  expect(first.calls[2].url).toBe(`${project}/auth/v1/logout`);
+  expect(first.calls[2].options.headers.Authorization).toBe("Bearer t1");
+
+  const second = server([{ status: 200, body: { access_token: "t2" } }, new TypeError("offline"), new TypeError("still offline")]);
+  expect((await deleteAccount(second.fetch, "a", "b")).message).toMatch(/Nothing was deleted/);
+  expect(second.calls).toHaveLength(3);
+  expect(second.calls[2].url).toBe(`${project}/auth/v1/logout`);
+
+  const third = server([new TypeError("offline")]);
+  expect((await deleteAccount(third.fetch, "a", "b")).ok).toBe(false);
 });

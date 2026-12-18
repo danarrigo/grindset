@@ -566,13 +566,13 @@ void main() {
       await pair();
       await heartbeat();
       expect(controller.restrictionForSource(source), isNull);
-      // A browser the extension cannot report from is never verified.
+      // Brave is supported by the extension too, so it asks to turn it on.
       source = 'windows:brave.exe';
       await controller.refresh();
       now = now.add(const Duration(seconds: 11));
       expect(
         controller.restrictionForSource(source),
-        contains('Use Chrome, Edge, Firefox or Zen'),
+        contains('turn on the Grindset extension'),
       );
       // Once the session is over, browsers are left alone again.
       now = now.add(const Duration(minutes: 30));
@@ -583,10 +583,28 @@ void main() {
   test(
     'an unfocused heartbeat from a different extension origin does not erase another browser observation',
     () async {
-      await pair();
       source = 'windows:firefox.exe';
       const firefoxOrigin = 'moz-extension://11111111-1111-4111-8111-111111111111';
       const zenOrigin = 'moz-extension://22222222-2222-4222-8222-222222222222';
+      final firefoxPair = await request(
+        '/v1/pair',
+        origin: firefoxOrigin,
+        body: {'code': bridge.beginPairing()},
+        authorized: false,
+      );
+      expect(firefoxPair.$1, 200);
+      final firefoxToken = firefoxPair.$2['token'] as String;
+      final zenPair = await request(
+        '/v1/pair',
+        origin: zenOrigin,
+        body: {'code': bridge.beginPairing()},
+        authorized: false,
+      );
+      expect(zenPair.$1, 200);
+      final zenToken = zenPair.$2['token'] as String;
+      expect(firefoxToken, isNot(zenToken));
+
+      token = firefoxToken;
       final focused = await request(
         '/v1/heartbeat',
         origin: firefoxOrigin,
@@ -600,6 +618,20 @@ void main() {
       expect(focused.$1, 200);
       expect(bridge.observationFor(source)?.source, 'web:example.com');
 
+      // A token issued for Firefox is rejected for Zen's origin.
+      final wrongOrigin = await request(
+        '/v1/heartbeat',
+        origin: zenOrigin,
+        body: {
+          'browser': 'firefox',
+          'domain': 'other.test',
+          'focused': false,
+          'mediaPlaying': false,
+        },
+      );
+      expect(wrongOrigin.$1, 401);
+
+      token = zenToken;
       final otherBlur = await request(
         '/v1/heartbeat',
         origin: zenOrigin,

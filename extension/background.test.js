@@ -137,3 +137,226 @@ test("apply redirects blocked tabs across all windows and unfocused content hear
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(observations, []);
 });
+
+test("manifest restricts web_accessible_resources and forbids framing extension pages", () => {
+  assert.deepEqual(manifest.web_accessible_resources, [{resources: ["blocked.html"], matches: ["<all_urls>"]}]);
+  assert.ok(manifest.content_security_policy.extension_pages.includes("frame-ancestors 'none'"));
+});
+
+test("top-level init sets TRUSTED_CONTEXTS access level and ensures grindset alarm idempotently", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  const accessLevels = [];
+  const createdAlarms = [];
+  let alarmPresent = null;
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {
+      local: {
+        get: async () => ({token: "paired"}),
+        set: async () => {},
+        remove: async () => {},
+        setAccessLevel: async level => { accessLevels.push(level); },
+      },
+    },
+    declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {query: async () => [], onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {get: async () => ({focused: true}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {
+      get: async name => (name === "grindset" ? alarmPresent : null),
+      create: async (name, info) => { alarmPresent = {name, ...info}; createdAlarms.push({name, info}); },
+      onAlarm: event("alarm"),
+    },
+  };
+  globalThis.fetch = async () => ({ok: true, status: 200, json: async () => ({enabled: false})});
+
+  await import(`./background.js?case=init-${Date.now()}`);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(accessLevels, [{accessLevel: "TRUSTED_CONTEXTS"}]);
+  assert.deepEqual(createdAlarms, [{name: "grindset", info: {periodInMinutes: 0.5}}]);
+
+  // Second load with alarm already present does not recreate it.
+  await import(`./background.js?case=init2-${Date.now() + 1}`);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(accessLevels.length, 2);
+  assert.equal(createdAlarms.length, 1);
+});
+
+test("transient poll and event failures keep rules until consecutive failures exceed grace window", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  let currentRules = [];
+  let shouldFail = false;
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token: "paired"}), remove: async () => {}}},
+    declarativeNetRequest: {
+      getDynamicRules: async () => currentRules,
+      updateDynamicRules: async ({addRules}) => { currentRules = addRules; },
+    },
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {
+      query: async () => [{id: 1, windowId: 10, active: true, url: "https://example.com/"}],
+      update: async () => {},
+      onActivated: event("activated"),
+      onUpdated: event("updated"),
+    },
+    windows: {get: async () => ({focused: true}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  globalThis.fetch = async () => {
+    if (shouldFail) throw new Error("timeout");
+    return {ok: true, status: 200, json: async () => ({enabled: true, blocked: [{domain: "youtube.com"}]})};
+  };
+
+  const realNow = Date.now;
+  let clock = 1_000_000;
+  Date.now = () => clock;
+  try {
+    await import(`./background.js?case=grace-${realNow()}`);
+    await listeners.alarm();
+    assert.equal(currentRules.length, 1);
+
+    // Single transient failure from tab/window events must not wipe rules.
+    shouldFail = true;
+    await listeners.activated();
+    await listeners.focus();
+    assert.equal(currentRules.length, 1);
+
+    // Three rapid failures inside 30s grace window must not wipe rules.
+    await listeners.alarm();
+    clock += 5000;
+    await listeners.alarm();
+    clock += 5000;
+    await listeners.alarm();
+    assert.equal(currentRules.length, 1);
+
+    // Once >= 30s elapsed with consecutive failures, rules are cleared.
+    clock += 25000;
+    await listeners.alarm();
+    assert.equal(currentRules.length, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("tabs.onUpdated filters background tabs, preserves mediaPlaying, and sends per-session instance ID", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  const heartbeats = [];
+  const sessionStore = {};
+  let activeTab = {id: 5, windowId: 10, active: true, audible: false, url: "https://youtube.com/watch?v=1"};
+  let focusedWindowId = 10;
+
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {
+      local: {get: async () => ({token: "paired"}), remove: async () => {}},
+      session: {
+        get: async key => ({[key]: sessionStore[key]}),
+        set: async patch => { Object.assign(sessionStore, patch); },
+      },
+    },
+    declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {
+      query: async () => [activeTab],
+      update: async () => {},
+      onActivated: event("activated"),
+      onUpdated: event("updated"),
+    },
+    windows: {
+      get: async id => ({focused: id === focusedWindowId}),
+      onFocusChanged: event("focus"),
+    },
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    const parsed = new URL(url);
+    if (parsed.pathname === "/v1/heartbeat") {
+      heartbeats.push(JSON.parse(init.body));
+      return {ok: true, status: 200, json: async () => ({enabled: true})};
+    }
+    return {ok: true, status: 200, json: async () => ({enabled: true, blocked: []})};
+  };
+
+  await import(`./background.js?case=media-${Date.now()}`);
+
+  // Content script reports mediaPlaying: true on active tab.
+  await new Promise(resolve => listeners.message(
+    {type: "heartbeat", focused: true, mediaPlaying: true},
+    {tab: activeTab, frameId: 0},
+    resolve,
+  ));
+  assert.equal(heartbeats.length, 1);
+  assert.equal(heartbeats[0].mediaPlaying, true);
+  assert.equal(typeof heartbeats[0].instance, "string");
+  assert.ok(heartbeats[0].instance.length >= 16);
+  assert.equal(sessionStore.instance, heartbeats[0].instance);
+
+  // Background tab update must be ignored completely.
+  await listeners.updated(99, {status: "complete"}, {id: 99, windowId: 10, active: false, url: "https://bg.example.com/"});
+  assert.equal(heartbeats.length, 1);
+
+  // Active tab in unfocused window must be ignored completely.
+  await listeners.updated(88, {url: "https://other.example.com/"}, {id: 88, windowId: 20, active: true, url: "https://other.example.com/"});
+  assert.equal(heartbeats.length, 1);
+
+  // Active tab update in focused window preserves mediaPlaying: true and reuses instance ID.
+  await listeners.updated(5, {status: "complete"}, activeTab);
+  assert.equal(heartbeats.length, 2);
+  assert.equal(heartbeats[1].mediaPlaying, true);
+  assert.equal(heartbeats[1].instance, heartbeats[0].instance);
+
+  // Switching to an audible tab without a content-script heartbeat reports mediaPlaying: true.
+  activeTab = {id: 6, windowId: 10, active: true, audible: true, url: "https://spotify.com/"};
+  await listeners.updated(6, {status: "complete"}, activeTab);
+  assert.equal(heartbeats.length, 3);
+  assert.equal(heartbeats[2].mediaPlaying, true);
+
+  // Switching to a silent different tab resets mediaPlaying to false.
+  activeTab = {id: 7, windowId: 10, active: true, audible: false, url: "https://docs.example.com/"};
+  await listeners.updated(7, {status: "complete"}, activeTab);
+  assert.equal(heartbeats.length, 4);
+  assert.equal(heartbeats[3].mediaPlaying, false);
+});
+
+test("detects Chromium forks (Brave, Vivaldi, Opera) separately from Chrome", async () => {
+  const originalNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const cases = [
+    {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36 OPR/110.0.0.0"}, expected: "opera"},
+    {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36 Vivaldi/6.7.3329.24"}, expected: "vivaldi"},
+    {nav: {userAgent: "Mozilla/5.0 Chrome/124.0.0.0 Safari/537.36", brave: {}}, expected: "brave"},
+  ];
+  try {
+    for (const [idx, item] of cases.entries()) {
+      Object.defineProperty(globalThis, "navigator", {value: item.nav, configurable: true});
+      const listeners = {};
+      const event = name => ({addListener: listener => { listeners[name] = listener; }});
+      const asked = [];
+      globalThis.chrome = {
+        runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+        storage: {local: {get: async () => ({token: "paired"}), remove: async () => {}}},
+        declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+        action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+        tabs: {query: async () => [], onActivated: event("activated"), onUpdated: event("updated")},
+        windows: {onFocusChanged: event("focus")},
+        idle: {onStateChanged: event("idle")},
+        alarms: {onAlarm: event("alarm")},
+      };
+      globalThis.fetch = async url => {
+        asked.push(new URL(url));
+        return {ok: true, status: 200, json: async () => ({enabled: false})};
+      };
+      await import(`./background.js?case=fork-${idx}-${Date.now()}`);
+      await listeners.alarm();
+      assert.equal(asked[0].searchParams.get("browser"), item.expected);
+    }
+  } finally {
+    if (originalNavigator) Object.defineProperty(globalThis, "navigator", originalNavigator);
+  }
+});

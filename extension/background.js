@@ -1,14 +1,61 @@
-import {hostFromUrl, buildRules, restrictionForHost, badge} from "./policy.js";
+import {hostFromUrl, buildRules, restrictionForHost, badge, MAX_DYNAMIC_RULES} from "./policy.js";
 
 const base = "http://127.0.0.1:47831/v1";
-// Firefox and its forks (Zen, LibreWolf, Floorp, Waterfox) all report "Firefox/".
-const browser = navigator.userAgent.includes("Firefox/") ? "firefox" : navigator.userAgent.includes("Edg/") ? "edge" : "chrome";
+const DISCONNECT_FAILURES = 3;
+const DISCONNECT_GRACE_MS = 30000;
+
+function detectBrowser(nav = globalThis.navigator) {
+  const ua = nav?.userAgent ?? "";
+  if (ua.includes("Firefox/")) return "firefox";
+  if (ua.includes("Edg/")) return "edge";
+  if (ua.includes("OPR/")) return "opera";
+  if (ua.includes("Vivaldi")) return "vivaldi";
+  if (ua.includes("Brave") || nav?.brave || nav?.userAgentData?.brands?.some(b => /brave/i.test(b.brand))) return "brave";
+  return "chrome";
+}
+
+const browser = detectBrowser();
 let syncing;
 let policyUpdate = Promise.resolve();
+let failedPolls = 0;
+let firstFailureAt = 0;
+let instanceId;
+let lastMedia = {tabId: null, domain: null, playing: false};
+
+async function getInstanceId() {
+  if (instanceId) return instanceId;
+  try {
+    const stored = await chrome.storage.session?.get?.("instance");
+    if (typeof stored?.instance === "string" && stored.instance) {
+      instanceId = stored.instance;
+      return instanceId;
+    }
+  } catch {}
+  instanceId = crypto.randomUUID?.() ??
+    [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, "0")).join("");
+  try {
+    await chrome.storage.session?.set?.({instance: instanceId});
+  } catch {}
+  return instanceId;
+}
+
+async function ensureInit() {
+  try {
+    await chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"});
+  } catch {}
+  try {
+    const existing = await chrome.alarms.get?.("grindset");
+    if (!existing) await chrome.alarms.create?.("grindset", {periodInMinutes: 0.5});
+  } catch {}
+}
 
 async function request(path, body, paired = true, timeout = 4000) {
   const {token} = await chrome.storage.local.get("token");
-  if (paired && !token) throw new Error("Pair this browser with Grindset first.");
+  if (paired && !token) {
+    const error = new Error("Pair this browser with Grindset first.");
+    error.unpaired = true;
+    throw error;
+  }
   const response = await fetch(base + path, {
     method: body === undefined ? "GET" : "POST",
     headers: {"Content-Type": "application/json", ...(paired ? {Authorization: `Bearer ${token}`} : {})},
@@ -16,14 +63,29 @@ async function request(path, body, paired = true, timeout = 4000) {
     cache: "no-store", signal: AbortSignal.timeout(timeout),
   });
   if (response.status === 401) await chrome.storage.local.remove("token");
-  if (!response.ok) throw new Error(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
+  if (!response.ok) {
+    const error = new Error(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
+    if (response.status === 401) error.unpaired = true;
+    throw error;
+  }
   return response.json();
+}
+
+function dynamicRuleLimit() {
+  const limits = [
+    MAX_DYNAMIC_RULES,
+    chrome.declarativeNetRequest.MAX_NUMBER_OF_REGEX_RULES,
+    chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_RULES,
+    chrome.declarativeNetRequest.MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES,
+  ].filter(value => Number.isInteger(value) && value > 0);
+  return Math.min(...limits);
 }
 
 function apply(config) {
   policyUpdate = policyUpdate.catch(() => {}).then(async () => {
     const previous = await chrome.declarativeNetRequest.getDynamicRules();
-    await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: previous.map(rule => rule.id), addRules: buildRules(config, chrome.runtime.getURL("blocked.html"))});
+    const rules = buildRules(config, chrome.runtime.getURL("blocked.html"), Date.now(), dynamicRuleLimit());
+    await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: previous.map(rule => rule.id), addRules: rules});
     const icon = badge(config);
     await chrome.action.setBadgeBackgroundColor({color: icon.color});
     await chrome.action.setBadgeText({text: icon.text});
@@ -38,28 +100,49 @@ function apply(config) {
             await chrome.tabs.update(tab.id, {url: `${blockedUrl}#${encodeURIComponent(domain)}|${tab.url}`}).catch(() => {});
           }
         }
-      } catch {
-        // Tab or window closed mid-update; blocking rules stay active.
-      }
+      } catch {}
     }
   });
   return policyUpdate;
 }
 
 async function unavailable() {
-  // Closing/quitting the native app must not leave an unbounded stale block.
   await apply({enabled: false});
   await chrome.action.setTitle({title: "Grindset - native app disconnected; blocking is unavailable"});
+}
+
+async function noteRefreshFailure(error) {
+  if (error?.unpaired) {
+    failedPolls = 0;
+    firstFailureAt = 0;
+    await unavailable();
+    return;
+  }
+  const now = Date.now();
+  if (failedPolls === 0) firstFailureAt = now;
+  failedPolls += 1;
+  if (failedPolls >= DISCONNECT_FAILURES && now - firstFailureAt >= DISCONNECT_GRACE_MS) {
+    failedPolls = 0;
+    firstFailureAt = 0;
+    await unavailable();
+  }
 }
 
 async function refresh() {
   if (syncing) return syncing;
   syncing = (async () => {
-    // The query tells Grindset which extension this is, so it can say when it
-    // is out of date. A query, because older apps ignore it.
     const about = new URLSearchParams({browser, version: chrome.runtime.getManifest().version});
-    try { const config = await request(`/rules?${about}`); await apply(config); return config; }
-    catch (error) { await unavailable(); throw error; }
+    let config;
+    try {
+      config = await request(`/rules?${about}`);
+    } catch (error) {
+      await noteRefreshFailure(error);
+      throw error;
+    }
+    failedPolls = 0;
+    firstFailureAt = 0;
+    await apply(config);
+    return config;
   })().finally(() => { syncing = undefined; });
   return syncing;
 }
@@ -73,17 +156,25 @@ async function report(sender, message = {}) {
     if (tab) window = await chrome.windows.get(tab.windowId);
     locked = await chrome.idle.queryState(180) === "locked";
   } catch {
-    // A tab or window closing mid-query is not a Grindset disconnect.
     return;
   }
   const accepted = !sender?.tab || (sender.tab.id === tab?.id && sender.frameId === 0);
   if (!accepted) return;
-  // Unfocused profile timers must not send focused:false every 5s and clobber
-  // another focused browser profile's active observation.
   if (sender?.tab && !window?.focused) return;
   const domain = tab?.url ? hostFromUrl(tab.url) : null;
   const focused = Boolean(domain && window?.focused && !locked && message.focused !== false);
-  await request("/heartbeat", {browser, domain: focused ? domain : null, focused, mediaPlaying: focused && message.mediaPlaying === true});
+  let mediaPlaying;
+  if (sender?.tab) {
+    const playing = Boolean(focused && message.mediaPlaying === true);
+    lastMedia = {tabId: tab?.id ?? null, domain, playing};
+    mediaPlaying = Boolean(focused && (playing || tab?.audible));
+  } else {
+    const sameTab = tab?.id != null && lastMedia.tabId === tab.id && lastMedia.domain === domain;
+    if (!sameTab) lastMedia = {tabId: tab?.id ?? null, domain, playing: false};
+    mediaPlaying = Boolean(focused && (Boolean(tab?.audible) || (sameTab && lastMedia.playing)));
+  }
+  const instance = await getInstanceId();
+  await request("/heartbeat", {browser, instance, domain: focused ? domain : null, focused, mediaPlaying});
   await refresh();
 }
 
@@ -94,6 +185,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       if (!/^\d{6}$/.test(message.code)) throw new Error("Enter the six-digit code shown by Grindset.");
       const {token} = await request("/pair", {code: message.code}, false);
       await chrome.storage.local.set({token});
+      await ensureInit();
       await syncing?.catch(() => {});
       await refresh();
       return {ok: true};
@@ -106,10 +198,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return {ok: true};
     }
     if (sender.url?.startsWith(chrome.runtime.getURL("blocked.html")) && message.type === "pass") {
-      // The AI can take up to half a minute.
       const verdict = await request("/pass", {domain: message.domain, reason: message.reason}, true, 35000);
       if (verdict.allow) {
-        // A refresh already under way may predate the pass.
         await syncing?.catch(() => {});
         await refresh();
       }
@@ -121,16 +211,20 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 async function wake() {
-  // Chrome only; Firefox never exposes extension storage to content scripts.
-  await chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"});
-  await chrome.alarms.create("grindset", {periodInMinutes: 0.5});
+  await ensureInit();
   await refresh().catch(() => {});
 }
+ensureInit();
 chrome.runtime.onInstalled.addListener(wake);
 chrome.runtime.onStartup.addListener(wake);
 chrome.alarms.onAlarm.addListener(() => refresh().catch(() => {}));
-chrome.tabs.onActivated.addListener(() => report().catch(unavailable));
-chrome.tabs.onUpdated.addListener((_id, change) => { if (change.url || change.status === "complete") report().catch(unavailable); });
-chrome.windows.onFocusChanged.addListener(() => report().catch(unavailable));
-chrome.idle.onStateChanged.addListener(() => report().catch(unavailable));
+chrome.tabs.onActivated.addListener(() => report().catch(() => {}));
+chrome.tabs.onUpdated.addListener((_id, change, tab) => {
+  if (!(change.url || change.status === "complete") || !tab?.active) return;
+  return chrome.windows.get(tab.windowId).then(win => {
+    if (win?.focused) return report();
+  }).catch(() => {});
+});
+chrome.windows.onFocusChanged.addListener(() => report().catch(() => {}));
+chrome.idle.onStateChanged.addListener(() => report().catch(() => {}));
 chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());

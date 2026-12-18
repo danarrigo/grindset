@@ -43,12 +43,24 @@ class BrowserBridge {
   final _requests = <Future<void>>{};
   final _random = Random.secure();
   String _token = '';
+  final _tokens = <String, String>{};
   String? _pairing;
   DateTime? _pairingUntil;
   int _attempts = 0;
   final _observations = <String, BrowserObservation>{};
   final _observationOrigins = <String, String?>{};
   final _lastHeartbeat = <String, DateTime>{};
+
+  static bool _sameSecret(String a, String b) {
+    final left = utf8.encode(a);
+    final right = utf8.encode(b);
+    var diff = left.length ^ right.length;
+    final len = left.length < right.length ? left.length : right.length;
+    for (var i = 0; i < len; i++) {
+      diff |= left[i] ^ right[i];
+    }
+    return diff == 0;
+  }
 
   /// Chrome/Edge extension IDs, or a Firefox-based browser's per-install UUID.
   static final _extensionOrigin = RegExp(
@@ -59,6 +71,9 @@ class BrowserBridge {
   static const _browsers = {
     'chrome': 'windows:chrome.exe',
     'edge': 'windows:msedge.exe',
+    'brave': 'windows:brave.exe',
+    'opera': 'windows:opera.exe',
+    'vivaldi': 'windows:vivaldi.exe',
     'firefox': 'windows:firefox.exe',
   };
 
@@ -115,6 +130,21 @@ class BrowserBridge {
     }
     _token = await store.setting('browser_pair_token') ?? _newToken();
     await store.saveSetting('browser_pair_token', _token);
+    _tokens.clear();
+    final savedTokens = await store.setting('browser_pair_tokens');
+    if (savedTokens != null) {
+      try {
+        for (final entry in (jsonDecode(savedTokens) as Map).entries) {
+          if (entry.key is String &&
+              entry.value is String &&
+              _extensionOrigin.hasMatch(entry.key as String)) {
+            _tokens[entry.key as String] = entry.value as String;
+          }
+        }
+      } on Object {
+        // Ignore corrupt token map; legacy token remains usable.
+      }
+    }
     _server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     _server!.listen((request) {
       late final Future<void> pending;
@@ -140,12 +170,30 @@ class BrowserBridge {
 
   Future<void> disconnect() async {
     _token = _newToken();
+    _tokens.clear();
     await store.saveSetting('browser_pair_token', _token);
+    await store.saveSetting('browser_pair_tokens', '{}');
     _pairing = null;
     _observations.clear();
+    _observationOrigins.clear();
     _lastHeartbeat.clear();
     _extensions.clear();
     lastPolicyRequestAt = null;
+  }
+
+  bool _authorized(String? authHeader, String? origin) {
+    if (authHeader == null || !authHeader.startsWith('Bearer ')) return false;
+    final candidate = authHeader.substring(7);
+    if (candidate.isEmpty) return false;
+    if (origin != null) {
+      final bound = _tokens[origin];
+      if (bound != null) return _sameSecret(candidate, bound);
+      return _tokens.isEmpty && _sameSecret(candidate, _token);
+    }
+    for (final token in _tokens.values) {
+      if (_sameSecret(candidate, token)) return true;
+    }
+    return _sameSecret(candidate, _token);
   }
 
   /// When the extension in this browser last reported, even without a page
@@ -230,11 +278,13 @@ class BrowserBridge {
       }
       if (request.uri.path == '/v1/pair' && request.method == 'POST') {
         final body = await _body(request);
+        final code = body['code'];
         if (_pairing == null ||
             _pairingUntil == null ||
             !now().isBefore(_pairingUntil!) ||
             _attempts >= 5 ||
-            body['code'] != _pairing) {
+            code is! String ||
+            !_sameSecret(code, _pairing!)) {
           _attempts++;
           _reply(request, 403, {
             'error': 'Pairing code is invalid, expired or rate-limited.',
@@ -242,10 +292,13 @@ class BrowserBridge {
           return;
         }
         _pairing = null;
-        _reply(request, 200, {'token': _token});
+        final issued = _newToken();
+        _tokens[origin!] = issued;
+        await store.saveSetting('browser_pair_tokens', jsonEncode(_tokens));
+        _reply(request, 200, {'token': issued});
         return;
       }
-      if (request.headers.value('authorization') != 'Bearer $_token') {
+      if (!_authorized(request.headers.value('authorization'), origin)) {
         _reply(request, 401, {
           'error': 'Pair the extension with Grindset first.',
         });
@@ -264,30 +317,39 @@ class BrowserBridge {
                 'domain',
                 'focused',
                 'mediaPlaying',
+                'instance',
               }.contains(key),
             ) ||
             !_browsers.containsKey(body['browser']) ||
             body['focused'] is! bool ||
-            body['mediaPlaying'] is! bool) {
+            body['mediaPlaying'] is! bool ||
+            (body['instance'] != null &&
+                (body['instance'] is! String ||
+                    (body['instance'] as String).isEmpty ||
+                    (body['instance'] as String).length > 128))) {
           throw const FormatException('Invalid heartbeat.');
         }
         final browserSource = _browsers[body['browser']]!;
-        _lastHeartbeat[browserSource] = now();
+        final focused = body['focused'] == true;
+        if (focused) {
+          _lastHeartbeat[browserSource] = now();
+        }
         final domain = body['domain'];
         if (domain != null &&
             (domain is! String || websiteHost(domain) == null)) {
           throw const FormatException('Host identifiers only.');
         }
-        final origin = request.headers.value('origin');
-        if (trackingEnabled() && body['focused'] == true && domain is String) {
+        final instance = body['instance'] as String?;
+        final ownerKey = instance == null ? origin : '$origin|$instance';
+        if (trackingEnabled() && focused && domain is String) {
           _observations[browserSource] = BrowserObservation(
             source: 'web:${websiteHost(domain)}',
             observedAt: now(),
             mediaPlaying: body['mediaPlaying'] == true,
           );
-          _observationOrigins[browserSource] = origin;
+          _observationOrigins[browserSource] = ownerKey;
         } else if (!trackingEnabled() ||
-            _observationOrigins[browserSource] == origin) {
+            _observationOrigins[browserSource] == ownerKey) {
           _observations.remove(browserSource);
           _observationOrigins.remove(browserSource);
         }
@@ -324,7 +386,7 @@ class BrowserBridge {
       _reply(request, 400, {
         'error': 'Invalid request. Send host identifiers, never page URLs or titles.',
       });
-    } on Exception {
+    } on Object {
       // Never log a request body or reflect it into an error response.
       try {
         _reply(request, 503, {
@@ -336,7 +398,7 @@ class BrowserBridge {
     } finally {
       try {
         await request.response.close();
-      } on Exception {
+      } on Object {
         /* Disconnected client. */
       }
     }

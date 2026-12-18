@@ -111,15 +111,31 @@ Future<void> main(List<String> args) async {
     Future<void> Function()? enableWindowsStartup;
     Future<void>? closing;
     Future<void> quit() => closing ??= () async {
-      await cloud?.close();
-      await controller.browserBridge?.close();
-      controller.dispose();
-      await store.close();
-      await desktop?.dispose();
-      if (Platform.isWindows) {
-        await windowManager.destroy();
-      } else {
-        await SystemNavigator.pop();
+      try {
+        try {
+          await cloud?.close();
+        } catch (_) {}
+        try {
+          await controller.browserBridge?.close();
+        } catch (_) {}
+        try {
+          await controller.updates?.close();
+        } catch (_) {}
+        try {
+          controller.dispose();
+        } catch (_) {}
+        try {
+          await store.close();
+        } catch (_) {}
+        try {
+          await desktop?.dispose();
+        } catch (_) {}
+      } finally {
+        if (Platform.isWindows) {
+          await windowManager.destroy();
+        } else {
+          await SystemNavigator.pop();
+        }
       }
     }();
     Future<void> resetDevice() async {

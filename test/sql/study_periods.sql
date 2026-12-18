@@ -5,17 +5,19 @@
 do $$ begin
   if has_table_privilege('anon','public.study_periods','SELECT')
      or has_table_privilege('anon','public.study_periods','INSERT')
-     or has_table_privilege('anon','public.study_periods','DELETE')
-     or has_table_privilege('authenticated','public.study_periods','UPDATE') then
-    raise exception 'Study periods have more access than adding, reading and removing';
+     or has_table_privilege('anon','public.study_periods','UPDATE')
+     or has_table_privilege('anon','public.study_periods','DELETE') then
+    raise exception 'Anonymous study period access is open';
   end if;
-  if not has_table_privilege('authenticated','public.study_periods','DELETE') then
-    raise exception 'Study periods cannot be removed';
+  if not has_table_privilege('authenticated','public.study_periods','DELETE')
+     or not has_table_privilege('authenticated','public.study_periods','UPDATE') then
+    raise exception 'Study periods cannot be updated or removed';
   end if;
 end $$;
 begin;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.devices(user_id,id,label,platform) values(auth.uid(),'phone','Phone','Android');
 -- The app's upload: a retry of the same period keeps the stored one.
 insert into public.study_periods(user_id,id,device_id,source,started_at,ended_at)
@@ -52,13 +54,29 @@ begin
       values(auth.uid(),'nodevice','tablet','web:example.com','2026-12-17T11:00:00Z','2026-12-17T11:05:00Z');
   exception when foreign_key_violation or insufficient_privilege then denied := true; end;
   if not denied then raise exception 'A period of an unknown device was accepted'; end if;
+  -- Live study updates extend ended_at monotonically and keep identity immutable.
+  update public.study_periods set ended_at='2026-12-17T10:45:00Z' where id='s1';
+  if (select ended_at from public.study_periods where id='s1') <> '2026-12-17T10:45:00Z' then
+    raise exception 'A live study period could not extend';
+  end if;
+  update public.study_periods set ended_at='2026-12-17T10:30:00Z' where id='s1';
+  if (select ended_at from public.study_periods where id='s1') <> '2026-12-17T10:45:00Z' then
+    raise exception 'A study period was shortened';
+  end if;
   denied := false;
   begin
-    update public.study_periods set ended_at='2026-12-17T23:00:00Z' where id='s1';
-  exception when insufficient_privilege then denied := true; end;
-  if not denied then raise exception 'A study period was changed'; end if;
+    update public.study_periods set source='web:other.com' where id='s1';
+  exception when raise_exception then denied := true; end;
+  if not denied then raise exception 'Study period identity was mutable'; end if;
+  denied := false;
+  begin
+    insert into public.study_periods(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'future','phone','web:example.com',now()+interval '1 hour',now()+interval '1 hour 5 minutes');
+  exception when invalid_datetime_format then denied := true; end;
+  if not denied then raise exception 'Future study period was accepted'; end if;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"22222222-2222-4222-8222-22222222222a"}',false);
 do $$
 declare denied boolean := false;
 begin
@@ -86,6 +104,7 @@ begin
 end $$;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 -- The app's undo: the owner removes a period of their own device.
 delete from public.study_periods where user_id=auth.uid() and id in ('s2');
 do $$ begin

@@ -167,29 +167,33 @@ class LocalStore extends GeneratedDatabase {
 
   /// Adds or confirms [passes]; [pending] ones still need uploading. Uploaded
   /// ones are dropped 8 days behind the newest: earned time only reads today.
-  Future<void> putAiPasses(Iterable<AiPass> passes, {bool pending = true}) =>
-      transaction(() async {
-        if (passes.isEmpty) return;
-        final entries = {
-          for (final entry in await _aiPassEntries())
-            entry['id'] as String: entry,
-          for (final pass in passes)
-            pass.id: <String, dynamic>{...pass.toJson(), 'pending': pending},
-        };
-        final newest = entries.values
-            .map((e) => AiPass.fromJson(e).end)
-            .reduce((a, b) => a.isAfter(b) ? a : b);
-        final oldest = newest.subtract(const Duration(days: 8));
-        await saveSetting(
-          'ai_passes',
-          jsonEncode([
-            for (final entry in entries.values)
-              if (entry['pending'] == true ||
-                  AiPass.fromJson(entry).end.isAfter(oldest))
-                entry,
-          ]),
-        );
-      });
+  Future<void> putAiPasses(
+    Iterable<AiPass> passes, {
+    bool pending = true,
+    DateTime? now,
+  }) => transaction(() async {
+    if (passes.isEmpty) return;
+    final entries = {
+      for (final entry in await _aiPassEntries()) entry['id'] as String: entry,
+      for (final pass in passes)
+        pass.id: <String, dynamic>{...pass.toJson(), 'pending': pending},
+    };
+    final newest = entries.values
+        .map((e) => AiPass.fromJson(e).end)
+        .reduce((a, b) => a.isAfter(b) ? a : b);
+    final ceiling = (now ?? DateTime.now()).toUtc();
+    final anchor = newest.isAfter(ceiling) ? ceiling : newest;
+    final oldest = anchor.subtract(const Duration(days: 8));
+    await saveSetting(
+      'ai_passes',
+      jsonEncode([
+        for (final entry in entries.values)
+          if (entry['pending'] == true ||
+              AiPass.fromJson(entry).end.isAfter(oldest))
+            entry,
+      ]),
+    );
+  });
 
   Future<List<Map<String, dynamic>>> _aiPassEntries() async => [
     for (final entry in jsonDecode(await setting('ai_passes') ?? '[]') as List)
@@ -208,6 +212,7 @@ class LocalStore extends GeneratedDatabase {
   Future<void> putStudyPeriods(
     Iterable<StudyPeriod> periods, {
     bool pending = true,
+    DateTime? now,
   }) => transaction(() async {
     final removed = await removedStudyPeriods();
     periods = periods.where((p) => !removed.contains(p.id));
@@ -220,7 +225,9 @@ class LocalStore extends GeneratedDatabase {
     final newest = entries.values
         .map((e) => StudyPeriod.fromJson(e).end)
         .reduce((a, b) => a.isAfter(b) ? a : b);
-    final oldest = newest.subtract(const Duration(days: 8));
+    final ceiling = (now ?? DateTime.now()).toUtc();
+    final anchor = newest.isAfter(ceiling) ? ceiling : newest;
+    final oldest = anchor.subtract(const Duration(days: 8));
     await saveSetting(
       'study_periods',
       jsonEncode([

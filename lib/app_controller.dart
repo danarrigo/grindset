@@ -204,7 +204,9 @@ class AppController extends ChangeNotifier {
     final since = _foregroundSource == source ? _foregroundSince : now;
     if (now.difference(since) < const Duration(seconds: 10)) return false;
     final heard = bridge.lastHeartbeat(source);
-    return heard == null || heard.isBefore(since);
+    return heard == null ||
+        heard.isBefore(since) ||
+        now.difference(heard) > const Duration(seconds: 40);
   }
 
   /// Android's uninstall screens, blocked while strict mode is locked.
@@ -289,9 +291,9 @@ class AppController extends ChangeNotifier {
 
     switch (restrictionForSource(source)) {
       case 'Focus session in progress':
-        final current = session!;
+        final current = session;
         // Paused, it has no end yet.
-        if (!current.focusing(now)) return null;
+        if (current == null || !current.focusing(now)) return null;
         return (
           label: 'Focus session',
           from: current.start,
@@ -461,9 +463,8 @@ class AppController extends ChangeNotifier {
 
   /// Rules that block something. A rule that only tracks stays open without
   /// earned time.
-  Iterable<ActivityRule> get _gatingRules => rules.where(
-    (r) => r.focusBlock || r.dailyMinutes != null || r.schedules.isNotEmpty,
-  );
+  Iterable<ActivityRule> get _gatingRules =>
+      rules.where((r) => r.gatesEarnedTime);
 
   ({
     DateTime at,
@@ -584,7 +585,8 @@ class AppController extends ChangeNotifier {
       return cached.value;
     }
     final value = List<StudyPeriod>.unmodifiable([
-      ...studyPeriods,
+      for (final p in studyPeriods)
+        if (p.id != active?.id) p,
       if (active != null && at.isAfter(active.start))
         StudyPeriod(
           id: active.id,
@@ -777,7 +779,7 @@ class AppController extends ChangeNotifier {
             start: active.start,
             end: until,
           ),
-        ]);
+        ], now: until);
       }
       await store.saveSetting('active_study', '');
     });
@@ -789,16 +791,35 @@ class AppController extends ChangeNotifier {
   Future<void> _saveStudy() async {
     final active = studying;
     if (active == null) return;
-    await store.saveSetting(
-      'active_study',
-      jsonEncode({
-        'id': active.id,
-        'source': active.source,
-        'started_at': active.start.toIso8601String(),
-        'seen_at': active.seen.toIso8601String(),
-      }),
-    );
+    final dayEnd = accountDay(active.start, location).$2;
+    final until = active.seen.isAfter(dayEnd) ? dayEnd : active.seen;
+    await store.transaction(() async {
+      await store.saveSetting(
+        'active_study',
+        jsonEncode({
+          'id': active.id,
+          'source': active.source,
+          'started_at': active.start.toIso8601String(),
+          'seen_at': active.seen.toIso8601String(),
+        }),
+      );
+      if (until.isAfter(active.start)) {
+        await store.putStudyPeriods([
+          StudyPeriod(
+            id: active.id,
+            deviceId: deviceId,
+            source: active.source,
+            start: active.start,
+            end: until,
+          ),
+        ], now: until);
+      }
+    });
     _studySavedSeen = active.seen;
+    if (until.isAfter(active.start)) {
+      studyPeriods = await store.studyPeriods();
+      onSharedChange?.call();
+    }
   }
 
   /// A period still running when Grindset last stopped goes on if its app
@@ -944,7 +965,8 @@ class AppController extends ChangeNotifier {
           studied: outsidePasses(group, study).isEmpty,
           studyIds: [
             for (final p in studyPeriods)
-              if (p.deviceId == deviceId &&
+              if (p.id != studying?.id &&
+                  p.deviceId == deviceId &&
                   matchesSource(p.source, source) &&
                   p.end.isAfter(start) &&
                   p.start.isBefore(end))
@@ -972,6 +994,7 @@ class AppController extends ChangeNotifier {
   /// whether anything was marked.
   Future<bool> markStudy(String source, DateTime start, DateTime end) async {
     if (!_countedByStudySwitch(source)) return false;
+    requireUnlocked('mark past use as study');
     final at = now;
     final (dayStart, dayEnd) = _utcDay(at);
     final from = start.isBefore(dayStart) ? dayStart : start.toUtc();
@@ -992,7 +1015,7 @@ class AppController extends ChangeNotifier {
         start: from,
         end: until,
       ),
-    ]);
+    ], now: at);
     await _studyPeriodsChanged();
     return true;
   }
@@ -1004,7 +1027,8 @@ class AppController extends ChangeNotifier {
     final wanted = ids.toSet();
     final mine = {
       for (final p in studyPeriods)
-        if (p.deviceId == deviceId &&
+        if (p.id != studying?.id &&
+            p.deviceId == deviceId &&
             wanted.contains(p.id) &&
             p.end.isAfter(dayStart))
           p.id,
@@ -1591,17 +1615,42 @@ class AppController extends ChangeNotifier {
       strictMode = await store.setting('strict_mode') == 'true';
       await _loadEarnedTime();
       final active = await store.setting('active_session');
-      session = active == null
-          ? null
-          : FocusSession.fromJson(jsonDecode(active) as Map<String, dynamic>);
+      if (active == null) {
+        session = null;
+      } else {
+        try {
+          session = FocusSession.fromJson(
+            jsonDecode(active) as Map<String, dynamic>,
+          );
+        } on Object {
+          session = null;
+        }
+      }
+      final paused = await store.setting('paused_focus');
+      if (paused == null) {
+        pausedFocus = null;
+      } else {
+        try {
+          pausedFocus = PausedFocus.fromJson(
+            jsonDecode(paused) as Map<String, dynamic>,
+          );
+        } on Object {
+          pausedFocus = null;
+        }
+      }
       final rows = await store.customSelect('SELECT value FROM sessions').get();
-      history = rows
-          .map(
-            (r) => FocusSession.fromJson(
-              jsonDecode(r.read<String>('value')) as Map<String, dynamic>,
-            ),
-          )
-          .toList();
+      history = [
+        for (final r in rows)
+          ?() {
+            try {
+              return FocusSession.fromJson(
+                jsonDecode(r.read<String>('value')) as Map<String, dynamic>,
+              );
+            } on Object {
+              return null;
+            }
+          }(),
+      ];
       await _loadSharedRevisions();
     });
     if (_disposed || _resetting) return;
@@ -1816,11 +1865,15 @@ class AppController extends ChangeNotifier {
       throw UnlockPauseNeeded('end this focus session early');
     }
     if (active == null || !active.running(now)) {
-      await store.customStatement(
-        "DELETE FROM settings WHERE key='paused_focus'",
-      );
+      await store.transaction(() async {
+        await store.customStatement(
+          "DELETE FROM settings WHERE key='paused_focus'",
+        );
+        await sharedState.queue('focus', 'active', active?.toJson());
+      });
       pausedFocus = null;
       _changed();
+      onSharedChange?.call();
       await _updateCompletionAlerts();
       return;
     }
@@ -1832,17 +1885,20 @@ class AppController extends ChangeNotifier {
   /// Stops the running focus session's clock. What it blocks stays shut, so
   /// strict mode and the unlock pause allow it.
   Future<void> pauseSession() async {
+    final at = now;
     final active = session;
-    if (active == null || !active.focusing(now)) {
+    if (active == null || !active.focusing(at)) {
       throw StateError('No focus session is running.');
     }
-    if (!now.isAfter(active.start)) return;
+    if (!at.isAfter(active.start)) return;
+    final left = active.remaining(at);
+    if (left <= Duration.zero) return;
     await _saveSession(
-      active.finish(now),
+      active.finish(at),
       paused: PausedFocus(
         id: active.rootId,
         label: active.label,
-        left: active.remaining(now),
+        left: left,
       ),
     );
   }
@@ -1883,7 +1939,10 @@ class AppController extends ChangeNotifier {
         );
       }
       await store.saveSetting('active_session', jsonEncode(next.toJson()));
-      await sharedState.queue('focus', 'active', next.toJson());
+      await sharedState.queue('focus', 'active', {
+        ...next.toJson(),
+        if (paused != null) 'paused_left_ms': paused.left.inMilliseconds,
+      });
       await sharedState.queue('session', next.id, next.toJson());
       await store.customStatement(
         'INSERT INTO sessions(id,value) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value',
@@ -1960,6 +2019,7 @@ class AppController extends ChangeNotifier {
           ActivityRule.fromJson({
             ...rule.toJson(),
             'focus_block': profile.ruleIds.contains(rule.id),
+            'earned_block': rule.gatesEarnedTime,
           }),
       ];
       await store.saveRules(next);
@@ -2015,18 +2075,22 @@ class AppController extends ChangeNotifier {
     if (old != null && !isStricter(old, rule)) {
       requireUnlocked('loosen a rule');
     }
+    final saved = ActivityRule.fromJson({
+      ...rule.toJson(),
+      'earned_block': rule.gatesEarnedTime,
+    });
     await store.transaction(() async {
       final current = await store.rules();
-      final previous = current.where((r) => r.id == rule.id).firstOrNull;
-      await store.saveRules([...current.where((r) => r.id != rule.id), rule]);
-      await sharedState.rememberFocusFlag(rule);
+      final previous = current.where((r) => r.id == saved.id).firstOrNull;
+      await store.saveRules([...current.where((r) => r.id != saved.id), saved]);
+      await sharedState.rememberFocusFlag(saved);
       if (previous == null ||
           jsonEncode(SharedState.sharedRule(previous)) !=
-              jsonEncode(SharedState.sharedRule(rule))) {
+              jsonEncode(SharedState.sharedRule(saved))) {
         await sharedState.queue(
           'rule',
-          rule.id,
-          SharedState.sharedRule(rule),
+          saved.id,
+          SharedState.sharedRule(saved),
           baseRevision: baseRevision,
         );
       }
@@ -2295,15 +2359,17 @@ class AppController extends ChangeNotifier {
       // Windows sets its listener after initialize's first refresh, so a new
       // listener is told the lock as it stands, even when it did not change.
       final listener = onStrictLockChanged;
+      String? strictError;
       if (locked != _strictLocked || listener != _strictLockListener) {
         if (tracker.isAndroid) await tracker.setAndroidStrictLock(locked);
-        _strictLocked = locked;
-        _strictLockListener = listener;
         try {
           await listener?.call(locked);
+          _strictLocked = locked;
+          _strictLockListener = listener;
         } catch (error) {
-          trackingError =
+          strictError =
               'Strict mode background protection unavailable: $error';
+          trackingError = strictError;
         }
       }
       AndroidTrackingStatus? android;
@@ -2326,6 +2392,7 @@ class AppController extends ChangeNotifier {
           var current = tracker.foreground();
           final front = current;
           var inFront = false;
+          var idle = false;
           if (current == null) _addressBar = null;
           if (current?.source != _foregroundSource) {
             _foregroundSource = current?.source;
@@ -2393,10 +2460,11 @@ class AppController extends ChangeNotifier {
                                 ?.mediaPlaying ??
                             false) ||
                         activity.mediaPlaying))) {
+              idle = true;
               current = null;
             }
           }
-          if (front != null && inFront) {
+          if (front != null && inFront && !idle) {
             final site =
                 browserBridge?.observationFor(front.source)?.source ??
                 (_addressBar?.source == front.source
@@ -2445,16 +2513,21 @@ class AppController extends ChangeNotifier {
               android?.error ?? 'Background tracking is stopped. Open Grindset to restart it.',
             );
           }
-          final source = androidBlockingEnabled
-              ? await tracker.androidForegroundSource()
-              : null;
+          final sources = await tracker.androidForegroundSources();
           if (_disposed || _resetting) return;
-          if (source == null || !trackingEnabled) {
+          if (!androidBlockingEnabled || sources.isEmpty || !trackingEnabled) {
             if (blockedSource != null) dismissBlock();
           } else {
-            _checkBlock(source);
+            final restricted = sources
+                .where((s) => restrictionForSource(s) != null)
+                .firstOrNull;
+            if (restricted != null) {
+              _checkBlock(restricted);
+            } else {
+              dismissBlock();
+            }
           }
-          await _observeStudy(source == null ? null : [source]);
+          await _observeStudy(sources.isEmpty ? null : sources);
           await _showAndroidStudy();
           if (_disposed || _resetting) return;
           if (tick % 15 == 0) {
@@ -2489,7 +2562,7 @@ class AppController extends ChangeNotifier {
       if (tick % 5 == 0) await reloadUsage();
       await _checkBudgetWarnings();
       if (tracker.isWindows && trackingEnabled) runtimeCheckedAt = now;
-      trackingError = android?.error;
+      trackingError = strictError ?? android?.error;
     } catch (error) {
       if (_disposed || _resetting) return;
       trackingError = 'Tracking interrupted: $error';

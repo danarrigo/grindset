@@ -352,6 +352,7 @@ class ActivityRule {
     this.focusBlock = true,
     this.dailyMinutes,
     Iterable<ScheduleWindow> schedules = const [],
+    this.earnedBlock,
   }) : sources = Set.unmodifiable(sources),
        schedules = List.unmodifiable(schedules) {
     if (name.trim().isEmpty ||
@@ -368,6 +369,10 @@ class ActivityRule {
   final bool focusBlock;
   final int? dailyMinutes;
   final List<ScheduleWindow> schedules;
+  final bool? earnedBlock;
+
+  bool get gatesEarnedTime =>
+      earnedBlock ?? (focusBlock || dailyMinutes != null || schedules.isNotEmpty);
 
   Map<String, Object?> toJson() => {
     'id': id,
@@ -376,6 +381,7 @@ class ActivityRule {
     'focus_block': focusBlock,
     'daily_minutes': dailyMinutes,
     'schedules': schedules.map((s) => s.toJson()).toList(),
+    if (earnedBlock != null) 'earned_block': earnedBlock,
   };
   factory ActivityRule.fromJson(Map<String, dynamic> json) => ActivityRule(
     id: json['id'] as String,
@@ -386,6 +392,7 @@ class ActivityRule {
     schedules: (json['schedules'] as List).map(
       (s) => ScheduleWindow.fromJson(Map<String, dynamic>.from(s as Map)),
     ),
+    earnedBlock: json['earned_block'] as bool?,
   );
   String encode() => jsonEncode(toJson());
 }
@@ -446,6 +453,7 @@ List<ScheduleWindow> decodeFocusHours(String json) => List.unmodifiable([
 bool isStricter(ActivityRule old, ActivityRule next) =>
     old.sources.every(next.sources.contains) &&
     (!old.focusBlock || next.focusBlock) &&
+    (!old.gatesEarnedTime || next.gatesEarnedTime) &&
     (old.dailyMinutes == null ||
         (next.dailyMinutes != null &&
             next.dailyMinutes! <= old.dailyMinutes!)) &&

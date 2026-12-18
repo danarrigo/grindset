@@ -353,7 +353,9 @@ void main() {
       await at(const Duration(minutes: 3), source: 'windows:notes.exe');
       expect(controller.studying?.id, id);
       expect(controller.studying?.seen, DateTime.utc(2026, 12, 16, 10, 0, 20));
-      expect(await store.studyPeriods(), isEmpty);
+      final live = (await store.studyPeriods()).single;
+      expect(live.id, id);
+      expect(live.end, DateTime.utc(2026, 12, 16, 10, 0, 20));
       await at(const Duration(minutes: 5, seconds: 20), source: _player);
       expect(controller.studying?.id, id);
       expect(
@@ -440,7 +442,9 @@ void main() {
       tracker.source = null;
       await at(const Duration(minutes: 10, seconds: 5));
       expect(controller.studying?.id, id);
-      expect(await store.studyPeriods(), isEmpty);
+      final live = (await store.studyPeriods()).single;
+      expect(live.id, id);
+      expect(live.end, DateTime.utc(2026, 12, 16, 10, 5, 5));
     });
 
     test('the tray offers the last real app while the shell is in front, and '
@@ -545,7 +549,9 @@ void main() {
       expect(controller.studying?.id, id);
       expect(controller.studying?.start, DateTime.utc(2026, 12, 16, 10));
       expect(controller.studySwitch?.label, 'Done studying');
-      expect(await store.studyPeriods(), isEmpty);
+      final live = (await store.studyPeriods()).single;
+      expect(live.id, id);
+      expect(live.end, DateTime.utc(2026, 12, 16, 10, 0, 12));
       await at(const Duration(minutes: 3, seconds: 20));
       await controller.endStudy();
       final period = (await store.studyPeriods()).single;
@@ -938,7 +944,9 @@ void main() {
       await at(const Duration(minutes: 9), null);
       expect(controller.studying?.id, id);
       expect(studyAction()['label'], 'Done studying');
-      expect(await store.studyPeriods(), isEmpty);
+      final live = (await store.studyPeriods()).single;
+      expect(live.id, id);
+      expect(live.end, DateTime.utc(2026, 12, 16, 10, 5, 10));
     });
 
     test('paused, the notification offers studying in another rule app, and '

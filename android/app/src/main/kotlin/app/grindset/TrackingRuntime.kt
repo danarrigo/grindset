@@ -2,7 +2,6 @@ package app.grindset
 
 import android.Manifest
 import android.app.Activity
-import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -10,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import io.flutter.embedding.engine.FlutterEngine
@@ -28,6 +28,8 @@ object TrackingRuntime {
     private val executor = Executors.newSingleThreadExecutor()
     private val metadataExecutor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private var stoppingEngine = false
+    @Volatile private var cachedInstantAvailable: Boolean? = null
 
     fun engine(context: Context, shellArgs: Array<String>? = null): FlutterEngine {
         cachedEngine?.let { return it }
@@ -45,8 +47,9 @@ object TrackingRuntime {
         activity = WeakReference(host)
     }
 
-    private fun destroyEngineIfIdle(context: Context) {
-        if (!enabled(context) && activity.get() == null) {
+    fun destroyEngineIfIdle(context: Context) {
+        if (stoppingEngine) return
+        if ((!enabled(context) || !TrackingService.isForeground) && activity.get() == null) {
             cachedEngine?.destroy()
             cachedEngine = null
             channel = null
@@ -68,13 +71,7 @@ object TrackingRuntime {
         preferences(context).edit().putString("error", error).apply()
     }
 
-    fun serviceRunning(context: Context): Boolean {
-        val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        @Suppress("DEPRECATION")
-        return manager.getRunningServices(Int.MAX_VALUE).any {
-            it.service.className == TrackingService::class.java.name && it.foreground
-        }
-    }
+    fun serviceRunning(context: Context): Boolean = TrackingService.isForeground
 
     fun permissionError(context: Context): String? {
         if (!UsageReader.hasAccess(context)) return "Usage Access is required for background tracking."
@@ -93,10 +90,13 @@ object TrackingRuntime {
 
     fun beginCollection(context: Context) {
         val prefs = preferences(context)
+        val now = System.currentTimeMillis()
         val edit = prefs.edit().remove("error")
         if (!prefs.contains("enabled_since")) {
-            edit.putLong("enabled_since", System.currentTimeMillis())
+            edit.putLong("enabled_since", now)
                 .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L)
+        } else if (prefs.getLong("enabled_since", 0L) > now) {
+            edit.putLong("enabled_since", now)
         }
         edit.apply()
     }
@@ -108,6 +108,7 @@ object TrackingRuntime {
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
         AppBlocker.hideBlock(context)
         TrackingService.halt(context)
+        destroyEngineIfIdle(context)
     }
 
     private fun requestNotifications(context: Context, reviewSettings: Boolean) {
@@ -167,22 +168,29 @@ object TrackingRuntime {
             destroyEngineIfIdle(app)
             return
         }
-        val cleanup = Runnable { destroyEngineIfIdle(app) }
-        if (activity.get() == null) main.postDelayed(cleanup, 2_000L)
+        stoppingEngine = true
+        val cleanup = Runnable {
+            stoppingEngine = false
+            destroyEngineIfIdle(app)
+        }
+        main.postDelayed(cleanup, 2_000L)
         activeChannel.invokeMethod(
             "trackingStopped",
             null,
             object : MethodChannel.Result {
                 override fun success(result: Any?) {
                     main.removeCallbacks(cleanup)
+                    stoppingEngine = false
                     destroyEngineIfIdle(app)
                 }
                 override fun error(code: String, message: String?, details: Any?) {
                     main.removeCallbacks(cleanup)
+                    stoppingEngine = false
                     destroyEngineIfIdle(app)
                 }
                 override fun notImplemented() {
                     main.removeCallbacks(cleanup)
+                    stoppingEngine = false
                     destroyEngineIfIdle(app)
                 }
             },
@@ -207,9 +215,11 @@ object TrackingRuntime {
         // per process, and the Accessibility setting can list the service while
         // Android runs nothing (seen on a vivo phone after a reinstall).
         if (enabledOnly) return AppBlocker.instantConnected
+        cachedInstantAvailable?.let { return it }
         val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         return manager.installedAccessibilityServiceList
             .any { it.resolveInfo.serviceInfo.packageName == context.packageName }
+            .also { cachedInstantAvailable = it }
     }
 
     private val recheck = Runnable { channel?.invokeMethod("foregroundChanged", null) }
@@ -325,15 +335,26 @@ object TrackingRuntime {
                         }
                     }
                 }
-                "foregroundSource" -> executor.execute {
-                    val asked = System.currentTimeMillis()
-                    // Usage-event queries are binder calls: keep them off the UI thread.
-                    val detected = try { AppBlocker.detect(context) } catch (_: Exception) { null }
-                    main.post {
-                        // A check that began before "Go home" is out of date.
-                        val source = if (asked < AppBlocker.leftAt) null else detected
-                        AppBlocker.applyDetected(context, source)
-                        result.success(source)
+                "foregroundSource" -> {
+                    val asked = SystemClock.elapsedRealtime()
+                    executor.execute {
+                        val detected = try { AppBlocker.detectAll(context) } catch (_: Exception) { emptyList() }
+                        main.post {
+                            val sources = if (asked < AppBlocker.leftAt) emptyList() else detected
+                            AppBlocker.applyDetected(context, sources)
+                            result.success(sources.firstOrNull())
+                        }
+                    }
+                }
+                "foregroundSources" -> {
+                    val asked = SystemClock.elapsedRealtime()
+                    executor.execute {
+                        val detected = try { AppBlocker.detectAll(context) } catch (_: Exception) { emptyList() }
+                        main.post {
+                            val sources = if (asked < AppBlocker.leftAt) emptyList() else detected
+                            AppBlocker.applyDetected(context, sources)
+                            result.success(sources)
+                        }
                     }
                 }
                 "showBlock" -> {
@@ -369,7 +390,12 @@ object TrackingRuntime {
                     }
                     val prefs = preferences(context)
                     check(prefs.contains("enabled_since")) { "Background tracking has not started." }
-                    val since = prefs.getLong("enabled_since", 0L)
+                    val now = System.currentTimeMillis()
+                    val rawSince = prefs.getLong("enabled_since", 0L)
+                    val since = if (rawSince > now) {
+                        prefs.edit().putLong("enabled_since", now).apply()
+                        now
+                    } else rawSince
                     val generation = prefs.getLong("collection_generation", 0L)
                     executor.execute {
                         try {

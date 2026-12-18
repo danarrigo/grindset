@@ -127,6 +127,52 @@ class NativeTracker {
     if (isAndroid) await channel.invokeMethod<void>('requestUsageAccess');
   }
 
+  static int _uwpChildPid(int hostWindow, int hostPid) {
+    final result = calloc<Uint32>();
+    final childPid = calloc<Uint32>();
+    final className = wsalloc(64);
+    late final NativeCallable<WNDENUMPROC> callback;
+    callback = NativeCallable<WNDENUMPROC>.isolateLocal((int hwnd, int lParam) {
+      GetWindowThreadProcessId(hwnd, childPid);
+      if (childPid.value != 0 && childPid.value != hostPid) {
+        final len = GetClassName(hwnd, className, 64);
+        final cls = len > 0 ? className.toDartString(length: len) : '';
+        if (cls == 'Windows.UI.Core.CoreWindow' || result.value == 0) {
+          result.value = childPid.value;
+          if (cls == 'Windows.UI.Core.CoreWindow') return 0;
+        }
+      }
+      return 1;
+    }, exceptionalReturn: 0);
+    try {
+      EnumChildWindows(hostWindow, callback.nativeFunction, 0);
+      return result.value;
+    } finally {
+      callback.close();
+      calloc.free(result);
+      calloc.free(childPid);
+      calloc.free(className);
+    }
+  }
+
+  static String? _processExecutableName(int processId) {
+    final size = calloc<Uint32>()..value = 32768;
+    final buffer = wsalloc(32768);
+    var process = 0;
+    try {
+      process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, processId);
+      if (process == 0 ||
+          QueryFullProcessImageName(process, 0, buffer, size) == 0) {
+        return null;
+      }
+      return p.windows.basename(buffer.toDartString()).toLowerCase();
+    } finally {
+      if (process != 0) CloseHandle(process);
+      calloc.free(size);
+      calloc.free(buffer);
+    }
+  }
+
   ForegroundApp? foreground() {
     if (!isWindows) return null;
     // A secure/locked desktop isn't the user's interactive desktop.
@@ -136,29 +182,30 @@ class NativeTracker {
     final window = GetForegroundWindow();
     if (window == 0) return null;
     final pid = calloc<Uint32>();
-    final size = calloc<Uint32>()..value = 32768;
-    final buffer = wsalloc(32768);
-    var process = 0;
     try {
       GetWindowThreadProcessId(window, pid);
-      process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid.value);
-      if (process == 0 ||
-          QueryFullProcessImageName(process, 0, buffer, size) == 0) {
-        return null;
+      var targetPid = pid.value;
+      var name = _processExecutableName(targetPid);
+      if (name == null) return null;
+      if (name == 'applicationframehost.exe') {
+        final childPid = _uwpChildPid(window, targetPid);
+        if (childPid != 0) {
+          final childName = _processExecutableName(childPid);
+          if (childName != null) {
+            targetPid = childPid;
+            name = childName;
+          }
+        }
       }
-      final name = p.windows.basename(buffer.toDartString()).toLowerCase();
       if (['lockapp.exe', 'logonui.exe'].contains(name)) return null;
       // Never read or store window titles or executable paths.
       return ForegroundApp(
         'windows:$name',
         name.replaceFirst(RegExp(r'\.exe$'), ''),
-        processId: pid.value,
+        processId: targetPid,
       );
     } finally {
-      if (process != 0) CloseHandle(process);
       calloc.free(pid);
-      calloc.free(size);
-      calloc.free(buffer);
     }
   }
 
@@ -322,6 +369,19 @@ class NativeTracker {
   Future<String?> androidForegroundSource() => channel
       .invokeMethod<String>('foregroundSource')
       .timeout(const Duration(seconds: 20));
+
+  Future<List<String>> androidForegroundSources() async {
+    try {
+      final list = await channel
+          .invokeListMethod<String>('foregroundSources')
+          .timeout(const Duration(seconds: 20));
+      if (list != null) return list;
+    } on MissingPluginException {
+      // Legacy stub fallback.
+    }
+    final single = await androidForegroundSource();
+    return single == null ? const [] : [single];
+  }
 
   /// [label], [from] and [until] say what blocks it over which span; [from]
   /// is null for a daily limit.

@@ -8,7 +8,7 @@ class DeviceAuthStorage extends LocalStorage {
   Future<void> _tail = Future.value();
   bool _sealed = false;
 
-  Future<void> _queue(Future<void> Function() action) {
+  Future<T> _queue<T>(Future<T> Function() action) {
     final operation = _tail.then((_) => action());
     _tail = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
     return operation;
@@ -17,16 +17,16 @@ class DeviceAuthStorage extends LocalStorage {
   @override
   Future<void> initialize() => _delegate.initialize();
   @override
-  Future<bool> hasAccessToken() async {
-    await _tail;
+  Future<bool> hasAccessToken() => _queue(() async {
+    if (_sealed) return false;
     return _delegate.hasAccessToken();
-  }
+  });
 
   @override
-  Future<String?> accessToken() async {
-    await _tail;
+  Future<String?> accessToken() => _queue(() async {
+    if (_sealed) return null;
     return _delegate.accessToken();
-  }
+  });
 
   @override
   Future<void> persistSession(String session) => _queue(() async {

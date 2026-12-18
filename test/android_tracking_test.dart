@@ -68,6 +68,8 @@ void main() {
               return <String, Object>{};
             case 'foregroundSource':
               return foreground;
+            case 'foregroundSources':
+              return foreground == null ? <String>[] : <String>[foreground!];
             case 'readUsage':
               if (failRead) {
                 throw PlatformException(

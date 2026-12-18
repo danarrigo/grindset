@@ -252,7 +252,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
       if (_study case final study?) onStudy?.call(study.start, study.source);
     }
     if (menuItem.key == 'open') unawaited(show());
-    if (menuItem.key == 'quit') unawaited(quit());
+    if (menuItem.key == 'quit' && !_quitLocked) unawaited(quit());
   }
 
   Future<void> dispose() async {

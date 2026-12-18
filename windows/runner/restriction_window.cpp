@@ -50,19 +50,26 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   DWORD actual = 0;
   GetWindowThreadProcessId(foreground, &actual);
   if (actual != pid || !MatchesApp(pid, source)) return "stale";
-  const HWND target = GetAncestor(foreground, GA_ROOT);
+  HWND root_owner = GetAncestor(foreground, GA_ROOTOWNER);
+  DWORD owner_pid = 0;
+  if (root_owner) GetWindowThreadProcessId(root_owner, &owner_pid);
+  const HWND target = (root_owner && owner_pid == pid)
+                          ? root_owner
+                          : GetAncestor(foreground, GA_ROOT);
+  if (!target) return "stale";
   MONITORINFO display{sizeof(MONITORINFO)};
   if (!GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &display)) return "refused";
   DWORD_PTR ignored = 0;
-  const bool responded = SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
-                                             SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored) != FALSE;
-  if (!responded) return "refused";
+  SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
+                      SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored);
   bool hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
   if (!hidden) {
-    ShowWindow(target, SW_MINIMIZE);
-    hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+    ShowWindowAsync(target, SW_MINIMIZE);
+    for (int i = 0; i < 15 && !hidden; ++i) {
+      Sleep(10);
+      hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+    }
   }
-  if (!hidden) return "refused";
   target_ = target;
   if (!active_) {
     was_visible_ = IsWindowVisible(window_) != FALSE;
@@ -81,11 +88,10 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   CoverMonitor();
   RECT covered{};
   const bool covers_monitor = GetWindowRect(window_, &covered) && EqualRect(&covered, &monitor_);
-  if (!covers_monitor || !FocusOwned(window_)) {
-    // The app is still minimized, but do not obscure an allowed app if Windows
-    // refuses focus. A later attempt can present the full-screen explanation.
+  const bool focused = FocusOwned(window_);
+  if (!covers_monitor || (hidden && !focused)) {
     Dismiss();
-    return "minimized";
+    return hidden ? "minimized" : "refused";
   }
   return "shown";
 }
@@ -110,26 +116,33 @@ void RestrictionWindow::CoverMonitor() {
 void RestrictionWindow::Dismiss() {
   if (!active_) return;
   active_ = false;
+  const HWND z_order = (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST;
+  auto restore_bounds = [&](UINT flags) {
+    const int width = bounds_.right - bounds_.left;
+    const int height = bounds_.bottom - bounds_.top;
+    SetWindowPos(window_, z_order, bounds_.left, bounds_.top, width, height, flags);
+    RECT restored{};
+    if (!GetWindowRect(window_, &restored) || !EqualRect(&restored, &bounds_)) {
+      SetWindowPos(window_, z_order, bounds_.left, bounds_.top, width, height, flags);
+    }
+  };
   if (!was_visible_) {
-    // Hide before stripping WS_VISIBLE so WM_SHOWWINDOW(FALSE) reaches Flutter.
     ShowWindow(window_, SW_HIDE);
     SetWindowLongPtrW(window_, GWL_STYLE, style_ & ~WS_VISIBLE);
     SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
     auto placement = placement_;
     placement.showCmd = SW_HIDE;
     SetWindowPlacement(window_, &placement);
-    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 bounds_.left, bounds_.top, bounds_.right - bounds_.left,
-                 bounds_.bottom - bounds_.top,
-                 SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_HIDEWINDOW);
+    restore_bounds(SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_HIDEWINDOW);
     return;
   }
   SetWindowLongPtrW(window_, GWL_STYLE, style_);
   SetWindowLongPtrW(window_, GWL_EXSTYLE, ex_style_);
   if (placement_.showCmd == SW_SHOWMAXIMIZED) {
     SetWindowPlacement(window_, &placement_);
-    SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-                 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
+    if (!IsZoomed(window_)) SetWindowPlacement(window_, &placement_);
+    SetWindowPos(window_, z_order, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_NOACTIVATE);
     if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
     return;
   }
@@ -142,9 +155,7 @@ void RestrictionWindow::Dismiss() {
       OffsetRect(&bounds_, display.rcWork.left - bounds_.left, display.rcWork.top - bounds_.top);
     }
   }
-  SetWindowPos(window_, (ex_style_ & WS_EX_TOPMOST) ? HWND_TOPMOST : HWND_NOTOPMOST,
-               bounds_.left, bounds_.top, bounds_.right - bounds_.left,
-               bounds_.bottom - bounds_.top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+  restore_bounds(SWP_FRAMECHANGED | SWP_NOACTIVATE);
   if (was_minimized_) ShowWindow(window_, SW_SHOWMINNOACTIVE);
 }
 

@@ -40,9 +40,13 @@ class TrackingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        if (foreground === this) foreground = null
+        if (foreground === this) {
+            foreground = null
+            isForeground = false
+        }
         handler.removeCallbacks(permissionCheck)
         handler.removeCallbacks(startEngine)
+        TrackingRuntime.destroyEngineIfIdle(this)
         super.onDestroy()
     }
 
@@ -95,6 +99,7 @@ class TrackingService : Service() {
             return START_NOT_STICKY
         }
         foreground = this
+        isForeground = true
         TrackingRuntime.beginCollection(this)
         handler.removeCallbacks(permissionCheck)
         handler.postDelayed(permissionCheck, 1_000L)
@@ -149,10 +154,15 @@ class TrackingService : Service() {
         private var studyAction: Triple<String, String?, Boolean>? = null
         private var foreground: TrackingService? = null
 
+        @Volatile
+        var isForeground = false
+            private set
+
         fun halt(context: Context) {
             // Android removes the notification before onDestroy runs; a title
             // sent in between would post it again with no service behind it.
             foreground = null
+            isForeground = false
             context.stopService(Intent(context, TrackingService::class.java))
         }
 

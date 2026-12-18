@@ -41,21 +41,16 @@ object UsageReader {
         val system = AppBlocker.systemPackages(context)
         val blocked = AppBlocker.blockedPeriods(context)
         val resumed = LinkedHashMap<String, String>()
-        var foreground: String? = null
-        var began = from
+        val active = LinkedHashMap<String, Long>()
         var unlocked = true
         var interactive = true
-        fun close(at: Long) {
-            val pkg = foreground
-            // Preserve identity across query/day boundaries, but split at a new
-            // consent window so stopped or permission-disabled gaps stay empty.
+        fun emit(pkg: String, began: Long, at: Long) {
             val start = maxOf(began, consentFrom)
             val end = minOf(at, until)
-            if (pkg != null && pkg !in system && end > start && end > from) {
-                // Time behind a restriction screen is not app use.
+            if (pkg !in system && end > start && end > from) {
                 var pieces = listOf(start to end)
                 for ((blockedPkg, blockStart, blockEnd) in blocked) {
-                    if (blockedPkg != pkg) continue
+                    if (blockedPkg != pkg || blockEnd <= blockStart) continue
                     pieces = pieces.flatMap { (a, b) ->
                         listOfNotNull(
                             if (blockStart > a) a to minOf(b, blockStart) else null,
@@ -65,21 +60,28 @@ object UsageReader {
                 }
                 for ((a, b) in pieces) records.add(mapOf("source" to "android:$pkg", "start" to a, "end" to b))
             }
-            foreground = null
         }
-        fun syncForeground(at: Long) {
-            val next = if (unlocked && interactive) resumed.values.lastOrNull() else null
-            if (next != foreground) {
-                close(at)
-                if (next != null) {
-                    foreground = next
-                    began = at
+        fun syncActive(at: Long) {
+            val next = if (unlocked && interactive) {
+                resumed.values.filterTo(LinkedHashSet()) { it !in system }
+            } else {
+                emptySet()
+            }
+            val iterator = active.entries.iterator()
+            while (iterator.hasNext()) {
+                val (pkg, began) = iterator.next()
+                if (pkg !in next) {
+                    emit(pkg, began, at)
+                    iterator.remove()
                 }
+            }
+            for (pkg in next) {
+                if (pkg !in active) active[pkg] = at
             }
         }
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val activity = "${event.packageName}/${event.className}"
+            val activity = AppBlocker.activityKey(event)
             when (event.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     val pkg = event.packageName
@@ -87,44 +89,52 @@ object UsageReader {
                         resumed.remove(activity)
                         resumed[activity] = pkg
                     }
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED -> {
                     resumed.remove(activity)
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
                     interactive = false
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.KEYGUARD_SHOWN -> {
                     unlocked = false
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.SCREEN_INTERACTIVE -> {
                     interactive = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
                     unlocked = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.DEVICE_SHUTDOWN -> {
                     resumed.clear()
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
                 }
                 UsageEvents.Event.DEVICE_STARTUP -> {
                     resumed.clear()
                     interactive = true
                     unlocked = true
-                    syncForeground(event.timeStamp)
+                    syncActive(event.timeStamp)
+                }
+                else -> if (Build.VERSION.SDK_INT >= 29 &&
+                    (event.eventType == UsageEvents.Event.ACTIVITY_STOPPED ||
+                        event.eventType == AppBlocker.EVENT_ACTIVITY_DESTROYED)) {
+                    resumed.remove(activity)
+                    syncActive(event.timeStamp)
                 }
             }
         }
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
-        // Do not extend an open interval from stale events on a locked screen.
-        if (power.isInteractive && !keyguard.isKeyguardLocked) close(until)
+        if (power.isInteractive && !keyguard.isKeyguardLocked) {
+            for ((pkg, began) in active) emit(pkg, began, until)
+            active.clear()
+        }
         return records
     }
 }

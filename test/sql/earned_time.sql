@@ -2,6 +2,7 @@
 begin;
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.earned_time(user_id,enabled,focus_minutes) values(auth.uid(),true,10);
 update public.earned_time set enabled=false, focus_minutes=3 where user_id=auth.uid();
 do $$
@@ -69,6 +70,7 @@ do $$ begin
   end if;
 end $$;
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
+select set_config('request.jwt.claims','{"session_id":"22222222-2222-4222-8222-22222222222a"}',false);
 do $$ begin
   if exists(select 1 from public.earned_time) then raise exception 'Another account''s earned time was readable'; end if;
 end $$;
