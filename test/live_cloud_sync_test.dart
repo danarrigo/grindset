@@ -165,7 +165,7 @@ void main() {
       expect(b.rules.single.name, 'Hosted acceptance');
       expect(b.rules.single.dailyMinutes, 30);
       expect(b.rules.single.schedules.single.weekdays, {1, 2, 3, 4, 5});
-      expect(b.rules.single.focusBlock, isFalse);
+      expect(b.rules.single.focusBlock, isTrue);
       expect(b.timezone, 'Australia/Sydney');
       expect(b.session?.id, sessionId);
       expect(syncs[1].conflicts, isEmpty);

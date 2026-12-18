@@ -74,18 +74,19 @@ object TrackingRuntime {
     fun serviceRunning(context: Context): Boolean = TrackingService.isForeground
 
     fun permissionError(context: Context): String? {
-        if (!UsageReader.hasAccess(context)) return "Usage Access is required for background tracking."
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if ((Build.VERSION.SDK_INT >= 33 &&
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ||
-            !manager.areNotificationsEnabled()) {
-            return "Allow notifications so background tracking stays visible."
-        }
-        if (Build.VERSION.SDK_INT >= 26 &&
-            manager.getNotificationChannel(TrackingService.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) {
-            return "Allow the background activity tracking notification channel."
-        }
-        return null
+        val manager by lazy { context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
+        return permissionIssue(
+            usageAccess = UsageReader.hasAccess(context),
+            notificationsAllowed = {
+                !(Build.VERSION.SDK_INT >= 33 &&
+                    context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) &&
+                    manager.areNotificationsEnabled()
+            },
+            channelBlocked = {
+                Build.VERSION.SDK_INT >= 26 &&
+                    manager.getNotificationChannel(TrackingService.CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+            },
+        )
     }
 
     fun beginCollection(context: Context) {
@@ -364,8 +365,8 @@ object TrackingRuntime {
                         askAi = call.argument<Boolean>("askAi") == true,
                         name = call.argument<String>("name"),
                         label = call.argument<String>("label"),
-                        from = call.argument<Number>("from")?.toLong() ?: -1L,
-                        until = call.argument<Number>("until")?.toLong() ?: -1L,
+                        from = blockTime(call.argument<Number>("from")),
+                        until = blockTime(call.argument<Number>("until")),
                     )
                     result.success(null)
                 }
@@ -380,9 +381,7 @@ object TrackingRuntime {
                     result.success(null)
                 }
                 "readUsage" -> {
-                    val from = call.argument<Number>("from")?.toLong()
-                    val until = call.argument<Number>("until")?.toLong()
-                    require(from != null && until != null && from < until) { "Choose a positive usage range." }
+                    val (from, until) = usageRange(call.argument<Number>("from"), call.argument<Number>("until"))
                     check(enabled(context) && serviceRunning(context)) { "Background tracking must be running." }
                     permissionError(context)?.let {
                         suspendCollection(context, it)
@@ -403,8 +402,8 @@ object TrackingRuntime {
                             main.post {
                                 val issue = permissionError(context)
                                 if (issue != null) suspendCollection(context, issue)
-                                if (issue != null || !enabled(context) || !serviceRunning(context) ||
-                                    generation != prefs.getLong("collection_generation", 0L)) {
+                                if (readInterrupted(issue, { enabled(context) }, { serviceRunning(context) },
+                                        generation, { prefs.getLong("collection_generation", 0L) })) {
                                     result.error("TRACKING_INTERRUPTED", "Tracking stopped or its permissions changed during the read.", null)
                                 } else result.success(records)
                             }
@@ -434,3 +433,27 @@ object TrackingRuntime {
         channel?.invokeMethod("dismissRequested", null)
     }
 }
+
+internal fun permissionIssue(usageAccess: Boolean, notificationsAllowed: () -> Boolean, channelBlocked: () -> Boolean): String? =
+    when {
+        !usageAccess -> "Usage Access is required for background tracking."
+        !notificationsAllowed() -> "Allow notifications so background tracking stays visible."
+        channelBlocked() -> "Allow the background activity tracking notification channel."
+        else -> null
+    }
+
+internal fun currentSource(asked: Long, leftAt: Long, detected: String?): String? =
+    if (asked < leftAt) null else detected
+
+internal fun blockTime(value: Number?): Long = value?.toLong() ?: -1L
+
+internal fun usageRange(from: Number?, until: Number?): Pair<Long, Long> {
+    val start = from?.toLong()
+    val end = until?.toLong()
+    require(start != null && end != null && start < end) { "Choose a positive usage range." }
+    return start to end
+}
+
+internal fun readInterrupted(
+    issue: String?, enabled: () -> Boolean, running: () -> Boolean, generation: Long, currentGeneration: () -> Long,
+): Boolean = issue != null || !enabled() || !running() || generation != currentGeneration()

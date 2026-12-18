@@ -49,17 +49,7 @@ object UsageReader {
             val start = maxOf(since, consentFrom)
             val end = minOf(at, until)
             if (pkg !in system && end > start && end > from) {
-                var pieces = listOf(start to end)
-                for ((blockedPkg, blockStart, blockEnd) in blocked) {
-                    if (blockedPkg != pkg || blockEnd <= blockStart) continue
-                    pieces = pieces.flatMap { (a, b) ->
-                        listOfNotNull(
-                            if (blockStart > a) a to minOf(b, blockStart) else null,
-                            if (blockEnd < b) maxOf(a, blockEnd) to b else null,
-                        ).filter { it.second > it.first }
-                    }
-                }
-                for ((a, b) in pieces) records.add(mapOf("source" to "android:$pkg", "start" to a, "end" to b))
+                for ((a, b) in withoutBlocked(pkg, start, end, blocked)) records.add(mapOf("source" to "android:$pkg", "start" to a, "end" to b))
             }
         }
         fun close(at: Long) {
@@ -132,4 +122,19 @@ object UsageReader {
         if (power.isInteractive && !keyguard.isKeyguardLocked) close(until)
         return records
     }
+}
+
+/** Time behind a restriction screen is not app use: [start, end) minus [pkg]'s blocked periods. */
+internal fun withoutBlocked(pkg: String, start: Long, end: Long, blocked: List<Triple<String, Long, Long>>): List<Pair<Long, Long>> {
+    var pieces = listOf(start to end)
+    for ((blockedPkg, blockStart, blockEnd) in blocked) {
+        if (blockedPkg != pkg || blockEnd <= blockStart) continue
+        pieces = pieces.flatMap { (a, b) ->
+            listOfNotNull(
+                if (blockStart > a) a to minOf(b, blockStart) else null,
+                if (blockEnd < b) maxOf(a, blockEnd) to b else null,
+            ).filter { it.second > it.first }
+        }
+    }
+    return pieces
 }

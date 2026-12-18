@@ -31,17 +31,7 @@ object RuntimePreferences {
         val legacy = context.getSharedPreferences(LEGACY_NAME, Context.MODE_PRIVATE)
         val saved = legacy.all
         if (saved.isNotEmpty()) {
-            val editor = context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit()
-            for ((key, value) in saved) {
-                when (value) {
-                    is Boolean -> editor.putBoolean(key, value)
-                    is Int -> editor.putInt(key, value)
-                    is Long -> editor.putLong(key, value)
-                    is Float -> editor.putFloat(key, value)
-                    is String -> editor.putString(key, value)
-                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-                }
-            }
+            val editor = copyPreferences(saved, context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit())
             if (editor.commit()) {
                 legacy.edit().clear().commit()
             }
@@ -52,4 +42,18 @@ object RuntimePreferences {
         }
         migrated = true
     }
+}
+
+internal fun copyPreferences(saved: Map<String, *>, editor: SharedPreferences.Editor): SharedPreferences.Editor {
+    for ((key, value) in saved) {
+        when (value) {
+            is Boolean -> editor.putBoolean(key, value)
+            is Int -> editor.putInt(key, value)
+            is Long -> editor.putLong(key, value)
+            is Float -> editor.putFloat(key, value)
+            is String -> editor.putString(key, value)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
+    }
+    return editor
 }

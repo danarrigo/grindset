@@ -96,14 +96,8 @@ object AppBlocker {
     private fun prefs(context: Context) =
         RuntimePreferences.get(context)
 
-    private fun readStoredPeriodsLocked(context: Context): List<Triple<String, Long, Long>> {
-        val stored = prefs(context).getString(PERIODS, "") ?: ""
-        return stored.split(";").mapNotNull { item ->
-            val parts = item.split(",")
-            if (parts.size != 3) null
-            else Triple(parts[0], parts[1].toLongOrNull() ?: return@mapNotNull null, parts[2].toLongOrNull() ?: return@mapNotNull null)
-        }
-    }
+    private fun readStoredPeriodsLocked(context: Context): List<Triple<String, Long, Long>> =
+        parseBlockedPeriods(prefs(context).getString(PERIODS, "") ?: "")
 
     private fun flushOrphanedBlockLocked(context: Context) {
         if (blocked != null) return
@@ -150,10 +144,9 @@ object AppBlocker {
 
     private fun recordPeriodLocked(context: Context, pkg: String, start: Long, end: Long) {
         if (end <= start) return
-        val cutoff = end - KEEP_MS
-        val kept = readStoredPeriodsLocked(context).filter { it.third > cutoff && it.third > it.second }
-        val all = kept + Triple(pkg, start, end)
-        prefs(context).edit().putString(PERIODS, all.joinToString(";") { "${it.first},${it.second},${it.third}" }).apply()
+        val kept = readStoredPeriodsLocked(context).filter { it.third > it.second }
+        val all = withRecordedPeriod(kept, pkg, start, end, KEEP_MS)
+        prefs(context).edit().putString(PERIODS, encodeBlockedPeriods(all)).apply()
     }
 
     fun permitted(context: Context): Boolean = Settings.canDrawOverlays(context)
@@ -222,11 +215,7 @@ object AppBlocker {
                     notedAtMono = 0L
                     notedAtWall = 0L
                     foreground = resumed.values.lastOrNull()
-                    closed?.let { (pkg, at) ->
-                        if (pkg == foreground && maxOf(changed, now - NOTE_LEADS_MS) > at) {
-                            closed = null
-                        }
-                    }
+                    if (reopened(closed, foreground, changed, now, NOTE_LEADS_MS)) closed = null
                 }
                 scannedUntil = now
             }
@@ -234,8 +223,7 @@ object AppBlocker {
             if (noteLeading && (foreground == null || foreground == context.packageName)) {
                 return@synchronized emptyList()
             }
-            val top = foreground
-            if (top == null || top in system) emptyList() else listOf("android:$top")
+            listOfNotNull(foreground?.let { restrictableSource(it, system) })
         }
     }
 
@@ -425,18 +413,11 @@ object AppBlocker {
             val ends = android.text.format.DateFormat.getTimeFormat(app).format(java.util.Date(until))
             val refresh = {
                 val now = System.currentTimeMillis()
-                val part = if (from < 0L) 1f else ((now - from).toFloat() / (until - from).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                val part = blockProgress(from, until, now)
                 done.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, part)
                 gap.layoutParams = LinearLayout.LayoutParams(if (part in 0.001f..0.999f) dp(3) else 0, LinearLayout.LayoutParams.MATCH_PARENT)
                 rest.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f - part)
-                val minutes = ((until - now) / 60_000L).toInt()
-                detail.text = when {
-                    from < 0L -> "Opens again tomorrow"
-                    minutes < 1 -> "Under a minute left · ends $ends"
-                    minutes < 60 -> "$minutes min left · ends $ends"
-                    minutes % 60 == 0 -> "${minutes / 60} hr left · ends $ends"
-                    else -> "${minutes / 60} hr ${minutes % 60} min left · ends $ends"
-                }
+                detail.text = blockDetail(from, until, now, ends)
                 bar.requestLayout()
             }
             refresh()
@@ -561,5 +542,61 @@ object AppBlocker {
                 closed = pkg to System.currentTimeMillis()
             }
         }
+    }
+}
+
+internal fun parseBlockedPeriods(stored: String): List<Triple<String, Long, Long>> =
+    stored.split(";").mapNotNull { item ->
+        val parts = item.split(",")
+        if (parts.size != 3) null
+        else Triple(parts[0], parts[1].toLongOrNull() ?: return@mapNotNull null, parts[2].toLongOrNull() ?: return@mapNotNull null)
+    }
+
+internal fun encodeBlockedPeriods(periods: List<Triple<String, Long, Long>>): String =
+    periods.joinToString(";") { "${it.first},${it.second},${it.third}" }
+
+/** Closed periods from the last [keepMs] before [end], then the new one. */
+internal fun withRecordedPeriod(
+    periods: List<Triple<String, Long, Long>>, pkg: String, start: Long, end: Long, keepMs: Long,
+): List<Triple<String, Long, Long>> {
+    val cutoff = end - keepMs
+    return periods.filter { it.third != Long.MAX_VALUE && it.third > cutoff } + Triple(pkg, start, end)
+}
+
+/** Replays one usage event onto the resumed activities; false for events that change nothing. */
+internal fun applyActivityEvent(resumed: LinkedHashMap<String, String>, type: Int, pkg: String, className: String?): Boolean {
+    val activity = "$pkg/$className"
+    when (type) {
+        UsageEvents.Event.ACTIVITY_RESUMED -> {
+            resumed.remove(activity)
+            resumed[activity] = pkg
+        }
+        UsageEvents.Event.ACTIVITY_PAUSED -> resumed.remove(activity)
+        UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
+        else -> return false
+    }
+    return true
+}
+
+/** Whether the app whose block screen closed is in front again. */
+internal fun reopened(closed: Pair<String, Long>?, foreground: String?, changed: Long, now: Long, noteLeadsMs: Long): Boolean {
+    val (pkg, at) = closed ?: return false
+    return pkg == foreground && maxOf(changed, now - noteLeadsMs) > at
+}
+
+internal fun restrictableSource(pkg: String, system: Set<String>): String? =
+    if (pkg in system) null else "android:$pkg"
+
+internal fun blockProgress(from: Long, until: Long, now: Long): Float =
+    if (from < 0L) 1f else ((now - from).toFloat() / (until - from).coerceAtLeast(1L)).coerceIn(0f, 1f)
+
+internal fun blockDetail(from: Long, until: Long, now: Long, ends: String): String {
+    val minutes = ((until - now) / 60_000L).toInt()
+    return when {
+        from < 0L -> "Opens again tomorrow"
+        minutes < 1 -> "Under a minute left · ends $ends"
+        minutes < 60 -> "$minutes min left · ends $ends"
+        minutes % 60 == 0 -> "${minutes / 60} hr left · ends $ends"
+        else -> "${minutes / 60} hr ${minutes % 60} min left · ends $ends"
     }
 }
