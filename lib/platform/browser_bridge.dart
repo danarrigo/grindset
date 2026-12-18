@@ -73,7 +73,6 @@ class BrowserBridge {
     'edge': 'windows:msedge.exe',
     'brave': 'windows:brave.exe',
     'opera': 'windows:opera.exe',
-    'vivaldi': 'windows:vivaldi.exe',
     'firefox': 'windows:firefox.exe',
   };
 
@@ -188,7 +187,7 @@ class BrowserBridge {
     if (origin != null) {
       final bound = _tokens[origin];
       if (bound != null) return _sameSecret(candidate, bound);
-      return _tokens.isEmpty && _sameSecret(candidate, _token);
+      return _sameSecret(candidate, _token);
     }
     for (final token in _tokens.values) {
       if (_sameSecret(candidate, token)) return true;
@@ -316,12 +315,15 @@ class BrowserBridge {
                 'browser',
                 'domain',
                 'focused',
+                'windowFocused',
                 'mediaPlaying',
                 'instance',
               }.contains(key),
             ) ||
             !_browsers.containsKey(body['browser']) ||
             body['focused'] is! bool ||
+            (body.containsKey('windowFocused') &&
+                body['windowFocused'] is! bool) ||
             body['mediaPlaying'] is! bool ||
             (body['instance'] != null &&
                 (body['instance'] is! String ||
@@ -331,7 +333,10 @@ class BrowserBridge {
         }
         final browserSource = _browsers[body['browser']]!;
         final focused = body['focused'] == true;
-        if (focused) {
+        final windowFocused = body.containsKey('windowFocused')
+            ? body['windowFocused'] == true
+            : focused;
+        if (windowFocused) {
           _lastHeartbeat[browserSource] = now();
         }
         final domain = body['domain'];

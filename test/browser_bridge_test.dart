@@ -355,6 +355,104 @@ void main() {
     expect((await request('/v1/rules')).$1, 401);
   });
 
+  test('a browser paired before per-origin tokens keeps the legacy token after another origin pairs', () async {
+    const edge = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+    final legacy = await store.setting('browser_pair_token');
+    expect(legacy, isNotNull);
+    token = legacy;
+    expect((await request('/v1/rules')).$1, 200);
+
+    final paired = await request(
+      '/v1/pair',
+      body: {'code': bridge.beginPairing()},
+      origin: edge,
+      authorized: false,
+    );
+    expect(paired.$1, 200);
+    final bound = paired.$2['token'] as String;
+
+    token = legacy;
+    expect((await request('/v1/rules')).$1, 200);
+    expect(
+      (await request(
+        '/v1/heartbeat',
+        body: {
+          'browser': 'chrome',
+          'domain': 'example.com',
+          'focused': true,
+          'mediaPlaying': false,
+        },
+      )).$1,
+      200,
+    );
+    expect((await request('/v1/rules', origin: edge)).$1, 401);
+
+    token = bound;
+    expect((await request('/v1/rules', origin: edge)).$1, 200);
+    expect((await request('/v1/rules')).$1, 401);
+
+    await bridge.disconnect();
+    token = legacy;
+    expect((await request('/v1/rules')).$1, 401);
+    token = bound;
+    expect((await request('/v1/rules', origin: edge)).$1, 401);
+  });
+
+  test('a focused browser window vouches for its extension on pages without a web domain, a background window does not', () async {
+    await pair();
+    Future<int> beat(Map<String, Object?> body) async => (await request(
+      '/v1/heartbeat',
+      body: {'browser': 'chrome', 'mediaPlaying': false, ...body},
+    )).$1;
+
+    expect(
+      await beat({'domain': null, 'focused': false, 'windowFocused': true}),
+      200,
+    );
+    expect(bridge.lastHeartbeat(source), now);
+    expect(bridge.observationFor(source), isNull);
+
+    final heard = now;
+    now = now.add(const Duration(seconds: 5));
+    expect(
+      await beat({'domain': null, 'focused': false, 'windowFocused': false}),
+      200,
+    );
+    expect(bridge.lastHeartbeat(source), heard);
+
+    now = now.add(const Duration(seconds: 5));
+    expect(await beat({'domain': null, 'focused': false}), 200);
+    expect(bridge.lastHeartbeat(source), heard);
+    expect(await beat({'domain': 'example.com', 'focused': true}), 200);
+    expect(bridge.lastHeartbeat(source), now);
+
+    expect(
+      await beat({'domain': null, 'focused': false, 'windowFocused': 'yes'}),
+      400,
+    );
+    expect(
+      await beat({'domain': null, 'focused': false, 'windowFocused': null}),
+      400,
+    );
+  });
+
+  test('Vivaldi is not a browser the extension can vouch for', () async {
+    expect(BrowserBridge.supports('windows:vivaldi.exe'), isFalse);
+    await pair();
+    expect(
+      (await request(
+        '/v1/heartbeat',
+        body: {
+          'browser': 'vivaldi',
+          'domain': null,
+          'focused': false,
+          'mediaPlaying': false,
+        },
+      )).$1,
+      400,
+    );
+  });
+
   test(
     'Chrome privileged GET can omit Origin, but still requires its token',
     () async {

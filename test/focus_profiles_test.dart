@@ -115,6 +115,50 @@ void main() {
     },
   );
 
+  test(
+    'a profile recomputes earned-time gating like saving the rule would',
+    () async {
+      await c.saveRule(
+        ActivityRule(
+          id: 'track',
+          name: 'Track',
+          sources: ['web:tracked.test'],
+          focusBlock: false,
+        ),
+      );
+      await c.saveRule(
+        ActivityRule(
+          id: 'games',
+          name: 'Games',
+          sources: ['web:game.test'],
+          focusBlock: true,
+        ),
+      );
+      ActivityRule rule(String id) => c.rules.firstWhere((r) => r.id == id);
+      expect(rule('track').gatesEarnedTime, isFalse);
+      expect(rule('games').gatesEarnedTime, isTrue);
+
+      await c.saveFocusProfile(
+        FocusProfile(id: 'track', name: 'Track', ruleIds: ['track']),
+      );
+      await c.applyFocusProfile('track');
+      expect(rule('track').focusBlock, isTrue);
+      expect(rule('track').gatesEarnedTime, isTrue);
+      expect(rule('games').focusBlock, isFalse);
+      expect(rule('games').gatesEarnedTime, isFalse);
+      expect(rule('social').gatesEarnedTime, isTrue);
+      expect(rule('video').gatesEarnedTime, isTrue);
+
+      final saved = [
+        for (final r in c.rules)
+          ActivityRule.fromJson({...r.toJson()}..remove('earned_block')),
+      ];
+      for (final r in saved) {
+        expect(rule(r.id).gatesEarnedTime, r.gatesEarnedTime, reason: r.id);
+      }
+    },
+  );
+
   test('deleting an applied profile does not unblock its activities', () async {
     await c.saveFocusProfile(
       FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),

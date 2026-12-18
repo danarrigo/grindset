@@ -73,13 +73,13 @@ jobs:
       - name: Put the signed files on a draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}-signed
+          TAG: ci-${{ github.run_id }}-signed
         run: |
           set -euo pipefail
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
           cd build/app/outputs
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "CI build $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (signed Android)" --notes "Signed build files for run $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT). Deleted after use." \
+            --title "CI build $GITHUB_RUN_ID (signed Android)" --notes "Signed build files for run $GITHUB_RUN_ID. Deleted after use." \
             flutter-apk/app-arm64-v8a-sideload-release.apk flutter-apk/signing-certificate.txt bundle/playRelease/app-play-release.aab
       - name: Remove runner signing material
         if: always()

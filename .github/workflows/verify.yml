@@ -186,7 +186,7 @@ jobs:
       - name: Put the build files on a draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}-android
+          TAG: ci-${{ github.run_id }}-android
         run: |
           set -euo pipefail
           gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
@@ -195,7 +195,7 @@ jobs:
           cp app-x86_64-sideload-debug.apk grindset-android-x64-debug.apk
           cp app-play-debug.apk grindset-android-play-debug.apk
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
-            --title "CI build $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT (Android debug)" --notes "Build files for run $GITHUB_RUN_ID (attempt $GITHUB_RUN_ATTEMPT). Deleted after use." \
+            --title "CI build $GITHUB_RUN_ID (Android debug)" --notes "Build files for run $GITHUB_RUN_ID. Deleted after use." \
             grindset-android-arm64-debug.apk grindset-android-x64-debug.apk grindset-android-play-debug.apk
 
   windows:
@@ -288,7 +288,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ci-${{ github.run_id }}-${{ github.run_attempt }}-windows
+          TAG: ci-${{ github.run_id }}-windows
         run: |
           $prev = $ErrorActionPreference
           $ErrorActionPreference = 'Continue'
@@ -298,7 +298,7 @@ jobs:
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath grindset-windows-unsigned.zip -Force
           $installer = (Get-ChildItem build/installers/*-setup.exe).FullName
           gh release create $env:TAG --repo $env:GITHUB_REPOSITORY --draft --target $env:GITHUB_SHA `
-            --title "CI build $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT (Windows)" --notes "Build files for run $env:GITHUB_RUN_ID (attempt $env:GITHUB_RUN_ATTEMPT). Deleted after use." `
+            --title "CI build $env:GITHUB_RUN_ID (Windows)" --notes "Build files for run $env:GITHUB_RUN_ID. Deleted after use." `
             grindset-windows-unsigned.zip $installer
           if ($LASTEXITCODE -ne 0) { throw 'Could not upload the build files.' }
 
@@ -320,8 +320,8 @@ jobs:
           build="$RUNNER_TEMP/build"
           out="$RUNNER_TEMP/release"
           mkdir -p "$build" "$out"
-          gh release download "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-signed" --repo "$GITHUB_REPOSITORY" -D "$build"
-          gh release download "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-windows" --repo "$GITHUB_REPOSITORY" -D "$build"
+          gh release download "ci-$GITHUB_RUN_ID-signed" --repo "$GITHUB_REPOSITORY" -D "$build"
+          gh release download "ci-$GITHUB_RUN_ID-windows" --repo "$GITHUB_REPOSITORY" -D "$build"
           cp "$build/app-arm64-v8a-sideload-release.apk" "$out/grindset-$VERSION-android-arm64.apk"
           cp "$build/signing-certificate.txt" "$out/android-signing-certificate.txt"
           cp "$build/grindset-$VERSION-windows-x64-setup.exe" "$out/"
@@ -420,7 +420,7 @@ jobs:
 
   cleanup-drafts:
     needs: [release-plan, signed-android, windows-release, android-dispatch, publish]
-    if: always() && (github.event_name == 'workflow_dispatch' || needs.release-plan.outputs.release == 'true')
+    if: always() && (github.event_name == 'workflow_dispatch' || (needs.release-plan.outputs.release == 'true' && needs.publish.result == 'success'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -430,5 +430,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for part in signed windows android; do
-            gh release delete "ci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$part" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
+            gh release delete "ci-$GITHUB_RUN_ID-$part" --repo "$GITHUB_REPOSITORY" --yes 2>/dev/null || true
           done

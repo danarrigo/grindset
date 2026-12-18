@@ -7,21 +7,27 @@
 #include <vector>
 
 namespace {
+std::wstring Executable(DWORD pid) {
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return L"";
+  std::vector<wchar_t> buffer(32768);
+  DWORD length = static_cast<DWORD>(buffer.size());
+  const bool queried = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
+  CloseHandle(process);
+  if (!queried) return L"";
+  std::wstring executable(buffer.data(), length);
+  executable = executable.substr(executable.find_last_of(L"\\/") + 1);
+  std::transform(executable.begin(), executable.end(), executable.begin(), towlower);
+  return executable;
+}
+
 bool MatchesApp(DWORD pid, const std::string& source) {
   if (source.rfind("windows:", 0) != 0 || pid == 0 || pid == GetCurrentProcessId()) return false;
   DWORD own_session = 0, target_session = 0;
   if (!ProcessIdToSessionId(GetCurrentProcessId(), &own_session) ||
       !ProcessIdToSessionId(pid, &target_session) || own_session != target_session) return false;
-  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!process) return false;
-  std::vector<wchar_t> buffer(32768);
-  DWORD length = static_cast<DWORD>(buffer.size());
-  const bool queried = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
-  CloseHandle(process);
-  if (!queried) return false;
-  std::wstring executable(buffer.data(), length);
-  executable = executable.substr(executable.find_last_of(L"\\/") + 1);
-  std::transform(executable.begin(), executable.end(), executable.begin(), towlower);
+  const std::wstring executable = Executable(pid);
+  if (executable.empty()) return false;
   if (IsProtectedWindowsApp(executable)) return false;
   const std::string expected_utf8 = source.substr(8);
   const int size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, expected_utf8.data(), static_cast<int>(expected_utf8.size()), nullptr, 0);
@@ -30,6 +36,31 @@ bool MatchesApp(DWORD pid, const std::string& source) {
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, expected_utf8.data(), static_cast<int>(expected_utf8.size()), expected.data(), size);
   std::transform(expected.begin(), expected.end(), expected.begin(), towlower);
   return CompareStringOrdinal(expected.c_str(), -1, executable.c_str(), -1, TRUE) == CSTR_EQUAL;
+}
+
+struct HostedApp {
+  DWORD host_pid;
+  const std::string* source;
+  bool found;
+};
+
+BOOL CALLBACK FindHostedApp(HWND child, LPARAM param) {
+  auto* search = reinterpret_cast<HostedApp*>(param);
+  DWORD child_pid = 0;
+  GetWindowThreadProcessId(child, &child_pid);
+  if (child_pid != 0 && child_pid != search->host_pid && MatchesApp(child_pid, *search->source)) {
+    search->found = true;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+// A Store app's window sits inside ApplicationFrameHost, which owns the window in front.
+bool HostsApp(HWND window, DWORD host_pid, const std::string& source) {
+  if (Executable(host_pid) != L"applicationframehost.exe") return false;
+  HostedApp search{host_pid, &source, false};
+  EnumChildWindows(window, FindHostedApp, reinterpret_cast<LPARAM>(&search));
+  return search.found;
 }
 
 bool FocusOwned(HWND window) {
@@ -49,7 +80,9 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   HWND foreground = GetForegroundWindow();
   DWORD actual = 0;
   GetWindowThreadProcessId(foreground, &actual);
-  if (actual != pid || !MatchesApp(pid, source)) return "stale";
+  if (actual != pid || !(MatchesApp(pid, source) || HostsApp(foreground, pid, source))) {
+    return "stale";
+  }
   HWND root_owner = GetAncestor(foreground, GA_ROOTOWNER);
   DWORD owner_pid = 0;
   if (root_owner) GetWindowThreadProcessId(root_owner, &owner_pid);

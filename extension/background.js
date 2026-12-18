@@ -9,7 +9,6 @@ function detectBrowser(nav = globalThis.navigator) {
   if (ua.includes("Firefox/")) return "firefox";
   if (ua.includes("Edg/")) return "edge";
   if (ua.includes("OPR/")) return "opera";
-  if (ua.includes("Vivaldi")) return "vivaldi";
   if (ua.includes("Brave") || nav?.brave || nav?.userAgentData?.brands?.some(b => /brave/i.test(b.brand))) return "brave";
   return "chrome";
 }
@@ -147,7 +146,7 @@ async function refresh() {
   return syncing;
 }
 
-async function report(sender, message = {}) {
+async function sendHeartbeat(sender, message = {}) {
   let tab = null;
   let window = null;
   let locked = false;
@@ -156,13 +155,14 @@ async function report(sender, message = {}) {
     if (tab) window = await chrome.windows.get(tab.windowId);
     locked = await chrome.idle.queryState(180) === "locked";
   } catch {
-    return;
+    return false;
   }
   const accepted = !sender?.tab || (sender.tab.id === tab?.id && sender.frameId === 0);
-  if (!accepted) return;
-  if (sender?.tab && !window?.focused) return;
+  if (!accepted) return false;
+  if (sender?.tab && !window?.focused) return false;
   const domain = tab?.url ? hostFromUrl(tab.url) : null;
-  const focused = Boolean(domain && window?.focused && !locked && message.focused !== false);
+  const windowFocused = Boolean(window?.focused);
+  const focused = Boolean(domain && windowFocused && !locked && message.focused !== false);
   let mediaPlaying;
   if (sender?.tab) {
     const playing = Boolean(focused && message.mediaPlaying === true);
@@ -174,8 +174,12 @@ async function report(sender, message = {}) {
     mediaPlaying = Boolean(focused && (Boolean(tab?.audible) || (sameTab && lastMedia.playing)));
   }
   const instance = await getInstanceId();
-  await request("/heartbeat", {browser, instance, domain: focused ? domain : null, focused, mediaPlaying});
-  await refresh();
+  await request("/heartbeat", {browser, instance, domain: focused ? domain : null, focused, windowFocused, mediaPlaying});
+  return true;
+}
+
+async function report(sender, message) {
+  if (await sendHeartbeat(sender, message)) await refresh();
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -217,7 +221,10 @@ async function wake() {
 ensureInit();
 chrome.runtime.onInstalled.addListener(wake);
 chrome.runtime.onStartup.addListener(wake);
-chrome.alarms.onAlarm.addListener(() => refresh().catch(() => {}));
+chrome.alarms.onAlarm.addListener(async () => {
+  await sendHeartbeat().catch(() => {});
+  await refresh().catch(() => {});
+});
 chrome.tabs.onActivated.addListener(() => report().catch(() => {}));
 chrome.tabs.onUpdated.addListener((_id, change, tab) => {
   if (!(change.url || change.status === "complete") || !tab?.active) return;

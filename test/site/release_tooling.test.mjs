@@ -183,10 +183,15 @@ test("workflows and web-ext lockfile enforce release hardening invariants", () =
   assert.match(verify, /cleanup-drafts:/);
   assert.match(
     verify,
-    /if: always\(\) && \(github\.event_name == 'workflow_dispatch' \|\| needs\.release-plan\.outputs\.release == 'true'\)/,
+    /if: always\(\) && \(github\.event_name == 'workflow_dispatch' \|\| \(needs\.release-plan\.outputs\.release == 'true' && needs\.publish\.result == 'success'\)\)/,
   );
-  assert.match(verify, /ci-\$GITHUB_RUN_ID-\$GITHUB_RUN_ATTEMPT-signed/);
-  assert.match(verify, /ci-\$GITHUB_RUN_ID-\$GITHUB_RUN_ATTEMPT-windows/);
+  assert.match(verify, /gh release download "ci-\$GITHUB_RUN_ID-signed"/);
+  assert.match(verify, /gh release download "ci-\$GITHUB_RUN_ID-windows"/);
+  assert.match(verify, /gh release delete "ci-\$GITHUB_RUN_ID-\$part"/);
+  assert.match(verify, /TAG: ci-\$\{\{ github\.run_id \}\}-android/);
+  assert.match(verify, /TAG: ci-\$\{\{ github\.run_id \}\}-windows/);
+  assert.doesNotMatch(verify, /run_attempt|RUN_ATTEMPT/);
+  assert.doesNotMatch(androidRelease, /run_attempt|RUN_ATTEMPT/);
 
   const pubGetIdx = androidRelease.indexOf("flutter pub get");
   const decodeIdx = androidRelease.indexOf("base64 --decode");
@@ -194,5 +199,5 @@ test("workflows and web-ext lockfile enforce release hardening invariants", () =
   assert.match(androidRelease, /tool\/client_config\.py --require/);
   const jobEnvBlock = androidRelease.slice(androidRelease.indexOf("env:"), androidRelease.indexOf("steps:"));
   assert.doesNotMatch(jobEnvBlock, /KEYSTORE|KEY_PASSWORD|KEY_ALIAS/);
-  assert.match(androidRelease, /ci-\$\{\{ github\.run_id \}\}-\$\{\{ github\.run_attempt \}\}-signed/);
+  assert.match(androidRelease, /TAG: ci-\$\{\{ github\.run_id \}\}-signed/);
 });

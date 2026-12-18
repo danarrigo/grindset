@@ -134,7 +134,6 @@ struct AddressBar {
   winrt::com_ptr<IUIAutomationElement> bar;
   ULONGLONG searched_at = 0;
   std::wstring host;
-  bool was_focused = false;
 };
 
 enum class BrowserEngine { kUnknown, kChromium, kGecko };
@@ -263,31 +262,22 @@ std::wstring BrowserHost(AddressBar& state, HWND window) {
   }
   if (!state.bar) {
     state.host.clear();
-    state.was_focused = false;
     return L"";
   }
   VARIANT focused{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
     state.bar = nullptr;
     state.host.clear();
-    state.was_focused = false;
     return L"";
   }
   const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
   VariantClear(&focused);
-  if (has_focus != state.was_focused) {
-    state.was_focused = has_focus;
-    state.host.clear();
-  }
-  if (has_focus) {
-    state.host.clear();
-    return L"";
-  }
+  // While the bar has focus its value is typed text, so keep the site read before.
+  if (has_focus) return state.host;
   VARIANT value{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value))) {
     state.bar = nullptr;
     state.host.clear();
-    state.was_focused = false;
     return L"";
   }
   state.host = value.vt == VT_BSTR && value.bstrVal ? HostOf(value.bstrVal) : L"";
