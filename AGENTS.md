@@ -4,6 +4,10 @@
 
 - A push to `main` releases when its `pubspec.yaml` version has no release on `danarrigo/grindset-releases` yet. `tool/release_plan.sh` decides this; the `publish` job in `.github/workflows/verify.yml` does it.
 - Merging alone releases nothing if the version is already out. To release, bump the version in `pubspec.yaml`, `extension/manifest.json` and `site/latest.json`, and add `docs/releases/v<version>.md`. Commit it as `chore: release <version>`.
+- Choose the version bump by change type and cross-device compatibility:
+  - **Patch (`x.y.Z`)**: bug fixes, security/reliability fixes, and small UI or performance tweaks only. Never ship new features or synced-behavior changes as a patch.
+  - **Minor (`x.Y.0`)**: any new user-facing feature, or any change to synced data, shared behavior, or cross-device calculations. When it changes synced data or cross-device behavior, note that all devices should update together in `docs/releases/v<version>.md` and `site/latest.json`.
+  - **Major (`X.0.0`)**: breaking sync or storage changes where older versions can no longer safely sync with newer ones; all devices must update.
 - A release publishes the Windows installer, the sideload APK and the Mozilla-signed Firefox `.xpi` to grindset-releases, writes `firefox/updates.json` on the site, and uploads the Play bundle to the closed testing track. Signing needs the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets.
 - New Supabase migrations must be applied to the hosted project before a release that needs them.
 
