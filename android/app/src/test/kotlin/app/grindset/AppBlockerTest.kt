@@ -1,0 +1,109 @@
+package app.grindset
+
+import android.app.usage.UsageEvents
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppBlockerTest {
+    @Test
+    fun blockedPeriodsRoundTrip() {
+        val periods = listOf(Triple("com.example.video", 1_000L, 2_000L), Triple("com.example.chat", 3_000L, 4_000L))
+        assertEquals("com.example.video,1000,2000;com.example.chat,3000,4000", encodeBlockedPeriods(periods))
+        assertEquals(periods, parseBlockedPeriods(encodeBlockedPeriods(periods)))
+    }
+
+    @Test
+    fun parsingSkipsDamagedEntries() {
+        assertEquals(emptyList<Triple<String, Long, Long>>(), parseBlockedPeriods(""))
+        assertEquals(
+            listOf(Triple("com.example.ok", 5L, 6L)),
+            parseBlockedPeriods("com.example.short,1;com.example.text,a,2;com.example.ok,5,6;com.example.long,1,2,3;com.example.end,1,"),
+        )
+    }
+
+    @Test
+    fun recordingKeepsOnlyRecentClosedPeriods() {
+        val keep = 3 * 86_400_000L
+        val end = 10 * 86_400_000L
+        val existing = listOf(
+            Triple("com.example.old", 0L, end - keep),
+            Triple("com.example.recent", end - keep, end - keep + 1),
+            Triple("com.example.open", end - 10L, Long.MAX_VALUE),
+        )
+        assertEquals(
+            listOf(Triple("com.example.recent", end - keep, end - keep + 1), Triple("com.example.new", end - 5L, end)),
+            withRecordedPeriod(existing, "com.example.new", end - 5L, end, keep),
+        )
+    }
+
+    @Test
+    fun theNewestResumedActivityIsInFront() {
+        val resumed = LinkedHashMap<String, String>()
+        assertTrue(applyActivityEvent(resumed, UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "Main"))
+        assertTrue(applyActivityEvent(resumed, UsageEvents.Event.ACTIVITY_RESUMED, "com.launcher", "Home"))
+        assertEquals("com.launcher", resumed.values.last())
+        assertTrue(applyActivityEvent(resumed, UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "Main"))
+        assertEquals("com.example.app", resumed.values.last())
+        assertTrue(applyActivityEvent(resumed, UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", "Main"))
+        assertEquals("com.launcher", resumed.values.last())
+    }
+
+    @Test
+    fun shutdownAndStartupForgetEveryActivity() {
+        for (type in listOf(UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP)) {
+            val resumed = linkedMapOf("com.example.app/Main" to "com.example.app")
+            assertTrue(applyActivityEvent(resumed, type, "android", null))
+            assertTrue(resumed.isEmpty())
+        }
+    }
+
+    @Test
+    fun otherEventsChangeNothing() {
+        val resumed = linkedMapOf("com.example.app/Main" to "com.example.app")
+        assertFalse(applyActivityEvent(resumed, UsageEvents.Event.SCREEN_NON_INTERACTIVE, "android", null))
+        assertEquals(mapOf("com.example.app/Main" to "com.example.app"), resumed)
+    }
+
+    @Test
+    fun aClosedBlockReopensOnlyForTheSameAppAfterItClosed() {
+        val lead = 2_000L
+        val closed = "com.example.video" to 10_000L
+        assertFalse(reopened(null, "com.example.video", 20_000L, 20_000L, lead))
+        assertFalse(reopened(closed, "com.example.chat", 20_000L, 20_000L, lead))
+        assertTrue(reopened(closed, "com.example.video", 10_001L, 10_001L, lead))
+        assertFalse(reopened(closed, "com.example.video", 0L, 11_000L, lead))
+        assertTrue(reopened(closed, "com.example.video", 0L, 12_001L, lead))
+    }
+
+    @Test
+    fun systemPackagesAreNeverRestricted() {
+        val system = setOf("com.android.settings", "app.grindset")
+        assertNull(restrictableSource("com.android.settings", system))
+        assertNull(restrictableSource("app.grindset", system))
+        assertEquals("android:com.example.video", restrictableSource("com.example.video", system))
+    }
+
+    @Test
+    fun progressFillsFromStartToEnd() {
+        assertEquals(1f, blockProgress(-1L, 5_000L, 0L), 0f)
+        assertEquals(0f, blockProgress(1_000L, 2_000L, 500L), 0f)
+        assertEquals(0.25f, blockProgress(1_000L, 5_000L, 2_000L), 0.0001f)
+        assertEquals(1f, blockProgress(1_000L, 2_000L, 9_000L), 0f)
+        assertEquals(0f, blockProgress(1_000L, 1_000L, 1_000L), 0f)
+    }
+
+    @Test
+    fun detailSaysHowLongIsLeft() {
+        val minute = 60_000L
+        assertEquals("Opens again tomorrow", blockDetail(-1L, 90 * minute, 0L, "9:00"))
+        assertEquals("Under a minute left · ends 9:00", blockDetail(0L, 59_999L, 0L, "9:00"))
+        assertEquals("1 min left · ends 9:00", blockDetail(0L, minute, 0L, "9:00"))
+        assertEquals("59 min left · ends 9:00", blockDetail(0L, 59 * minute + 59_999L, 0L, "9:00"))
+        assertEquals("2 hr left · ends 9:00", blockDetail(0L, 120 * minute, 0L, "9:00"))
+        assertEquals("1 hr 5 min left · ends 9:00", blockDetail(0L, 65 * minute, 0L, "9:00"))
+        assertEquals("Under a minute left · ends 9:00", blockDetail(0L, 1_000L, 5_000L, "9:00"))
+    }
+}

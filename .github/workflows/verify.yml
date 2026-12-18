@@ -55,7 +55,70 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: node --test extension/*.test.js test/site/*.test.mjs
+      - run: node --test extension/*.test.js test/site/*.test.mjs test/tool/*.test.mjs
+
+  hosted-migrations:
+    name: Hosted migrations
+    needs: release-plan
+    if: needs.release-plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Check every migration is applied on the hosted project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node tool/hosted_migrations.mjs
+
+  # Signs in to the hosted project with disposable acceptance accounts. It
+  # never gates a release.
+  live-cloud:
+    name: Live cloud sync
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: live-cloud-accounts
+      cancel-in-progress: false
+    steps:
+      - id: credentials
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          if [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo '::warning::The SUPABASE_SECRET_KEY secret is not set, so the live cloud sync test is skipped.'
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.credentials.outputs.present == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Make two new, empty test accounts
+        if: steps.credentials.outputs.present == 'true'
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: |
+          node tool/live_accounts.mjs prepare "$RUNNER_TEMP/grindset-live-auth.json"
+          echo "GRINDSET_LIVE_AUTH_FILE=$RUNNER_TEMP/grindset-live-auth.json" >> "$GITHUB_ENV"
+      - if: steps.credentials.outputs.present == 'true'
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install the tray library's build packages
+        if: steps.credentials.outputs.present == 'true'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libx11-dev libxi-dev
+      - if: steps.credentials.outputs.present == 'true'
+        run: flutter pub get
+      - if: steps.credentials.outputs.present == 'true'
+        run: flutter test test/live_cloud_sync_test.dart
+      - name: Delete the test accounts and their data
+        if: always() && steps.credentials.outputs.present == 'true'
+        env:
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+        run: node tool/live_accounts.mjs remove
+      - name: Remove the live test credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/grindset-live-auth.json"
 
   website:
     runs-on: ubuntu-latest
@@ -132,6 +195,9 @@ jobs:
       - run: flutter build apk --debug --flavor sideload --target-platform android-arm64,android-x64 --split-per-abi --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
       - name: Build the Google Play edition
         run: flutter build apk --debug --flavor play --target-platform android-arm64,android-x64 --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
+      # The builds above write the Gradle wrapper and plugin registrant the tests need.
+      - name: Run the Android unit tests
+        run: ./android/gradlew -p android :app:testSideloadDebugUnitTest :app:testPlayDebugUnitTest
       - name: Verify release signing fails closed without owner keys
         shell: bash
         run: |
@@ -213,7 +279,7 @@ jobs:
   # Runs only when release-plan found an unreleased version on main, and only
   # after every check and build above has passed.
   publish:
-    needs: [release-plan, checks, database, android, windows, signed-android, website]
+    needs: [release-plan, checks, database, android, windows, signed-android, website, hosted-migrations]
     if: needs.release-plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
