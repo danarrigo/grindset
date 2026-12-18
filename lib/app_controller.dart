@@ -2014,14 +2014,18 @@ class AppController extends ChangeNotifier {
           'A rule was removed. Edit this profile before using it.',
         );
       }
-      final next = [
-        for (final rule in current)
+      final next = <ActivityRule>[];
+      for (final rule in current) {
+        final focus = profile.ruleIds.contains(rule.id);
+        next.add(
           ActivityRule.fromJson({
             ...rule.toJson(),
-            'focus_block': profile.ruleIds.contains(rule.id),
-            'earned_block': rule.gatesEarnedTime,
+            'focus_block': focus,
+            'earned_block':
+                focus || rule.dailyMinutes != null || rule.schedules.isNotEmpty,
           }),
-      ];
+        );
+      }
       await store.saveRules(next);
       for (final rule in next) {
         await sharedState.rememberFocusFlag(rule);
