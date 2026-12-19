@@ -238,7 +238,7 @@ class AppController extends ChangeNotifier {
   /// Time an AI allowed in one blocked app or site, by source, until when.
   /// It lifts that source's rules, even in strict mode.
   Map<String, DateTime> passes = const {};
-  static const maxPass = Duration(minutes: 30);
+  static const maxPass = Duration(minutes: 60);
   Timer? _passTimer;
 
   /// A blocked app whose block screen asked for time, for the app to ask
@@ -355,7 +355,7 @@ class AppController extends ChangeNotifier {
     }
     final local = tz.TZDateTime.from(now, location);
     final verdict = await judge(
-      what: 'open $name for a few minutes',
+      what: 'open $name',
       because: blockedBecause(source),
       reason: trimmed,
       localTime:

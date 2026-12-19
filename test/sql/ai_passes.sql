@@ -33,7 +33,7 @@ begin
       ('windows:C:\x\app.exe','2026-12-02T11:00:00Z'::timestamptz,'2026-12-02T11:05:00Z'::timestamptz),
       ('web:example.com/path','2026-12-02T11:00:00Z','2026-12-02T11:05:00Z'),
       ('web:example.com','2026-12-02T11:00:00Z','2026-12-02T11:00:00Z'),
-      ('web:example.com','2026-12-02T11:00:00Z','2026-12-02T11:31:00Z')) as v(source,started,ended) loop
+      ('web:example.com','2026-12-02T11:00:00Z','2026-12-02T12:01:00Z')) as v(source,started,ended) loop
     denied := false;
     begin
       insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
