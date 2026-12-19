@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.8.0",
-  "notes": "A notice when study ends on its own, live study sync, Brave and Opera support, and safer device sign-out. Update Grindset on all your devices together."
+  "version": "1.9.0",
+  "notes": "AI passes can last up to an hour, a new focus session no longer stops right after ending the last one, and signing back in after an offline sign-out works again. Update Grindset on all your devices together."
 }
