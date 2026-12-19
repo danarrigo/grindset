@@ -152,10 +152,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('unlock-continue')));
     await tester.pumpAndSettle();
-    expect(
-      asked,
-      'open Discord for a few minutes during Lock hours: Team call starts now',
-    );
+    expect(asked, 'open Discord during Lock hours: Team call starts now');
     // It says how long, with the AI's words, before going back.
     expect(find.text('Discord is open'), findsOneWidget);
     expect(find.text('For 5 min, until 10:05 AM.'), findsOneWidget);
