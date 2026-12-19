@@ -49,8 +49,15 @@ set role authenticated;
 insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
   values(auth.uid(),'legacy','phone','web:example.com',now(),now()+interval '30 minutes');
 reset role;
+insert into public.unlock_checks(user_id,checked_at,allowed,pass_minutes)
+  values('11111111-1111-4111-8111-111111111111',now()-interval '3 minutes',true,60);
+set role authenticated;
+insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+  values(auth.uid(),'music','phone','web:music.youtube.com',now(),now()+interval '60 minutes');
+reset role;
 do $$ begin
-  if (select pass_id from public.unlock_checks where pass_minutes = 5) <> 'p1'
+  if (select pass_id from public.unlock_checks where pass_minutes = 60) <> 'music'
+     or (select pass_id from public.unlock_checks where pass_minutes = 5) <> 'p1'
      or (select pass_id from public.unlock_checks where pass_minutes is null) <> 'legacy'
      or exists(select 1 from public.unlock_checks where not allowed and pass_id is not null)
      or exists(select 1 from public.unlock_checks where checked_at < now()-interval '12 hours' and pass_id is not null)

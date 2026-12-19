@@ -234,11 +234,11 @@ void main() {
 
       answer = (allow: true, message: 'Okay.', minutes: 90);
       verdict = await ask('A recruiter messaged me');
-      expect(asked.last, contains('open linkedin.com for a few minutes'));
+      expect(asked.last, contains('open linkedin.com /'));
       expect(asked.last, contains('during Lock hours'));
       expect(asked.last, contains('Tue 10:00'));
-      // Never longer than 30 minutes, whatever the AI says.
-      expect(verdict.minutes, 30);
+      // Never longer than 60 minutes, whatever the AI says.
+      expect(verdict.minutes, 60);
       expect(controller.restrictionForSource('web:linkedin.com'), isNull);
       expect(controller.restrictionForSource('web:www.linkedin.com'), isNull);
       // Only that site: the rest of the rule, and other rules, stay blocked.
@@ -253,7 +253,7 @@ void main() {
       );
       expect(
         controller.unlocksToday.first.what,
-        'open linkedin.com for 30 min',
+        'open linkedin.com for 60 min',
       );
 
       // It survives a restart, then ends on time.
@@ -265,7 +265,9 @@ void main() {
       await reopened.initialize(poll: false);
       expect(reopened.restrictionForSource('web:linkedin.com'), isNull);
       reopened.dispose();
-      now = now.add(const Duration(minutes: 30));
+      now = now.add(const Duration(minutes: 59));
+      expect(controller.restrictionForSource('web:linkedin.com'), isNull);
+      now = now.add(const Duration(minutes: 1));
       expect(controller.restrictionForSource('web:linkedin.com'), 'Lock hours');
 
       // Nothing to ask for once nothing blocks it.
