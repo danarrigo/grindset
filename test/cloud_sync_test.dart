@@ -36,6 +36,8 @@ class _CloudServer {
   final unlockRequests = <Map<String, dynamic>>[];
   final downloadedSince = <String>[];
   bool failUploads = false;
+  // Applies the server's focus/active rules against the real clock.
+  bool focusRules = false;
   bool failStudyDeletes = false;
   final studyDeletes = <String>[];
   Map<String, dynamic>? earnedTime;
@@ -102,8 +104,29 @@ class _CloudServer {
                     row['kind'] == change['kind'] && row['id'] == change['id'],
               )
               .firstOrNull;
-          final applied =
-              (current?['revision'] ?? 0) == change['base_revision'];
+          var applied = (current?['revision'] ?? 0) == change['base_revision'];
+          final shared = current?['value'] as Map?;
+          final incoming = change['value'] as Map?;
+          if (focusRules &&
+              change['kind'] == 'focus' &&
+              shared != null &&
+              incoming != null) {
+            DateTime ends(Map value) =>
+                DateTime.parse(value['ended_at'] as String);
+            String root(Map value) => (value['id'] as String).split('+').first;
+            final paused = shared['paused_left_ms'] != null;
+            if (shared['id'] == incoming['id']) {
+              expect(incoming['phase'], shared['phase']);
+              expect(
+                DateTime.parse(incoming['started_at'] as String),
+                DateTime.parse(shared['started_at'] as String),
+              );
+              if (ends(incoming).isAfter(ends(shared))) applied = false;
+            } else if (ends(shared).isAfter(DateTime.now()) ||
+                (paused && root(incoming) != root(shared))) {
+              applied = false;
+            }
+          }
           if (applied) {
             sharedRows.remove(current);
             current = {
@@ -1376,4 +1399,172 @@ void main() {
       );
     },
   );
+  group('a session started just after ending the last one', () {
+    // The server judges focus by the real clock, so these run just behind it.
+    late DateTime clock;
+    late AppController desktop;
+    setUp(() async {
+      server.focusRules = true;
+      clock = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      desktop = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      await desktop.initialize(poll: false);
+      addTearDown(desktop.dispose);
+    });
+    Future<void> syncDesktop() => sync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    Map<String, dynamic> sharedFocus() => Map<String, dynamic>.from(
+      server.sharedRows.singleWhere((r) => r['kind'] == 'focus')['value']
+          as Map,
+    );
+    Future<List<Object>> focusOutbox() async => (await store
+        .customSelect("SELECT 1 FROM sync_outbox WHERE kind='focus'")
+        .get());
+
+    test('keeps running and becomes the shared session', () async {
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      final rest = desktop.session!;
+      await syncDesktop();
+      clock = clock.add(const Duration(seconds: 2));
+      await desktop.endSession();
+      final endedAt = clock;
+      clock = clock.add(const Duration(seconds: 4));
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final focus = desktop.session!;
+      await syncDesktop();
+      await desktop.reloadSharedState();
+
+      expect(sharedFocus()['id'], focus.id);
+      expect(desktop.session!.id, focus.id);
+      expect(desktop.session!.end, focus.end);
+      expect(desktop.session!.running(clock), isTrue);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await focusOutbox(), isEmpty);
+      final restRow = server.sharedRows.singleWhere(
+        (r) => r['kind'] == 'session' && r['id'] == rest.id,
+      );
+      expect(
+        DateTime.parse((restRow['value'] as Map)['ended_at'] as String),
+        endedAt,
+      );
+    });
+
+    test('a resume right after a pause keeps running', () async {
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final root = desktop.session!.id;
+      await syncDesktop();
+      clock = clock.add(const Duration(seconds: 2));
+      await desktop.pauseSession();
+      clock = clock.add(const Duration(seconds: 2));
+      await desktop.resumeSession();
+      final resumed = desktop.session!;
+      expect(resumed.id, startsWith('$root+'));
+      await syncDesktop();
+      await desktop.reloadSharedState();
+
+      expect(sharedFocus()['id'], resumed.id);
+      expect(desktop.session!.id, resumed.id);
+      expect(desktop.session!.end, resumed.end);
+      expect(desktop.pausedFocus, isNull);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await focusOutbox(), isEmpty);
+    });
+
+    test(
+      'a device that never ended the shared session cannot take it over',
+      () async {
+        final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+        driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+        addTearDown(
+          () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+        );
+        final phoneStore = LocalStore.memory();
+        final phone = AppController(
+          store: phoneStore,
+          tracker: NativeTracker(),
+          clock: () => clock,
+        );
+        final phoneSync = CloudSync(client: client, store: phoneStore);
+        addTearDown(() async {
+          phone.dispose();
+          await phoneSync.close();
+          await phoneStore.close();
+        });
+        await phone.initialize(poll: false);
+        await phone.startSession(const Duration(minutes: 5), SessionPhase.rest);
+        final rest = phone.session!;
+        await phoneSync.synchronize(
+          deviceId: phone.deviceId,
+          platform: 'Android',
+          since: since,
+        );
+        await syncDesktop();
+        await desktop.reloadSharedState();
+        expect(desktop.session!.id, rest.id);
+        // This device's clock runs ahead: it thinks the break is already over.
+        clock = clock.add(const Duration(minutes: 10));
+        expect(desktop.session!.running(clock), isFalse);
+        await desktop.startSession(
+          const Duration(minutes: 25),
+          SessionPhase.focus,
+        );
+        await syncDesktop();
+        await desktop.reloadSharedState();
+
+        expect(sharedFocus()['id'], rest.id);
+        expect(DateTime.parse(sharedFocus()['ended_at'] as String), rest.end);
+        expect(desktop.session!.id, rest.id);
+        expect(sync.notice, contains('another device'));
+        expect(await focusOutbox(), isEmpty);
+        expect(
+          server.sharedUploads.where(
+            (c) =>
+                c['kind'] == 'focus' && (c['value'] as Map?)?['id'] == rest.id,
+          ),
+          hasLength(1),
+        );
+      },
+    );
+
+    test('when the end is refused, the new session loses as before', () async {
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      final rest = desktop.session!;
+      await syncDesktop();
+      clock = clock.add(const Duration(seconds: 2));
+      await desktop.endSession();
+      clock = clock.add(const Duration(seconds: 4));
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      // Another device rewrote the shared session since this one last synced.
+      final row = server.sharedRows.singleWhere((r) => r['kind'] == 'focus');
+      row['revision'] = ++server.sharedRevision;
+      await syncDesktop();
+      await desktop.reloadSharedState();
+
+      expect(sharedFocus()['id'], rest.id);
+      expect(desktop.session!.id, rest.id);
+      expect(sync.notice, contains('another device'));
+      expect(await focusOutbox(), isEmpty);
+      final uploads = server.sharedUploads.length;
+      await syncDesktop();
+      expect(
+        server.sharedUploads.skip(uploads).where((c) => c['kind'] == 'focus'),
+        isEmpty,
+      );
+    });
+  });
 }

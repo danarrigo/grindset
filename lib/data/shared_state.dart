@@ -113,6 +113,56 @@ class SharedState {
     return rows.map(SharedChange.fromRow).toList();
   }
 
+  /// The end of the confirmed session this device stopped before starting
+  /// its pending one, when that end never reached the server: the pending
+  /// start replaced it in the outbox.
+  Future<SharedChange?> unsentFocusEnd() async {
+    final next = (await pending(focusOnly: true)).firstOrNull;
+    final confirmed = await store
+        .customSelect(
+          "SELECT revision,value FROM sync_entities WHERE kind='focus' AND id='active'",
+        )
+        .getSingleOrNull();
+    if (next?.value == null || confirmed == null) return null;
+    final revision = confirmed.read<int>('revision');
+    final currentValue = _decode(confirmed.readNullable<String>('value'));
+    if (currentValue == null || next!.baseRevision != revision) return null;
+    final FocusSession current;
+    final FocusSession started;
+    final FocusSession ended;
+    try {
+      current = FocusSession.fromJson(currentValue);
+      started = FocusSession.fromJson(next.value!);
+      final row = await store
+          .customSelect(
+            'SELECT value FROM sessions WHERE id=?',
+            variables: [Variable(current.id)],
+          )
+          .getSingleOrNull();
+      if (row == null) return null;
+      ended = FocusSession.fromJson(_decode(row.read<String>('value'))!);
+    } on Object {
+      return null;
+    }
+    final now = _now;
+    if (started.id == current.id ||
+        !current.end.isAfter(now) ||
+        ended.phase != current.phase ||
+        ended.start != current.start ||
+        !ended.end.isBefore(current.end) ||
+        ended.end.isAfter(now) ||
+        started.start.isBefore(ended.end)) {
+      return null;
+    }
+    return SharedChange(
+      kind: 'focus',
+      id: 'active',
+      mutationId: _uuid.v4(),
+      baseRevision: revision,
+      value: ended.toJson(),
+    );
+  }
+
   Future<List<SharedConflict>> conflicts() async {
     final rows = await store.customSelect(
       '''SELECT c.kind,c.id,c.mutation_id,c.remote_revision AS base_revision,c.value,0 AS bootstrap,
