@@ -543,6 +543,8 @@ class CloudSync extends ChangeNotifier {
 
     // Reconcile the shared slot before capturing history uploads. Losing local
     // sessions are trimmed at the actual reconciliation time, not their deadline.
+    final focusEnd = await _shared.unsentFocusEnd();
+    if (focusEnd != null) await upload([focusEnd]);
     await upload(await _shared.pending(focusOnly: true));
     final pending = await _shared.pending(excludeFocus: true);
     for (var offset = 0; offset < pending.length; offset += 100) {
