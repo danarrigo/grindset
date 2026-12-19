@@ -169,10 +169,15 @@ Deno.serve(async (request) => {
   }
 
   if (verdict.allow) {
-    await admin
+    // The app's pass upload is refused unless this allow is recorded.
+    const { error: allowError } = await admin
       .from("unlock_checks")
-      .update({ allowed: true })
+      .update({ allowed: true, pass_minutes: verdict.minutes ?? 5 })
       .eq("id", reservedId);
+    if (allowError) {
+      console.error("unlock-check", allowError);
+      return json(500, { error: "server", message: "Couldn't save the AI's answer. Try again." });
+    }
   }
   return json(200, verdict);
 });

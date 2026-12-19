@@ -8,6 +8,10 @@ do $$ begin
   end if;
 end $$;
 begin;
+-- AI checks that allowed the passes below.
+insert into public.unlock_checks(user_id,checked_at,allowed,pass_minutes) values
+  ('11111111-1111-4111-8111-111111111111','2026-12-02T10:00:00Z',true,10),
+  ('11111111-1111-4111-8111-111111111111','2026-12-02T11:00:00Z',true,30);
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
 select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
@@ -34,7 +38,7 @@ begin
     begin
       insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
         values(auth.uid(),'bad','phone',bad.source,bad.started,bad.ended);
-    exception when check_violation then denied := true; end;
+    exception when check_violation or insufficient_privilege then denied := true; end;
     if not denied then raise exception 'Invalid pass was accepted: %', bad; end if;
   end loop;
   denied := false;
