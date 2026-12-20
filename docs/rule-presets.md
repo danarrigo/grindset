@@ -15,7 +15,7 @@ Search by the name people know, such as **Google**, **ig**, **twitter** or **net
 
 An app shows its own icon when it is installed on this device. Android reads the icon from the package manager. Windows reads it from the running process or its App Paths registration and never searches the disk. Everything else shows a letter tile. Grindset fetches no icons from the internet.
 
-**Schedule focus hours** opens an editor for the schedule alone. See [scheduled focus hours](scheduled-focus-hours.md).
+**Lock hours** opens an editor for the schedule alone. See [Lock hours](scheduled-focus-hours.md).
 
 On Windows, **Show apps on this PC** reads visible running apps and App Paths registrations when you ask, on a thread separate from the UI. Labels come from the executable's version metadata, never from window titles. **Browse** selects an executable without launching it, and Grindset saves only its file name, not its path. The list does not include every installed package. Grindset may not be able to read elevated apps. Launchers can run a different executable in the foreground, and Store apps and PWAs may share hosts. The list leaves out Windows recovery and system hosts and Grindset itself. Choosing an app does not give consent to tracking and does not save a rule.
 

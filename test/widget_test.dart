@@ -1182,12 +1182,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Social'), findsNothing);
     await navigate(tester, 2);
-    expect(find.textContaining('8 min of 10 min'), findsOneWidget);
+    expect(find.text('2 min left today'), findsOneWidget);
     expect(find.text('Social'), findsOneWidget);
     await controller.deleteRule('social');
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('15 min of 30 min'),
+      find.text('15 min left today'),
       findsOneWidget,
       reason: 'The overlapping YouTube minutes must count once',
     );
@@ -1374,9 +1374,9 @@ void main() {
       // Once limited, the button is gone.
       await navigate(tester, 1);
       expect(find.byTooltip('Limit YouTube'), findsNothing);
-      // 30 seconds used: "left" and "used" add up to the limit.
+      // 30 seconds used still leaves the whole allowance.
       await navigate(tester, 2);
-      expect(find.text('30 min left today · 0 min of 30 min'), findsOneWidget);
+      expect(find.text('30 min left today'), findsOneWidget);
     },
   );
 
@@ -1613,6 +1613,21 @@ void main() {
       expect(pick('Instagram').enabled, isFalse);
       expect(pick('TikTok').selected, isTrue);
       expect(pick('YouTube').enabled, isTrue);
+      expect(pick('Instagram').label, 'Instagram, in Social media');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pick-Instagram')),
+          matching: find.text('in Social media'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pick-YouTube')),
+          matching: find.textContaining('in '),
+        ),
+        findsNothing,
+      );
       expect(find.text('Limit 1 group and 1 app'), findsOneWidget);
       expect(
         find.text('Apps in a group you picked share its limit.'),
@@ -2200,6 +2215,63 @@ void main() {
       expect(await store.setting('browser_pair_token'), 'paired-token');
     },
   );
+
+  testWidgets('turning on strict mode asks first and says it locks now', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 11, 10, 10);
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _WindowsTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+
+    viewport(tester, const Size(1120, 900));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 4);
+    final strict = find.text('Strict mode');
+    await tester.ensureVisible(strict);
+
+    await tester.tap(strict);
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on strict mode?'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Blocking is on during your focus session, so strict mode locks right away.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.strictMode, isFalse);
+
+    await tester.tap(strict);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('strict-mode-confirm')));
+    await tester.pumpAndSettle();
+    expect(controller.strictMode, isTrue);
+    expect(
+      find.text(
+        'Locked during your focus session. Until then rules can only get stricter.',
+      ),
+      findsOneWidget,
+    );
+  });
 
   // Source: "a short line describing the study switch" under Earned time,
   // per platform, and when another app holds the shortcut.

@@ -85,7 +85,6 @@ void main() {
               }
               return null;
             case 'hideBlock':
-            case 'setStrictLock':
             case 'setEarnedTitle':
             case 'setStudyAction':
             case 'requestUsageAccess':
@@ -240,7 +239,7 @@ void main() {
   });
 
   test(
-    'strict mode tells Android when it locks without covering uninstall screens',
+    'a strict lock on Android leaves uninstall screens open',
     () async {
       records = [
         {
@@ -259,17 +258,11 @@ void main() {
           sources: ['android:example.app'],
         ),
       );
-      List<Object?> locks() => [
-        for (final c in calls)
-          if (c.method == 'setStrictLock') (c.arguments as Map)['locked'],
-      ];
       await controller.refresh();
-      expect(locks(), [false]);
       await controller.setStrictMode(true);
       expect(controller.strictLock, 'while a daily limit is reached');
       foreground = 'android:com.google.android.packageinstaller';
       await controller.refresh();
-      expect(locks(), [false, true]);
       expect(controller.blockedSource, isNull);
     },
   );

@@ -144,39 +144,20 @@ class DesktopLifecycle with WindowListener, TrayListener {
     });
   }
 
-  static const _keepRunningTask = 'Grindset strict mode';
-
-  /// While strict mode is locked, Windows reopens Grindset in the background
-  /// every minute if it was ended, and Quit is unavailable.
-  Future<void> keepRunning(bool locked) async {
-    _quitLocked = locked;
-    await _tray.setContextMenu(_menu());
-    final result = await Process.run('schtasks.exe', [
-      if (locked) ...[
-        '/create',
-        '/tn',
-        _keepRunningTask,
-        '/sc',
-        'minute',
-        '/mo',
-        '1',
-        '/f',
-        '/tr',
-        '"${Platform.resolvedExecutable}" --background',
-      ] else ...[
+  /// Removes the task that versions up to 1.9 used to reopen Grindset every
+  /// minute during a strict lock. Missing is fine.
+  Future<void> removeStrictModeTask() async {
+    try {
+      await Process.run('schtasks.exe', [
         '/delete',
         '/tn',
-        _keepRunningTask,
+        'Grindset strict mode',
         '/f',
-      ],
-    ]);
-    // Deleting a task that does not exist is fine.
-    if (locked && result.exitCode != 0) {
-      throw StateError('Could not keep Grindset running: ${result.stderr}');
+      ]);
+    } on ProcessException {
+      // No schtasks: no task to remove.
     }
   }
-
-  bool _quitLocked = false;
 
   /// The study switch's item, as last set: its label and what a click asks.
   ({bool start, String source, String label})? _study;
@@ -211,13 +192,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
         ),
       MenuItem(key: 'open', label: 'Open Grindset'),
       MenuItem.separator(),
-      MenuItem(
-        key: 'quit',
-        label: _quitLocked
-            ? 'Quit (paused by strict mode)'
-            : 'Quit (stops tracking)',
-        disabled: _quitLocked,
-      ),
+      MenuItem(key: 'quit', label: 'Quit (stops tracking)'),
     ],
   );
 
@@ -252,7 +227,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
       if (_study case final study?) onStudy?.call(study.start, study.source);
     }
     if (menuItem.key == 'open') unawaited(show());
-    if (menuItem.key == 'quit' && !_quitLocked) unawaited(quit());
+    if (menuItem.key == 'quit') unawaited(quit());
   }
 
   Future<void> dispose() async {

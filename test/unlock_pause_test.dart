@@ -447,4 +447,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, isNull);
   });
+
+  testWidgets('the reason shows how many characters are left near the limit', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<String>(
+              context: context,
+              builder: (_) => const UnlockPauseDialog(
+                what: 'take a 15-minute break',
+                seconds: 1,
+                because: 'during Focus hours',
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    final reason = find.byKey(const ValueKey('unlock-reason'));
+    await tester.enterText(reason, 'a' * 99);
+    await tester.pump();
+    expect(find.text('99/120'), findsNothing);
+    await tester.enterText(reason, 'a' * 100);
+    await tester.pump();
+    expect(find.text('100/120'), findsOneWidget);
+  });
 }

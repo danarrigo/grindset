@@ -130,6 +130,24 @@ class AppController extends ChangeNotifier {
   /// When strict mode is locked, why: "during Focus hours". Null otherwise.
   String? get strictLock => strictMode ? blockingNow : null;
 
+  /// Whether a blocking rule's apps are shut because no earned time is left.
+  bool get outOfEarnedTime =>
+      earnedTimeEnabled && _gatingRules.isNotEmpty && earnedLeft <= 0;
+
+  /// With strict mode on and no earned time left, why earned time and the
+  /// rules that need it can only get stricter. Null otherwise.
+  String? get earnedLock =>
+      strictMode && outOfEarnedTime ? 'while no earned time is left' : null;
+
+  /// Like [requireUnlocked], and also refuses while [earnedLock] holds.
+  void _requireEarnedUnlocked(String what) {
+    requireUnlocked(what);
+    final lock = earnedLock;
+    if (lock != null) {
+      throw StrictModeLocked('Strict mode: you can\'t $what $lock.');
+    }
+  }
+
   /// Why blocking is in force right now, as in "locked during Focus hours",
   /// or null when nothing blocks. A break does not count.
   String? get blockingNow {
@@ -150,8 +168,6 @@ class AppController extends ChangeNotifier {
     }
     return null;
   }
-
-  bool? _strictLocked;
 
   /// The site in the front browser's address bar, read only when its
   /// extension is not reporting (Windows).
@@ -181,10 +197,6 @@ class AppController extends ChangeNotifier {
   /// What Android's tracking notification was last given to show.
   String? _androidEarnedTitle;
 
-  /// Told when strict mode locks or unlocks, e.g. to keep Windows running,
-  /// and told the current state on the first refresh after it is set.
-  Future<void> Function(bool locked)? onStrictLockChanged;
-  Future<void> Function(bool locked)? _strictLockListener;
   String? _foregroundSource;
   DateTime _foregroundSince = DateTime.utc(0);
 
@@ -208,12 +220,6 @@ class AppController extends ChangeNotifier {
         heard.isBefore(since) ||
         now.difference(heard) > const Duration(seconds: 40);
   }
-
-  /// Android's uninstall screens, blocked while strict mode is locked.
-  static const uninstallers = {
-    'android:com.android.packageinstaller',
-    'android:com.google.android.packageinstaller',
-  };
 
   /// Throws [StrictModeLocked] when strict mode does not allow [what] now.
   void requireUnlocked(String what) {
@@ -1884,26 +1890,39 @@ class AppController extends ChangeNotifier {
     if (focusing && needsUnlockPause) {
       throw UnlockPauseNeeded('end this focus session early');
     }
-    if (active == null || !active.running(now)) {
-      await store.transaction(() async {
-        await store.customStatement(
-          "DELETE FROM settings WHERE key='paused_focus'",
-        );
-        await sharedState.queue('focus', 'active', active?.toJson());
-      });
-      pausedFocus = null;
-      _changed();
-      onSharedChange?.call();
-      await _updateCompletionAlerts();
-      return;
-    }
+    if (active == null || !active.running(now)) return _endPaused(active);
     // An immediate stop must still produce a positive, valid interval.
     if (!now.isAfter(active.start)) return;
     await _saveSession(active.finish(now));
   }
 
+  Future<void> _endPaused(FocusSession? active) async {
+    await store.transaction(() async {
+      await store.customStatement(
+        "DELETE FROM settings WHERE key='paused_focus'",
+      );
+      await sharedState.queue('focus', 'active', active?.toJson());
+    });
+    pausedFocus = null;
+    _changed();
+    onSharedChange?.call();
+    await _updateCompletionAlerts();
+  }
+
+  /// How long a focus session may stay paused before it ends by itself.
+  static const pauseLimit = Duration(minutes: 15);
+
+  /// Ends a session paused for [pauseLimit] or longer, in strict mode too.
+  /// Its part before the pause stays in history.
+  Future<void> _endLongPause() async {
+    final part = session;
+    if (pausedFocus == null || part == null || part.running(now)) return;
+    if (now.isBefore(part.end.add(pauseLimit))) return;
+    await _endPaused(part);
+  }
+
   /// Stops the running focus session's clock. What it blocks stays shut, so
-  /// strict mode and the unlock pause allow it.
+  /// strict mode and the unlock pause allow it. It ends after [pauseLimit].
   Future<void> pauseSession() async {
     final at = now;
     final active = session;
@@ -2097,7 +2116,9 @@ class AppController extends ChangeNotifier {
   Future<void> saveRule(ActivityRule rule, {int? baseRevision}) async {
     final old = rules.where((r) => r.id == rule.id).firstOrNull;
     if (old != null && !isStricter(old, rule)) {
-      requireUnlocked('loosen a rule');
+      old.gatesEarnedTime
+          ? _requireEarnedUnlocked('loosen a rule')
+          : requireUnlocked('loosen a rule');
     }
     final saved = ActivityRule.fromJson({
       ...rule.toJson(),
@@ -2125,7 +2146,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> deleteRule(String id) async {
-    requireUnlocked('delete a rule');
+    final rule = rules.where((r) => r.id == id).firstOrNull;
+    rule?.gatesEarnedTime ?? false
+        ? _requireEarnedUnlocked('delete a rule')
+        : requireUnlocked('delete a rule');
     await store.transaction(() async {
       await store.saveRules((await store.rules()).where((r) => r.id != id));
       await sharedState.queue('rule', id, null);
@@ -2182,7 +2206,7 @@ class AppController extends ChangeNotifier {
   /// Turns strict mode on or off here and on the account's other devices.
   Future<void> setStrictMode(bool enabled) async {
     if (_resetting) throw StateError('Device reset is in progress.');
-    if (!enabled) requireUnlocked('turn off strict mode');
+    if (!enabled) _requireEarnedUnlocked('turn off strict mode');
     await store.transaction(() async {
       await store.saveSetting('strict_mode', '$enabled');
       await sharedState.queue('setting', 'strict_mode', {'enabled': enabled});
@@ -2215,7 +2239,7 @@ class AppController extends ChangeNotifier {
     }
     if (earnedTimeEnabled &&
         (!enabled || focusMinutes < focusPerEarnedMinute)) {
-      requireUnlocked(
+      _requireEarnedUnlocked(
         enabled ? 'earn time faster' : 'turn off earned time',
       );
     }
@@ -2379,23 +2403,7 @@ class AppController extends ChangeNotifier {
     try {
       final tick = _ticks++;
       await _endFinishedStudy();
-      final locked = strictLock != null;
-      // Windows sets its listener after initialize's first refresh, so a new
-      // listener is told the lock as it stands, even when it did not change.
-      final listener = onStrictLockChanged;
-      String? strictError;
-      if (locked != _strictLocked || listener != _strictLockListener) {
-        if (tracker.isAndroid) await tracker.setAndroidStrictLock(locked);
-        try {
-          await listener?.call(locked);
-          _strictLocked = locked;
-          _strictLockListener = listener;
-        } catch (error) {
-          strictError =
-              'Strict mode background protection unavailable: $error';
-          trackingError = strictError;
-        }
-      }
+      await _endLongPause();
       AndroidTrackingStatus? android;
       if (tracker.isAndroid) {
         final title = earnedBalance?.title;
@@ -2586,7 +2594,7 @@ class AppController extends ChangeNotifier {
       if (tick % 5 == 0) await reloadUsage();
       await _checkBudgetWarnings();
       if (tracker.isWindows && trackingEnabled) runtimeCheckedAt = now;
-      trackingError = strictError ?? android?.error;
+      trackingError = android?.error;
     } catch (error) {
       if (_disposed || _resetting) return;
       trackingError = 'Tracking interrupted: $error';

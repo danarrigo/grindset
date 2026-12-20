@@ -66,14 +66,87 @@ void main() {
     );
   });
 
+  // An hour of focus earlier today: 12 earned minutes.
+  final earlierFocus = FocusSession(
+    id: 'earlier',
+    phase: SessionPhase.focus,
+    start: DateTime.utc(2026, 11, 10, 8),
+    end: DateTime.utc(2026, 11, 10, 9),
+  );
+
   test('unlocked, everything can change', () async {
+    controller.history = [earlierFocus];
     expect(controller.strictLock, isNull);
+    expect(controller.earnedLock, isNull);
     await controller.saveRule(
       ActivityRule.fromJson({...games.toJson(), 'daily_minutes': 60}),
     );
     await controller.deleteRule('games');
     await controller.setStrictMode(false);
     expect(controller.strictMode, isFalse);
+  });
+
+  test(
+    'with no earned time left, earned time and its rules only get stricter',
+    () async {
+      final log = ActivityRule(
+        id: 'log',
+        name: 'Log',
+        sources: ['web:log.test'],
+        focusBlock: false,
+      );
+      await controller.saveRule(log);
+      expect(controller.strictLock, isNull);
+      expect(controller.earnedLock, 'while no earned time is left');
+
+      await expectLater(
+        controller.saveRule(
+          ActivityRule.fromJson({...games.toJson(), 'daily_minutes': 60}),
+        ),
+        throwsA(locked),
+      );
+      await expectLater(controller.deleteRule('games'), throwsA(locked));
+      await expectLater(
+        controller.setEarnedTime(enabled: false, focusMinutes: 5),
+        throwsA(locked),
+      );
+      await expectLater(
+        controller.setEarnedTime(enabled: true, focusMinutes: 4),
+        throwsA(locked),
+      );
+      await expectLater(controller.setStrictMode(false), throwsA(locked));
+      expect(
+        () => controller.setStrictMode(false),
+        throwsA(
+          predicate(
+            (e) => e.toString() == 'Strict mode: you can\'t turn off strict mode while no earned time is left.',
+          ),
+        ),
+      );
+
+      // Stricter changes, and rules that only track, still go through.
+      await controller.saveRule(
+        ActivityRule.fromJson({...games.toJson(), 'daily_minutes': 15}),
+      );
+      await controller.setEarnedTime(enabled: true, focusMinutes: 6);
+      await controller.deleteRule('log');
+
+      // Earning a minute unlocks it.
+      controller.history = [earlierFocus];
+      expect(controller.earnedLock, isNull);
+      await controller.deleteRule('games');
+      expect(controller.rules, isEmpty);
+    },
+  );
+
+  test('without strict mode, no earned time left locks nothing', () async {
+    controller.history = [earlierFocus];
+    await controller.setStrictMode(false);
+    controller.history = [];
+    expect(controller.outOfEarnedTime, isTrue);
+    expect(controller.earnedLock, isNull);
+    await controller.setEarnedTime(enabled: false, focusMinutes: 5);
+    await controller.deleteRule('games');
   });
 
   test('during a focus session nothing can be loosened', () async {
@@ -104,32 +177,6 @@ void main() {
     await controller.deleteRule('games');
   });
 
-  // Source: the bug where Windows' tray offered Quit after Grindset reopened
-  // during a lock. Windows subscribes the tray only after initialize has run
-  // its first refresh.
-  test(
-    'reopened while locked, a listener set afterwards hears the lock',
-    () async {
-      await controller.startSession(
-        const Duration(minutes: 25),
-        SessionPhase.focus,
-      );
-      controller.dispose();
-      final reopened = AppController(
-        store: store,
-        tracker: NativeTracker(),
-        clock: () => now,
-      );
-      controller = reopened;
-      await reopened.initialize(poll: false);
-      await reopened.refresh();
-      final heard = <bool>[];
-      reopened.onStrictLockChanged = (locked) async => heard.add(locked);
-      await reopened.refresh();
-      await reopened.refresh();
-      expect(heard, [true]);
-    },
-  );
 
   test(
     'a reached daily limit locks without covering Android uninstall screens',

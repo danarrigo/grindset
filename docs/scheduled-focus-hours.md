@@ -1,8 +1,10 @@
-# Focus hours
+# Lock hours
 
-**Rules > Focus hours** sets times when every rule with **While I'm focusing** blocks, as if a focus session were running, without a timer. The account has one schedule, synced to all signed-in devices as the shared setting `focus_hours`. Its value is `{"schedules": [...]}`, checked like a rule's schedules, with at most 64 windows. An empty list means off. Each device still chooses which rules block while focusing, as it does for focus sessions.
+**Rules > Lock hours** sets times when every rule with **While I'm focusing** blocks, as if a focus session were running, without a timer. The account has one schedule, synced to all signed-in devices as the shared setting `focus_hours`. Its value is `{"schedules": [...]}`, checked like a rule's schedules, with at most 64 windows. An empty list means off. Each device still chooses which rules block while focusing, as it does for focus sessions.
 
-The block reason is **Focus hours**. While no session runs, the Focus page shows "Focus hours until <time>". Times use the account timezone. An overnight window belongs to the weekday it starts on. A window includes its start time and excludes its end time.
+The block reason is **Lock hours**. While no session runs, the Focus page shows "Lock hours until <time>". Times use the account timezone. An overnight window belongs to the weekday it starts on. A window includes its start time and excludes its end time.
+
+While Lock hours are on, [strict mode](strict-mode.md) is locked, even when no rule blocks while focusing. While locked, Lock hours can grow or widen, but not shrink or turn off.
 
 Before v1.6.9, "Schedule focus hours" created an ordinary rule named Focus hours with its own apps and schedule. Those rules still work as before, and you can edit or delete them like any rule.
 

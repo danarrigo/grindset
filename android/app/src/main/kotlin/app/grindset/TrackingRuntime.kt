@@ -307,9 +307,6 @@ object TrackingRuntime {
                     )
                     result.success(null)
                 }
-                "setStrictLock" -> {
-                    result.success(null)
-                }
                 "installedApps" -> metadataExecutor.execute {
                     try {
                         // Apps with a home-screen icon, by name, for picking in Rules.

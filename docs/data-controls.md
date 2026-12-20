@@ -18,6 +18,8 @@ To change accounts, export anything you want to keep and choose **Reset this dev
 
 A runtime backed by a file holds an OS lock on its journal until SQLite closes. A second Windows instance using the same folder cannot keep writing after a reset. It gets a startup error, which the user can close, pointing to the app already in the tray. If the process dies, the OS releases the lock. Grindset does not treat a leftover lock file as a live owner.
 
+[Strict mode](strict-mode.md) refuses a reset while it is locked.
+
 Reset affects only this device:
 
 1. Stop polling and tracking, and wait for the current observation. Cancel scheduled completion alerts, replace browser credentials, and finish and close browser requests.

@@ -119,12 +119,16 @@ extension _SettingsPage on _HomeState {
               _switchRow(
                 'Strict mode',
                 c.strictLock != null
-                    ? 'Locked ${c.strictLock}. Until then rules can only get stricter, and Grindset keeps running.'
-                    : 'While you focus, during Lock hours, or once a limit is reached: no ending early, loosening rules, or stopping Grindset. On all your devices.',
+                    ? 'Locked ${c.strictLock}. Until then rules can only get stricter.'
+                    : c.earnedLock != null
+                    ? 'Locked ${c.earnedLock}. Until you earn more, earned time and blocking rules can only get stricter.'
+                    : 'Once a block starts, you can\'t end it early or loosen rules until it ends. On all your devices.',
                 value: c.strictMode,
-                onChanged: _busy || c.strictLock != null
+                onChanged: _busy || c.strictLock != null || c.earnedLock != null
                     ? null
-                    : (value) => _run(() => c.setStrictMode(value)),
+                    : (value) => value
+                          ? _turnOnStrictMode()
+                          : _run(() => c.setStrictMode(false)),
               ),
               Column(
                 key: const ValueKey('earned-time'),
@@ -352,6 +356,39 @@ extension _SettingsPage on _HomeState {
     if (!await widget.openLink(url)) {
       throw 'Could not open your browser. Open $url';
     }
+  }
+
+  Future<void> _turnOnStrictMode() async {
+    final now = c.blockingNow != null
+        ? '\n\nBlocking is on ${c.blockingNow}, so strict mode locks right away.'
+        : c.outOfEarnedTime
+        ? '\n\nNo earned time is left, so earned time and blocking rules lock right away.'
+        : '';
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Turn on strict mode?'),
+        content: Text(
+          'While a focus session runs or is paused, during Lock hours, or once a limit or set time blocks, '
+          'you can\'t end the session early, loosen or delete rules, or turn strict mode off. '
+          '${c.earnedTimeEnabled ? 'With no earned time left, earned time and blocking rules can only get stricter. ' : ''}'
+          'On all your devices.$now',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            key: const ValueKey('strict-mode-confirm'),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Turn on'),
+          ),
+        ],
+      ),
+    );
+    if (yes == true && mounted) await _run(() => c.setStrictMode(true));
   }
 
   Future<void> _explainEarned() async {

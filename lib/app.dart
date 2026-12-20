@@ -563,7 +563,10 @@ class _HomeState extends State<_Home> {
 
   Future<void> _deleteRule(ActivityRule rule) async {
     // Strict mode explains why instead of asking first.
-    if (c.strictLock != null) return _run(() => c.deleteRule(rule.id));
+    if (c.strictLock != null ||
+        (c.earnedLock != null && rule.gatesEarnedTime)) {
+      return _run(() => c.deleteRule(rule.id));
+    }
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(

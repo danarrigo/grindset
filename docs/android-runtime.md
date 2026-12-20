@@ -1,6 +1,6 @@
 # Android background runtime
 
-Tracking is opt-in. Turn on Usage Access and notifications in Settings. Grindset then starts a `specialUse` foreground service with a notification that stays and a stop button. While a rule blocks something, the notification title shows the earned time left and updates as it changes. Force-stop, the system killing the app, uninstalling and revoking permissions can still stop the service. The foreground service declaration and the overlay permission need a policy review before Grindset ships on Play.
+Tracking is opt-in. Turn on Usage Access and notifications in Settings. Grindset then starts a `specialUse` foreground service with a notification that stays and a stop button. The stop button works even while [strict mode](strict-mode.md) is locked. While a rule blocks something, the notification title shows the earned time left and updates as it changes. Force-stop, the system killing the app, uninstalling and revoking permissions can still stop the service. The foreground service declaration and the overlay permission need a policy review before Grindset ships on Play.
 
 ## Ownership
 
