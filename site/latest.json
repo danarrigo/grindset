@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.9.0",
-  "notes": "AI passes can last up to an hour, a new focus session no longer stops right after ending the last one, and signing back in after an offline sign-out works again. Update Grindset on all your devices together."
+  "version": "1.10.0",
+  "notes": "Strict mode asks before turning on and covers earned time, a paused focus session ends after 15 minutes, and Quit always works on Windows. Update Grindset on all your devices together."
 }
