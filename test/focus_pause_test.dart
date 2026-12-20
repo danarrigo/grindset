@@ -90,6 +90,56 @@ void main() {
     expect(controller.pausedFocus, isNotNull);
   });
 
+  for (final strict in [false, true]) {
+    test(
+      'a session paused for 15 minutes ends by itself${strict ? ' in strict mode' : ''}',
+      () async {
+        if (strict) await controller.setStrictMode(true);
+        now = now.add(const Duration(minutes: 5));
+        await controller.pauseSession();
+        final pausedAt = now;
+        now = pausedAt.add(const Duration(minutes: 14, seconds: 59));
+        await controller.refresh();
+        expect(controller.pausedFocus, isNotNull);
+        expect(controller.focusing, isTrue);
+
+        now = pausedAt.add(AppController.pauseLimit);
+        await controller.refresh();
+        expect(controller.pausedFocus, isNull);
+        expect(controller.focusing, isFalse);
+        expect(controller.strictLock, isNull);
+        expect(
+          controller.restrictionForSource(game),
+          isNot('Focus session in progress'),
+        );
+        // The five focused minutes before the pause stay in history.
+        expect(
+          controller.history
+              .where((s) => s.phase == SessionPhase.focus)
+              .map((s) => s.end.difference(s.start)),
+          [const Duration(minutes: 5)],
+        );
+        expect(await store.setting('paused_focus'), isNull);
+      },
+    );
+  }
+
+  test('a pause that ran out while closed ends on the next start', () async {
+    now = now.add(const Duration(minutes: 5));
+    await controller.pauseSession();
+    controller.dispose();
+    now = now.add(const Duration(minutes: 20));
+    controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    await controller.refresh();
+    expect(controller.pausedFocus, isNull);
+    expect(controller.focusing, isFalse);
+  });
+
   test(
     'a new session waits until the paused one is resumed or ended',
     () async {

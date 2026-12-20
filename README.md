@@ -1,6 +1,6 @@
 # Grindset
 
-Grindset is a local-first focus and activity tracker for **Windows and Android**. You set daily budgets for distracting apps, schedule focus hours and see your recorded usage. It never collects window titles, screenshots or keystrokes.
+Grindset is a local-first focus and activity tracker for **Windows and Android**. You set daily budgets for distracting apps, set Lock hours and see your recorded usage. It never collects window titles, screenshots or keystrokes.
 
 **[Download the latest release](https://github.com/danarrigo/grindset-releases/releases/latest)** · [Release notes](docs/releases/) · [Public website](https://danarrigo.github.io/grindset-releases/)
 
@@ -13,7 +13,7 @@ Grindset is personal-use software. It is not a tamper-proof lock, and no physica
 1. Install the Windows x64 installer or the release-signed Android ARM64 APK. To update, install over the existing app. Uninstalling first deletes local data.
 2. In **Rules**, pick a suggested app, create an activity, or choose **All social media**. That option gives one combined budget across 17 supported services. Review the rule and save it. Grindset turns nothing on by itself.
 3. Turn on tracking in **Settings** and follow the **Setup** checklist there. App blocking on Android also needs the optional Display over other apps permission. Website blocking needs the paired browser extension on Windows.
-4. Start a focus timer or set up **Schedule focus hours**. Restrictions work only while Grindset and tracking are running.
+4. Start a focus timer or set up **Lock hours**. Restrictions work only while Grindset and tracking are running.
 
 If Android blocks the installation, keep Play Protect on and report the exact warning and the download source. A successful build or a valid signature does not mean Play Protect approves the app. See [Google's warning guidance](https://developers.google.com/android/play-protect/warning-dev-guidance). Android blocked earlier builds with "This app can request access to sensitive data" because they declared an Accessibility service. Current builds do not declare one.
 
@@ -23,10 +23,11 @@ Cloud sign-in is optional. Local timers, rules and recorded usage work without a
 
 | Feature | Where and how |
 | --- | --- |
-| Focus timers | A plain dark Focus screen with custom durations and manual focus or break starts. Timers resume from their deadlines. |
+| Focus timers | A plain dark Focus screen with custom durations and manual focus or break starts. Timers resume from their deadlines. A paused focus session ends by itself after 15 minutes. |
 | Daily budgets | Link app and domain identifiers into an activity. Overlapping recorded intervals count once, also across devices. |
 | Budget warnings | **Settings > Budget warnings**, off by default. It shows an on-screen warning at 80% of a daily budget and sends a system notification where allowed. It warns once per activity per account day and does not change limits or blocking. |
-| Scheduled focus hours | **Rules > Schedule focus hours**. Several weekday time windows, overnight hours and a visible account timezone. No timer has to run. |
+| Lock hours | **Rules > Lock hours**. Several weekday time windows, overnight hours and a visible account timezone. No timer has to run. |
+| Strict mode | **Settings > Strict mode**, off by default and shared by all your devices. Turning it on asks first. While a focus session runs or is paused, Lock hours are on, or a rule's limit or set times block, you can't end the session early, loosen or delete rules, or stop tracking from the app. With no earned time left, earned time and the rules that need it can only get stricter. It does not stop you from quitting or uninstalling Grindset. |
 | Windows app selection | **Find apps on this PC** lists running and registered apps. You can search and filter the sources, or browse for a local `.exe` without launching it. The list does not include every installed package. |
 | Focus profiles | Work, Study, Sleep or custom groups of saved activities. Saving a profile changes nothing. Applying one asks for confirmation and changes only local manual focus flags. Budgets, schedules and timer deadlines stay the same. |
 | Setup checklist | **Settings > Setup** lists each step as done, one tap away, or broken. The steps are tracking, app blocking, the browser extension on Windows and a first rule. Focus shows **Finish setup** until every step is done. |
@@ -41,7 +42,7 @@ On Windows, Grindset uses a desktop-sized workspace with a fixed sidebar, Ctrl+1
 - **Windows apps:** Grindset minimizes a restricted app in the foreground and covers its monitor with a borderless explanation. Switching back with Alt-Tab applies the restriction again. Switching to an allowed app restores the normal workspace. Windows recovery controls still work, and you can still quit Grindset on purpose. Grindset does not kill or suspend app processes.
 - **Websites:** the paired Chrome or Edge extension applies rules by host. Clients that share a host, such as PWAs, may need a website rule instead of an executable rule.
 - **Android:** background tracking is opt-in and runs as a visible foreground service. Blocking is optional. It reads the foreground package from Usage Access, not the screen contents, and covers a restricted app with Display over other apps. A blocked app can show for about a second before the block screen appears.
-- **Earned time:** five focused minutes earn one minute, and the balance resets at midnight. Every app or site in a rule that blocks something opens only while you have earned minutes, even when the rule's own allowance has time left. Time in those apps on any device counts the earned minutes down, and the rule's limit still applies on top. Rules that only track stay open. A 15-minute break lifts limits, schedules and Lock hours, but those apps still open only while earned minutes last. An AI pass opens its app or site even at zero minutes. Time during an AI pass never counts against earned minutes on any device of the account, but it still counts toward the rule's daily limit. While such a rule exists, the minutes left show on the Focus page next to the minutes earned today. They also show in the title of the Android tracking notification, in the Windows tray tooltip and on the browser extension's toolbar badge.
+- **Earned time:** five focused minutes earn one minute, and the balance resets at midnight. Every app or site in a rule that blocks something opens only while you have earned minutes, even when the rule's own allowance has time left. Time in those apps on any device counts the earned minutes down, and the rule's limit still applies on top. Rules that only track stay open. A 15-minute break lifts limits, schedules and Lock hours, but those apps still open only while earned minutes last. Strict mode offers no breaks. An AI pass opens its app or site even at zero minutes. Time during an AI pass never counts against earned minutes on any device of the account, but it still counts toward the rule's daily limit. While such a rule exists, the minutes left show on the Focus page next to the minutes earned today. They also show in the title of the Android tracking notification, in the Windows tray tooltip and on the browser extension's toolbar badge.
 - There is no override. A block lasts until its focus session, schedule or day ends. An offline device can use up a shared budget before its confirmed records sync.
 
 Activities created before Grindset supported Windows have an **Add desktop coverage** button. It opens an edit for you to review. Grindset never widens sources, budgets or schedules without asking.
@@ -49,7 +50,7 @@ Activities created before Grindset supported Windows have an **Add desktop cover
 ## Guides
 
 - [Starter activities, Windows app selection and coverage](docs/rule-presets.md)
-- [Scheduled focus hours](docs/scheduled-focus-hours.md) · [Focus profiles](docs/focus-profiles.md)
+- [Lock hours](docs/scheduled-focus-hours.md) · [Focus profiles](docs/focus-profiles.md) · [Strict mode](docs/strict-mode.md)
 - [Setup checklist](docs/setup-checklist.md) · [Recorded weekly insights](docs/recorded-insights.md)
 - [Browser extension](docs/browser-extension.md) · [Android runtime](docs/android-runtime.md)
 - [Completion notifications](docs/completion-alerts.md) · [Budget warnings](docs/budget-warnings.md)

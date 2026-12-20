@@ -2216,6 +2216,63 @@ void main() {
     },
   );
 
+  testWidgets('turning on strict mode asks first and says it locks now', (
+    tester,
+  ) async {
+    final now = DateTime.utc(2026, 11, 10, 10);
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _WindowsTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+
+    viewport(tester, const Size(1120, 900));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 4);
+    final strict = find.text('Strict mode');
+    await tester.ensureVisible(strict);
+
+    await tester.tap(strict);
+    await tester.pumpAndSettle();
+    expect(find.text('Turn on strict mode?'), findsOneWidget);
+    expect(
+      find.textContaining(
+        'Blocking is on during your focus session, so strict mode locks right away.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(controller.strictMode, isFalse);
+
+    await tester.tap(strict);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('strict-mode-confirm')));
+    await tester.pumpAndSettle();
+    expect(controller.strictMode, isTrue);
+    expect(
+      find.text(
+        'Locked during your focus session. Until then rules can only get stricter.',
+      ),
+      findsOneWidget,
+    );
+  });
+
   // Source: "a short line describing the study switch" under Earned time,
   // per platform, and when another app holds the shortcut.
   testWidgets('Settings says how to use the study switch on each platform', (

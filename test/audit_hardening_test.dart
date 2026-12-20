@@ -59,8 +59,6 @@ class _FakeAndroidTracker extends NativeTracker {
     required bool start,
   }) async {}
   @override
-  Future<void> setAndroidStrictLock(bool locked) async {}
-  @override
   Future<List<UsageInterval>> androidHistory(
     String deviceId,
     DateTime from,
