@@ -1182,12 +1182,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Social'), findsNothing);
     await navigate(tester, 2);
-    expect(find.textContaining('8 min of 10 min'), findsOneWidget);
+    expect(find.text('2 min left today'), findsOneWidget);
     expect(find.text('Social'), findsOneWidget);
     await controller.deleteRule('social');
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('15 min of 30 min'),
+      find.text('15 min left today'),
       findsOneWidget,
       reason: 'The overlapping YouTube minutes must count once',
     );
@@ -1374,9 +1374,9 @@ void main() {
       // Once limited, the button is gone.
       await navigate(tester, 1);
       expect(find.byTooltip('Limit YouTube'), findsNothing);
-      // 30 seconds used: "left" and "used" add up to the limit.
+      // 30 seconds used still leaves the whole allowance.
       await navigate(tester, 2);
-      expect(find.text('30 min left today · 0 min of 30 min'), findsOneWidget);
+      expect(find.text('30 min left today'), findsOneWidget);
     },
   );
 
@@ -1613,6 +1613,21 @@ void main() {
       expect(pick('Instagram').enabled, isFalse);
       expect(pick('TikTok').selected, isTrue);
       expect(pick('YouTube').enabled, isTrue);
+      expect(pick('Instagram').label, 'Instagram, in Social media');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pick-Instagram')),
+          matching: find.text('in Social media'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('pick-YouTube')),
+          matching: find.textContaining('in '),
+        ),
+        findsNothing,
+      );
       expect(find.text('Limit 1 group and 1 app'), findsOneWidget);
       expect(
         find.text('Apps in a group you picked share its limit.'),

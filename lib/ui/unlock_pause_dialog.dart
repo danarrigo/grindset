@@ -46,6 +46,7 @@ class UnlockPauseDialog extends StatefulWidget {
 
 class _UnlockPauseDialogState extends State<UnlockPauseDialog>
     with WidgetsBindingObserver {
+  static const _maxReason = 120;
   final _reason = TextEditingController();
   late int _left = widget.seconds;
   Timer? _timer;
@@ -192,12 +193,12 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
               key: const ValueKey('unlock-reason'),
               controller: _reason,
               autofocus: true,
-              maxLength: 120,
+              maxLength: _maxReason,
               textCapitalization: TextCapitalization.sentences,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 labelText: 'Reason',
                 hintText: 'For example: a tutorial for work',
-                counterText: '',
+                counterText: _reason.text.length >= _maxReason - 20 ? null : '',
               ),
               onChanged: (_) => setState(() {}),
             ),

@@ -517,7 +517,7 @@ class _OnboardingState extends State<Onboarding> {
                       selected:
                           _picked.contains(preset.name) ||
                           _groupOf(preset) != null,
-                      covered: _groupOf(preset) != null,
+                      group: _groupOf(preset)?.name,
                       onTap: () => toggle(preset.name),
                     ),
                   ),
@@ -669,16 +669,18 @@ class _AppPick extends StatelessWidget {
     required this.controller,
     required this.preset,
     required this.selected,
-    required this.covered,
+    required this.group,
     required this.onTap,
   });
   final AppController controller;
   final RulePreset preset;
   final bool selected;
 
-  /// Picked through a group: shown included, not tappable.
-  final bool covered;
+  /// The picked group that includes it: shown included, not tappable.
+  final String? group;
   final VoidCallback onTap;
+
+  bool get covered => group != null;
 
   @override
   Widget build(BuildContext context) {
@@ -687,7 +689,7 @@ class _AppPick extends StatelessWidget {
       button: true,
       selected: selected,
       enabled: !covered,
-      label: preset.name,
+      label: covered ? '${preset.name}, in $group' : preset.name,
       excludeSemantics: true,
       child: InkWell(
         onTap: covered ? null : onTap,
@@ -747,6 +749,18 @@ class _AppPick extends StatelessWidget {
                   ),
                 ),
               ),
+              if (covered)
+                Text(
+                  'in $group',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 10,
+                    height: 1.2,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
         ),

@@ -237,7 +237,7 @@ extension _RulesPage on _HomeState {
           Text(
             over
                 ? 'Daily limit reached · ${durationLabel(used)} of ${durationLabel(limit)}'
-                : '${durationLabel(Duration(minutes: limit.inMinutes - used.inMinutes))} left today · ${durationLabel(used)} of ${durationLabel(limit)}',
+                : '${durationLabel(Duration(minutes: limit.inMinutes - used.inMinutes))} left today',
             style: TextStyle(
               fontSize: 13,
               color: over ? colors.error : colors.onSurfaceVariant,
