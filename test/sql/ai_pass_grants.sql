@@ -72,8 +72,26 @@ set role authenticated;
 insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
   values(auth.uid(),'stored','phone','web:example.com',now(),now()+interval '5 minutes')
   on conflict(user_id,id) do nothing;
+-- A pass for another account is refused before it can tell whether that
+-- account has an unused AI check.
+do $$
+declare
+  message text;
+begin
+  begin
+    insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+      values('22222222-2222-4222-8222-222222222222','probe','phone','web:example.com',now(),now()+interval '1 minute');
+  exception when insufficient_privilege then message := sqlerrm; end;
+  if message is distinct from 'new row violates row-level security policy for table "ai_passes"' then
+    raise exception 'A pass for another account got %', coalesce(message, 'through');
+  end if;
+end $$;
 reset role;
 do $$ begin
+  if has_function_privilege('authenticated','public.end_replaced_session()','EXECUTE')
+     or has_function_privilege('anon','public.end_replaced_session()','EXECUTE') then
+    raise exception 'Clients can run the session trigger function';
+  end if;
   if has_function_privilege('authenticated','public.require_pass_grant()','EXECUTE')
      or has_function_privilege('anon','public.require_pass_grant()','EXECUTE') then
     raise exception 'Clients can run the AI pass trigger function';
