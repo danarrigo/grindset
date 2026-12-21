@@ -140,7 +140,7 @@ class AppController extends ChangeNotifier {
       strictMode && outOfEarnedTime ? 'while no earned time is left' : null;
 
   /// Like [requireUnlocked], and also refuses while [earnedLock] holds.
-  void _requireEarnedUnlocked(String what) {
+  void requireEarnedUnlocked(String what) {
     requireUnlocked(what);
     final lock = earnedLock;
     if (lock != null) {
@@ -2117,7 +2117,7 @@ class AppController extends ChangeNotifier {
     final old = rules.where((r) => r.id == rule.id).firstOrNull;
     if (old != null && !isStricter(old, rule)) {
       old.gatesEarnedTime
-          ? _requireEarnedUnlocked('loosen a rule')
+          ? requireEarnedUnlocked('loosen a rule')
           : requireUnlocked('loosen a rule');
     }
     final saved = ActivityRule.fromJson({
@@ -2148,7 +2148,7 @@ class AppController extends ChangeNotifier {
   Future<void> deleteRule(String id) async {
     final rule = rules.where((r) => r.id == id).firstOrNull;
     rule?.gatesEarnedTime ?? false
-        ? _requireEarnedUnlocked('delete a rule')
+        ? requireEarnedUnlocked('delete a rule')
         : requireUnlocked('delete a rule');
     await store.transaction(() async {
       await store.saveRules((await store.rules()).where((r) => r.id != id));
@@ -2206,7 +2206,7 @@ class AppController extends ChangeNotifier {
   /// Turns strict mode on or off here and on the account's other devices.
   Future<void> setStrictMode(bool enabled) async {
     if (_resetting) throw StateError('Device reset is in progress.');
-    if (!enabled) _requireEarnedUnlocked('turn off strict mode');
+    if (!enabled) requireEarnedUnlocked('turn off strict mode');
     await store.transaction(() async {
       await store.saveSetting('strict_mode', '$enabled');
       await sharedState.queue('setting', 'strict_mode', {'enabled': enabled});
@@ -2239,7 +2239,7 @@ class AppController extends ChangeNotifier {
     }
     if (earnedTimeEnabled &&
         (!enabled || focusMinutes < focusPerEarnedMinute)) {
-      _requireEarnedUnlocked(
+      requireEarnedUnlocked(
         enabled ? 'earn time faster' : 'turn off earned time',
       );
     }

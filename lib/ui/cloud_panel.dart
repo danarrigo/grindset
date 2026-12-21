@@ -221,7 +221,7 @@ class _CloudPanelState extends State<CloudPanel> {
       if (widget.controller.strictLock != null) {
         return _run(
           () async =>
-              widget.controller.requireUnlocked('apply an offline edit'),
+              widget.controller.requireEarnedUnlocked('apply an offline edit'),
         );
       }
       if (widget.controller.needsUnlockPause) {
@@ -242,7 +242,9 @@ class _CloudPanelState extends State<CloudPanel> {
       }
     }
     await _run(() async {
-      if (retry) widget.controller.requireUnlocked('apply an offline edit');
+      if (retry) {
+        widget.controller.requireEarnedUnlocked('apply an offline edit');
+      }
       final cloud = widget.cloud!;
       await cloud.resolveConflict(
         conflict.change.mutationId,
