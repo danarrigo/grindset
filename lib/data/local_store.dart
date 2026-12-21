@@ -219,9 +219,16 @@ class LocalStore extends GeneratedDatabase {
     if (periods.isEmpty) return;
     final entries = {
       for (final entry in await _studyEntries()) entry['id'] as String: entry,
-      for (final period in periods)
-        period.id: <String, dynamic>{...period.toJson(), 'pending': pending},
     };
+    for (final period in periods) {
+      final stored = entries[period.id];
+      // A running period saved meanwhile keeps its later end, still pending.
+      if (stored != null &&
+          StudyPeriod.fromJson(stored).end.isAfter(period.end)) {
+        continue;
+      }
+      entries[period.id] = {...period.toJson(), 'pending': pending};
+    }
     final newest = entries.values
         .map((e) => StudyPeriod.fromJson(e).end)
         .reduce((a, b) => a.isAfter(b) ? a : b);
