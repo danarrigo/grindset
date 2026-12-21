@@ -126,6 +126,8 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
     Dismiss();
     return hidden ? "minimized" : "refused";
   }
+  // Shown but not focused (an elevated app): the cover stays up, and the next
+  // tick presents again while the app is in front, retrying focus.
   return "shown";
 }
 

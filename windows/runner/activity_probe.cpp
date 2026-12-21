@@ -117,7 +117,8 @@ bool IsPlaying(const MediaManager& manager, DWORD pid) {
   for (const auto& session : manager.GetSessions()) {
     const auto owner = Lower(session.SourceAppUserModelId().c_str());
     if ((!app_id.empty() && owner == app_id) || owner == executable || owner == stem) {
-      if (session.GetPlaybackInfo().PlaybackStatus() == PlaybackStatus::Playing) return true;
+      const auto info = session.GetPlaybackInfo();
+      if (info && info.PlaybackStatus() == PlaybackStatus::Playing) return true;
     }
   }
   return false;
@@ -532,6 +533,14 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
       if (const auto* pid32 = std::get_if<int32_t>(&it->second)) pid = static_cast<DWORD>(*pid32);
       if (const auto* pid64 = std::get_if<int64_t>(&it->second)) pid = static_cast<DWORD>(*pid64);
     }
+    // A Store app's sound comes from the app inside the frame host.
+    const auto media_it = arguments->find(flutter::EncodableValue("mediaPid"));
+    DWORD media_pid = pid;
+    if (media_it != arguments->end()) {
+      if (const auto* pid32 = std::get_if<int32_t>(&media_it->second)) media_pid = static_cast<DWORD>(*pid32);
+      if (const auto* pid64 = std::get_if<int64_t>(&media_it->second)) media_pid = static_cast<DWORD>(*pid64);
+    }
+    if (media_pid == 0) media_pid = pid;
     DWORD foreground = 0;
     const HWND foreground_window = GetForegroundWindow();
     GetWindowThreadProcessId(foreground_window, &foreground);
@@ -540,13 +549,15 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
         std::get_if<bool>(&browser->second) && std::get<bool>(browser->second);
     LASTINPUTINFO input{sizeof(LASTINPUTINFO), 0};
     const bool idle_known = GetLastInputInfo(&input) != FALSE;
-    const DWORD idle = static_cast<DWORD>(GetTickCount64()) - input.dwTime;
+    const DWORD elapsed = static_cast<DWORD>(GetTickCount64()) - input.dwTime;
+    // Input stamped just ahead of the tick count is no idle time, not 49 days.
+    const DWORD idle = static_cast<int32_t>(elapsed) < 0 ? 0 : elapsed;
     MediaManager manager{nullptr};
     { const std::lock_guard<std::mutex> guard(state->mutex); manager = state->manager; }
     bool available = manager != nullptr;
-    bool playing = HasActiveAudio(pid);
+    bool playing = HasActiveAudio(media_pid);
     if (manager && !playing) {
-      try { playing = IsPlaying(manager, pid); }
+      try { playing = IsPlaying(manager, media_pid); }
       catch (const winrt::hresult_error&) { available = false; }
     }
     flutter::EncodableMap payload{

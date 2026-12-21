@@ -30,6 +30,7 @@ class _ForegroundFixture extends NativeTracker {
   Future<WindowsActivityStatus> windowsActivity(
     int processId, {
     bool browser = false,
+    int mediaProcessId = 0,
   }) async {
     askedForHost.add(browser);
     return WindowsActivityStatus(

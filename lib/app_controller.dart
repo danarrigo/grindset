@@ -1020,7 +1020,7 @@ class AppController extends ChangeNotifier {
   /// whether anything was marked.
   Future<bool> markStudy(String source, DateTime start, DateTime end) async {
     if (!_countedByStudySwitch(source)) return false;
-    requireUnlocked('mark past use as study');
+    requireEarnedUnlocked('mark past use as study');
     final at = now;
     final (dayStart, dayEnd) = _utcDay(at);
     final from = start.isBefore(dayStart) ? dayStart : start.toUtc();
@@ -1280,6 +1280,7 @@ class AppController extends ChangeNotifier {
   }
 
   ({String id, String source, DateTime start})? _webInterval;
+  String? _webNativeId;
   DateTime? _lastWebObservation;
   final DateTime Function() _clock;
   final _uuid = const Uuid();
@@ -2065,6 +2066,11 @@ class AppController extends ChangeNotifier {
           }),
         );
       }
+      if (current.indexed.any(
+        (e) => e.$2.gatesEarnedTime && !next[e.$1].gatesEarnedTime,
+      )) {
+        requireEarnedUnlocked('switch focus profiles');
+      }
       await store.saveRules(next);
       for (final rule in next) {
         await sharedState.rememberFocusFlag(rule);
@@ -2446,6 +2452,7 @@ class AppController extends ChangeNotifier {
             final activity = await tracker.windowsActivity(
               current.processId,
               browser: browser,
+              mediaProcessId: current.mediaProcessId,
             );
             if (!trackingEnabled || _disposed || _resetting) return;
             inFront = activity.current;
@@ -2633,9 +2640,12 @@ class AppController extends ChangeNotifier {
     final at = snapshot.observedAt.isAfter(observed)
         ? observed
         : snapshot.observedAt;
-    if (_webInterval?.source != snapshot.source) {
+    // A new app interval, as after sleep, starts a new site interval too.
+    final restarted = _webNativeId != native.id;
+    if (_webInterval?.source != snapshot.source || restarted) {
       final previous = _webInterval;
       if (previous != null &&
+          !restarted &&
           at.isAfter(previous.start) &&
           _lastWebObservation != null &&
           at.difference(_lastWebObservation!) <= const Duration(seconds: 12)) {
@@ -2654,6 +2664,7 @@ class AppController extends ChangeNotifier {
         source: snapshot.source,
         start: at.isAfter(native.start) ? at : native.start,
       );
+      _webNativeId = native.id;
       _lastWebObservation = null;
     }
     final open = _webInterval!;
