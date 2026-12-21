@@ -184,7 +184,7 @@ test("workflows and web-ext lockfile enforce release hardening invariants", () =
   // Drafts go only after a release is published; a manual run keeps its builds.
   assert.match(
     verify,
-    /cleanup-drafts:[\s\S]*?if: always\(\) && needs\.release-plan\.outputs\.release == 'true' && needs\.publish\.result == 'success'\n/,
+    /cleanup-drafts:[\s\S]*?if: always\(\) && needs\.release-plan\.outputs\.release == 'true' && needs\.publish\.result == 'success'\r?\n/,
   );
   assert.doesNotMatch(
     verify.slice(verify.indexOf("cleanup-drafts:")).split("\n").find(line => line.includes("if:")),
