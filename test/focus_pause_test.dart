@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
+import 'package:grindset/data/shared_state.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -123,6 +125,103 @@ void main() {
       },
     );
   }
+
+  group('two devices end the same long pause', () {
+    // Shared state as the server keeps it: a change applies only over the
+    // revision it was based on.
+    final server = <String, Map<String, dynamic>>{};
+    var revision = 0;
+    late LocalStore otherStore;
+    late AppController other;
+
+    Future<void> push(SharedState shared) async {
+      for (final change in await shared.pending()) {
+        final key = '${change.kind}/${change.id}';
+        final current = server[key];
+        final applied = (current?['revision'] ?? 0) == change.baseRevision;
+        if (applied) {
+          server[key] = {
+            'kind': change.kind,
+            'id': change.id,
+            'revision': ++revision,
+            'value': change.value,
+          };
+        }
+        await shared.accept(change, applied: applied, record: server[key]!);
+      }
+    }
+
+    Future<void> pull(AppController device) async {
+      for (final record in server.values) {
+        await device.sharedState.receive(record);
+      }
+      await device.reloadSharedState();
+    }
+
+    setUp(() async {
+      server.clear();
+      revision = 0;
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+      );
+      otherStore = LocalStore.memory();
+      other = AppController(
+        store: otherStore,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      addTearDown(() async {
+        other.dispose();
+        await otherStore.close();
+      });
+      await other.initialize(poll: false);
+      now = now.add(const Duration(minutes: 5));
+      await controller.pauseSession();
+      await push(controller.sharedState);
+      await push(other.sharedState);
+      await pull(other);
+      expect(other.pausedFocus!.left, const Duration(minutes: 20));
+      expect(await other.sharedState.pending(), isEmpty);
+      now = now.add(AppController.pauseLimit);
+    });
+
+    test('without a false notice on the device that confirms second', () async {
+      await controller.refresh();
+      await other.refresh();
+      expect(other.pausedFocus, isNull);
+      await push(controller.sharedState);
+      final ended = server['focus/active']!['revision'];
+      await push(other.sharedState);
+      // The second end was not applied: the first already ended it.
+      expect(server['focus/active']!['revision'], ended);
+      expect(await otherStore.setting('shared_notice'), anyOf(isNull, ''));
+      expect(await other.sharedState.pending(), isEmpty);
+      await other.reloadSharedState();
+      expect(other.focusing, isFalse);
+      expect(
+        other.history
+            .where((s) => s.phase == SessionPhase.focus)
+            .map((s) => s.end.difference(s.start)),
+        [const Duration(minutes: 5)],
+      );
+    });
+
+    test(
+      'a different change on the other device still shows the notice',
+      () async {
+        await controller.refresh();
+        await other.resumeSession();
+        await push(controller.sharedState);
+        await push(other.sharedState);
+        expect(
+          await otherStore.setting('shared_notice'),
+          contains('another device'),
+        );
+      },
+    );
+  });
 
   test('a pause that ran out while closed ends on the next start', () async {
     now = now.add(const Duration(minutes: 5));
