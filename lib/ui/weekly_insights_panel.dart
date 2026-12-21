@@ -253,12 +253,12 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
                     ),
                   for (final overrun in day.budgetOverruns)
                     Text(
-                      '${overrun.name}: ${_usageLabel(overrun.excess)} above the current limit on this device',
+                      '${overrun.name}: ${_usageLabel(overrun.excess)} above the current limit on ${widget.deviceName}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   if (day.budgetsReached.isNotEmpty)
                     Text(
-                      'This-device limits reached: ${day.budgetsReached.join(', ')}',
+                      'Limits reached on ${widget.deviceName}: ${day.budgetsReached.join(', ')}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                 ],
@@ -266,12 +266,12 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
             ),
           const SizedBox(height: 16),
           Text(
-            'This-device budget comparison',
+            'Budget comparison on ${widget.deviceName}',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           Text(
             c.rules.any((r) => r.dailyMinutes != null)
-                ? 'This device alone: ${report.budgetDays} of ${report.recordedDays} recorded days reached a current daily budget. Other devices may also have used the shared budget. This applies today’s budgets and source selections to past observations; it is not a history of past rule settings.'
+                ? '${widget.allDevices ? 'All devices together' : 'On ${widget.deviceName} alone'}: ${report.budgetDays} of ${report.recordedDays} recorded days reached a current daily budget. ${widget.allDevices ? '' : 'Other devices may also have used the shared budget. '}This applies today’s budgets and source selections to past observations; it is not a history of past rule settings.'
                 : 'No daily budgets are currently configured.',
           ),
           const SizedBox(height: 20),

@@ -73,6 +73,25 @@ void main() {
     expect((await store.rules()).last.focusBlock, isTrue);
   });
 
+  test('a rule sent without an earned-time flag keeps the answer it has here', () async {
+    Future<ActivityRule> receive(int revision, Map<String, Object?> value) async {
+      await shared.receive(
+        record('rule', 'video', revision, {
+          ...rule('Video'),
+          'daily_minutes': null,
+          ...value,
+        }),
+      );
+      return (await store.rules()).single;
+    }
+
+    expect((await receive(1, {})).earnedBlock, isTrue);
+    expect((await receive(2, {'earned_block': false})).earnedBlock, isFalse);
+    // Renamed by a version that leaves the flag out, then given a limit there.
+    expect((await receive(3, {'name': 'Films'})).earnedBlock, isFalse);
+    expect((await receive(4, {'daily_minutes': 30})).earnedBlock, isTrue);
+  });
+
   test('an acknowledgement cannot erase an edit made while the old upload was in flight', () async {
     await shared.queue('rule', 'video', rule('First'));
     final old = (await shared.pending()).single;

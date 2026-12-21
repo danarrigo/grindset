@@ -6,7 +6,7 @@ Tracking is opt-in. Turn on Usage Access and notifications in Settings. Grindset
 
 `TrackingRuntime.kt` keeps one Flutter engine that `MainActivity` and `TrackingService` share. Closing the activity does not destroy an engine that is tracking. The same Dart controller, SQLite database and Supabase auth client keep running. There is no second database, no second auth client refreshing tokens and no separate native copy of the restriction policy.
 
-Every 15 seconds, the controller commits the usage intervals the OS confirmed, and its import checkpoint, in one SQLite transaction. The queries overlap, so OS events that arrive late still get recorded. An interval's identity uses its original resume timestamp, limited to the current collection window, not to the query or day boundary. After an interruption, Grindset fills in from the history Android keeps, within a limit. It never invents history Android no longer has. Screen-off and keyguard events close intervals, and a locked screen cannot extend an old open interval.
+Every 15 seconds, the controller commits the usage intervals the OS confirmed, and its import checkpoint, in one SQLite transaction. The queries overlap, so OS events that arrive late still get recorded. An interval runs from when an app comes on screen until Android stops it, the way Android's own app timers count. Both apps in split screen count, and so does an app in picture-in-picture. An interval's identity uses its original resume timestamp, limited to the current collection window, not to the query or day boundary. After an interruption, Grindset fills in from the history Android keeps, within a limit. It never invents history Android no longer has. Screen-off and keyguard events close intervals, and a locked screen cannot extend an old open interval.
 
 The stop choice in the notification is stored in native preferences and wins. The Dart database adopts it even if the stop callback got lost. Grindset restarts after boot or an app update only if the user opted in and the required permissions are granted. If restarting fails, the app shows it instead of pretending it runs.
 
@@ -14,7 +14,7 @@ Usage Access, notifications for the whole app and the tracking notification chan
 
 ## Optional blocking
 
-After the in-app disclosure, you allow Grindset to **Display over other apps** yourself in Android Settings. While tracking runs, Grindset reads the package name of the latest foreground activity from Usage Access events about once a second. It does not read screen contents, text, screenshots, keystrokes or gestures. Because Grindset polls, a restricted app can show for up to about a second before the restriction screen covers it.
+After the in-app disclosure, you allow Grindset to **Display over other apps** yourself in Android Settings. While tracking runs, Grindset reads the package names of the apps in front from Usage Access events about once a second. A restricted app in picture-in-picture is counted but not covered. It does not read screen contents, text, screenshots, keystrokes or gestures. Because Grindset polls, a restricted app can show for up to about a second before the restriction screen covers it.
 
 Grindset does not declare an Accessibility service. Google's fraud protection for sideloaded apps blocks APKs downloaded from the internet that declare one, with the message "This app can request access to sensitive data". It does this even if the service is never turned on. v1.5 and earlier v1.6 builds declared it.
 

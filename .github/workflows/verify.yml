@@ -200,6 +200,9 @@ jobs:
       - run: flutter build apk --debug --flavor sideload --target-platform android-arm64,android-x64 --split-per-abi --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
       - name: Build the Google Play edition
         run: flutter build apk --debug --flavor play --target-platform android-arm64,android-x64 --dart-define-from-file="$RUNNER_TEMP/grindset-client-config.json"
+      # The builds above write the Gradle wrapper and plugin registrant the tests need.
+      - name: Run the Android unit tests
+        run: ./android/gradlew -p android :app:testSideloadDebugUnitTest :app:testPlayDebugUnitTest
       - name: Verify release signing fails closed without owner keys
         shell: bash
         run: |

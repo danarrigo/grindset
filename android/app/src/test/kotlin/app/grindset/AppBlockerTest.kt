@@ -42,12 +42,12 @@ class AppBlockerTest {
     @Test
     fun theNewestResumedActivityIsInFront() {
         val resumed = ResumedActivities(stopEvents = true)
-        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main"))
-        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.launcher", "com.launcher/Home"))
+        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main", 1L))
+        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.launcher", "com.launcher/Home", 2L))
         assertEquals("com.launcher", resumed.packages.last())
-        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main"))
+        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main", 3L))
         assertEquals("com.example.app", resumed.packages.last())
-        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", "com.example.app/Main"))
+        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", "com.example.app/Main", 4L))
         assertEquals("com.launcher", resumed.packages.last())
     }
 
@@ -55,8 +55,8 @@ class AppBlockerTest {
     fun shutdownAndStartupForgetEveryActivity() {
         for (type in listOf(UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP)) {
             val resumed = ResumedActivities(stopEvents = true)
-            resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main")
-            assertTrue(resumed.apply(type, null, ""))
+            resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main", 1L)
+            assertTrue(resumed.apply(type, null, "", 2L))
             assertTrue(resumed.packages.isEmpty())
         }
     }
@@ -64,9 +64,9 @@ class AppBlockerTest {
     @Test
     fun otherEventsChangeNothing() {
         val resumed = ResumedActivities(stopEvents = true)
-        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main")
-        assertFalse(resumed.apply(UsageEvents.Event.SCREEN_NON_INTERACTIVE, "android", "android/null"))
-        assertFalse(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, null, "null/null"))
+        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main", 1L)
+        assertFalse(resumed.apply(UsageEvents.Event.SCREEN_NON_INTERACTIVE, "android", "android/null", 2L))
+        assertFalse(resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, null, "null/null", 3L))
         assertEquals(listOf("com.example.app"), resumed.packages)
     }
 
@@ -74,24 +74,104 @@ class AppBlockerTest {
     fun anActivityOpeningItsOwnClassStaysResumed() {
         val resumed = ResumedActivities(stopEvents = true)
         val key = "com.example.app/Main"
-        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", key)
-        resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", key)
-        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", key)
-        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", key))
+        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", key, 1L)
+        resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", key, 2L)
+        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", key, 3L)
+        assertTrue(resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", key, 4L))
         assertEquals(listOf("com.example.app"), resumed.packages)
-        resumed.apply(AppBlocker.EVENT_ACTIVITY_DESTROYED, "com.example.app", key)
+        resumed.apply(AppBlocker.EVENT_ACTIVITY_DESTROYED, "com.example.app", key, 5L)
         assertEquals(listOf("com.example.app"), resumed.packages)
-        resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", key)
-        resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", key)
+        resumed.apply(UsageEvents.Event.ACTIVITY_PAUSED, "com.example.app", key, 6L)
+        resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", key, 7L)
         assertTrue(resumed.packages.isEmpty())
     }
 
     @Test
     fun stopsChangeNothingBeforeAndroid10() {
         val resumed = ResumedActivities(stopEvents = false)
-        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main")
-        assertFalse(resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", "com.example.app/Main"))
+        resumed.apply(UsageEvents.Event.ACTIVITY_RESUMED, "com.example.app", "com.example.app/Main", 1L)
+        assertFalse(resumed.apply(UsageEvents.Event.ACTIVITY_STOPPED, "com.example.app", "com.example.app/Main", 2L))
         assertEquals(listOf("com.example.app"), resumed.packages)
+    }
+
+    private fun event(type: Int, activity: String, at: Long) = ActivityEvent(type, activity, activity.substringBefore('/'), at)
+    private fun resume(activity: String, at: Long) = event(UsageEvents.Event.ACTIVITY_RESUMED, activity, at)
+    private fun pause(activity: String, at: Long) = event(UsageEvents.Event.ACTIVITY_PAUSED, activity, at)
+    private fun stop(activity: String, at: Long) = event(UsageEvents.Event.ACTIVITY_STOPPED, activity, at)
+    private fun inFront(vararg events: ActivityEvent) = ResumedActivities(stopEvents = true).replay(events.toList(), 0L).packages
+
+    // The sequences below were recorded on Android 16.
+    private val home = "com.launcher/Home"
+    private val main = "com.example.app/Main"
+
+    private val crashInFront = arrayOf(pause(home, 0L), resume(main, 52L), stop(home, 742L), stop(main, 8_809L), resume(home, 8_811L))
+    private val crashAfterADialog = arrayOf(
+        resume(main, 263L), pause(main, 9_499L), resume("com.example.app/Dialog", 9_510L), pause("com.example.app/Dialog", 11_099L),
+        resume(main, 11_182L), stop("com.example.app/Dialog", 11_696L), stop(main, 11_698L), resume(home, 11_698L),
+    )
+    private val opensItsClassTwice = arrayOf(
+        resume(main, 13L), pause(main, 5_249L), resume(main, 5_423L), pause(main, 5_689L), resume(main, 5_841L), stop(main, 6_144L), stop(main, 6_855L),
+    )
+    private val opensItsClassThroughAnother = arrayOf(
+        resume(main, 51L), pause(main, 3_376L), resume("com.example.app/Hop", 3_494L), pause("com.example.app/Hop", 3_664L),
+        resume(main, 3_668L), stop("com.example.app/Hop", 4_429L), stop(main, 4_429L),
+    )
+    private val opensItsClassThenCrashes = arrayOf(
+        resume(main, 462L), pause(main, 9_328L), resume(main, 9_339L), stop(main, 9_953L), stop(main, 11_432L),
+    )
+
+    @Test
+    fun anActivityThatCrashesInFrontIsGone() {
+        assertEquals(emptyList<String>(), inFront(*crashInFront.dropLast(1).toTypedArray()))
+        assertEquals(listOf("com.launcher"), inFront(*crashInFront))
+    }
+
+    @Test
+    fun aCrashRightAfterADialogClosedIsGone() {
+        assertEquals(listOf("com.launcher"), inFront(*crashAfterADialog))
+    }
+
+    @Test
+    fun aCrashLongAfterADialogIsGoneBeforeAnythingElseResumes() {
+        assertEquals(
+            emptyList<String>(),
+            inFront(resume(main, 0L), pause(main, 1_000L), resume(main, 2_000L), stop(main, 21_001L)),
+        )
+    }
+
+    @Test
+    fun replacedActivitiesLeaveTheNewestInFront() {
+        assertEquals(listOf("com.example.app"), inFront(*opensItsClassTwice))
+        assertEquals(listOf("com.example.app"), inFront(*opensItsClassThroughAnother))
+    }
+
+    @Test
+    fun aReplacementThatCrashesIsGone() {
+        assertEquals(
+            listOf("com.launcher"),
+            inFront(resume(main, 467L), pause(main, 9_624L), resume(main, 9_650L), stop(main, 9_790L), stop(main, 9_795L), resume(home, 9_796L)),
+        )
+        assertEquals(emptyList<String>(), inFront(*opensItsClassThenCrashes))
+        // Android then opens the one underneath again.
+        assertEquals(listOf("com.example.app"), inFront(*opensItsClassThenCrashes, resume(main, 11_648L)))
+    }
+
+    @Test
+    fun openingRecentsAWhileAfterAReplacementKeepsTheAppInFront() {
+        assertEquals(listOf("com.example.app", "com.launcher"), inFront(*opensItsClassTwice, resume(home, 16_856L)))
+    }
+
+    @Test
+    fun readingTheLastEventsAgainGivesTheSameAnswer() {
+        for (events in listOf(crashInFront, crashAfterADialog, opensItsClassTwice, opensItsClassThroughAnother, opensItsClassThenCrashes)) {
+            val settled = ResumedActivities(stopEvents = true)
+            var from = 0L
+            for (now in 500L..30_000L step 500L) {
+                val seen = settled.replay(events.filter { it.timestamp in from until now }, now - 5_000L)
+                assertEquals(inFront(*events.filter { it.timestamp < now }.toTypedArray()), seen.packages)
+                from = maxOf(0L, now - 5_000L)
+            }
+        }
     }
 
     @Test

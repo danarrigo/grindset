@@ -56,11 +56,11 @@ export function ResetForm() {
           <p>Choose a new password for your Grindset account.</p>
           <div className="field">
             <label htmlFor="password">New password</label>
-            <input id="password" name="password" type="password" autoComplete="new-password" minLength={6} required />
+            <input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required />
           </div>
           <div className="field">
             <label htmlFor="confirm">Repeat new password</label>
-            <input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={6} required />
+            <input id="confirm" name="confirm" type="password" autoComplete="new-password" minLength={8} required />
           </div>
           <button className="btn justify-self-start" type="submit" disabled={busy}>Save new password</button>
         </form>

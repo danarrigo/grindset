@@ -38,10 +38,10 @@ Release builds no longer fall back to the debug key. Without the owner's complet
 
 For a local release, copy `android/key.properties.example` to `android/key.properties`, which git ignores, or set these variables:
 
-- `LOCKIN_KEYSTORE_PATH`
-- `LOCKIN_KEYSTORE_PASSWORD`
-- `LOCKIN_KEY_ALIAS`
-- `LOCKIN_KEY_PASSWORD`
+- `GRINDSET_KEYSTORE_PATH`
+- `GRINDSET_KEYSTORE_PASSWORD`
+- `GRINDSET_KEY_ALIAS`
+- `GRINDSET_KEY_PASSWORD`
 
 Keep the keystore out of git and keep an offline backup. Use the same key and package ID for every update. Raise the build number for each new release. Losing the signing key can make it impossible to update an existing installation.
 

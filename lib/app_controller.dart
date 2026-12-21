@@ -1466,6 +1466,7 @@ class AppController extends ChangeNotifier {
           1440,
         );
     await _repairFocusFlags();
+    await _repairEarnedFlags();
     rules = await store.rules();
     final profiles = await store.setting('focus_profiles');
     focusProfiles = profiles == null
@@ -2054,23 +2055,15 @@ class AppController extends ChangeNotifier {
           'A rule was removed. Edit this profile before using it.',
         );
       }
-      final next = <ActivityRule>[];
-      for (final rule in current) {
-        final focus = profile.ruleIds.contains(rule.id);
-        next.add(
+      final next = [
+        for (final rule in current)
           ActivityRule.fromJson({
             ...rule.toJson(),
-            'focus_block': focus,
-            'earned_block':
-                focus || rule.dailyMinutes != null || rule.schedules.isNotEmpty,
+            'focus_block': profile.ruleIds.contains(rule.id),
+            // Shared by every device, so not a profile's to change.
+            'earned_block': rule.gatesEarnedTime,
           }),
-        );
-      }
-      if (current.indexed.any(
-        (e) => e.$2.gatesEarnedTime && !next[e.$1].gatesEarnedTime,
-      )) {
-        requireEarnedUnlocked('switch focus profiles');
-      }
+      ];
       await store.saveRules(next);
       for (final rule in next) {
         await sharedState.rememberFocusFlag(rule);
@@ -2111,6 +2104,30 @@ class AppController extends ChangeNotifier {
         await sharedState.rememberFocusFlag(rule);
       }
       await store.saveSetting('focus_flags_repaired', 'true');
+    });
+  }
+
+  /// Up to 1.11.0, a focus profile also changed which rules need earned time,
+  /// on this device only, and rules last saved before 1.8.0 took it from this
+  /// device's focus choice. Once, each gets back what the account says or,
+  /// where it says nothing, a fixed answer.
+  Future<void> _repairEarnedFlags() async {
+    if (await store.setting('earned_flags_repaired') == 'true') return;
+    await store.transaction(() async {
+      final usedProfile = await store.setting('active_focus_profile') != null;
+      final next = <ActivityRule>[];
+      for (final rule in await store.rules()) {
+        final shared = await sharedState.latest('rule', rule.id);
+        next.add(
+          ActivityRule.fromJson({
+            ...rule.toJson(),
+            'earned_block':
+                shared?['earned_block'] ?? (rule.blocks || usedProfile),
+          }),
+        );
+      }
+      await store.saveRules(next);
+      await store.saveSetting('earned_flags_repaired', 'true');
     });
   }
 
@@ -2767,14 +2784,16 @@ class AppController extends ChangeNotifier {
           : reasons[rule] = decide();
       if (reason != null) break;
     }
-    // The rule is the ceiling; earned time is a second budget under it.
-    if (reason == null &&
-        earnedTimeEnabled &&
-        _gatingRules.any(
-          (r) => r.sources.any((c) => matchesSource(c, source)),
-        ) &&
-        ((!breaking && focusing) || earnedLeft <= 0)) {
-      return noEarnedTime;
+    // The rule is the ceiling; earned time is a second budget under it. A
+    // focus session shuts it too, except for a rule a focus profile left out.
+    if (reason == null && earnedTimeEnabled) {
+      final gating = _gatingRules.where(
+        (r) => r.sources.any((c) => matchesSource(c, source)),
+      );
+      if (!breaking && focusing && gating.any((r) => r.blocks)) {
+        return 'Focus session in progress';
+      }
+      if (gating.isNotEmpty && earnedLeft <= 0) return noEarnedTime;
     }
     return reason;
   }

@@ -175,8 +175,7 @@ void main() {
   });
 
   test(
-    'with no earned time left, a focus profile cannot stop a rule gating '
-    'earned time, but one that loosens nothing applies',
+    'with no earned time left, switching focus profiles opens nothing',
     () async {
       await controller.saveRule(
         ActivityRule(id: 'chat', name: 'Chat', sources: ['web:chat.test']),
@@ -185,21 +184,17 @@ void main() {
       await controller.saveFocusProfile(
         FocusProfile(id: 'games-only', name: 'Games only', ruleIds: ['games']),
       );
-      await controller.saveFocusProfile(
-        FocusProfile(id: 'all', name: 'All', ruleIds: ['games', 'chat']),
-      );
       expect(controller.earnedLock, 'while no earned time is left');
 
-      await expectLater(controller.applyFocusProfile('games-only'), throwsA(locked));
-      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isTrue);
-      expect(controller.restrictionForSource('web:chat.test'), isNotNull);
-
-      await controller.applyFocusProfile('all');
-      expect(controller.rules.every((r) => r.gatesEarnedTime), isTrue);
-
-      controller.history = [earlierFocus];
       await controller.applyFocusProfile('games-only');
-      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isFalse);
+      final chat = controller.rules.firstWhere((r) => r.id == 'chat');
+      expect(chat.focusBlock, isFalse);
+      expect(chat.gatesEarnedTime, isTrue);
+      expect(
+        controller.restrictionForSource('web:chat.test'),
+        AppController.noEarnedTime,
+      );
+      await expectLater(controller.deleteRule('chat'), throwsA(locked));
     },
   );
 

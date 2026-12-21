@@ -64,6 +64,11 @@ class _RuleEditorState extends State<RuleEditor> {
   late bool _budget;
   late bool _customLimit;
   late bool _scheduled;
+
+  /// Whether when it blocks was changed here. All devices share whether a rule
+  /// needs earned time, so a focus choice that a focus profile made, or that
+  /// came with the rule, does not decide it.
+  bool _blockingEdited = false;
   late bool _picking;
   late final List<ScheduleDraft> _schedules;
   final _windowsApps = <String, WindowsApp>{};
@@ -204,6 +209,8 @@ class _RuleEditorState extends State<RuleEditor> {
     };
   }
 
+  bool? get _earnedBlock => _blockingEdited ? null : widget.rule?.earnedBlock;
+
   void _save() {
     if (!_form.currentState!.validate()) return;
     try {
@@ -228,6 +235,7 @@ class _RuleEditorState extends State<RuleEditor> {
         schedules: _scheduled
             ? _schedules.map((draft) => draft.save()).toList()
             : [],
+        earnedBlock: _earnedBlock,
       );
       Navigator.pop(context, rule);
     } catch (error) {
@@ -498,23 +506,32 @@ class _RuleEditorState extends State<RuleEditor> {
 
   /// One sentence saying exactly what the rule will do.
   (String, bool) _summary() {
-    final name = _name.text.trim().isEmpty ? 'These apps' : _name.text.trim();
+    final unnamed = _name.text.trim().isEmpty;
+    final name = unnamed ? 'These apps' : _name.text.trim();
     final minutes = int.tryParse(_minutes.text);
+    final earned =
+        widget.earnedTime &&
+        (_earnedBlock ?? (_focus || _budget || _scheduled));
     final parts = [
       if (_focus) 'while you focus',
       if (_budget && minutes != null && minutes > 0)
         'after ${_limitLabel(minutes)} a day',
       if (_scheduled) _setTimes(),
     ];
-    if (parts.isEmpty) {
+    if (parts.isEmpty && !earned) {
       return ('$name will only be tracked. Nothing is blocked.', true);
+    }
+    const onEarnedTime =
+        'only on time you earned by focusing. You can turn this off in Settings.';
+    if (parts.isEmpty) {
+      return ('$name ${unnamed ? 'open' : 'opens'} $onEarnedTime', false);
     }
     final joined = parts.length == 1
         ? parts.single
         : '${parts.sublist(0, parts.length - 1).join(', ')} and ${parts.last}';
     return (
-      '$name ${_name.text.trim().isEmpty ? 'are' : 'is'} blocked $joined.'
-          '${widget.earnedTime ? ' It opens only on time you earned by focusing. You can turn this off in Settings.' : ''}',
+      '$name ${unnamed ? 'are' : 'is'} blocked $joined.'
+          '${earned ? ' It opens $onEarnedTime' : ''}',
       false,
     );
   }
@@ -624,7 +641,10 @@ class _RuleEditorState extends State<RuleEditor> {
                     'When the focus timer is running on this device.',
                   ),
                   value: _focus,
-                  onChanged: (v) => setState(() => _focus = v ?? false),
+                  onChanged: (v) => setState(() {
+                    _focus = v ?? false;
+                    _blockingEdited = true;
+                  }),
                 ),
                 CheckboxListTile(
                   contentPadding: EdgeInsets.zero,
@@ -632,7 +652,10 @@ class _RuleEditorState extends State<RuleEditor> {
                   title: const Text('After a daily limit'),
                   subtitle: const Text('Time on all your devices adds up.'),
                   value: _budget,
-                  onChanged: (v) => setState(() => _budget = v ?? false),
+                  onChanged: (v) => setState(() {
+                    _budget = v ?? false;
+                    _blockingEdited = true;
+                  }),
                 ),
                 if (_budget) ...[
                   Padding(
@@ -690,7 +713,10 @@ class _RuleEditorState extends State<RuleEditor> {
                     'Even without a timer. Times use ${widget.timezone}.',
                   ),
                   value: _scheduled,
-                  onChanged: (v) => setState(() => _scheduled = v ?? false),
+                  onChanged: (v) => setState(() {
+                    _scheduled = v ?? false;
+                    _blockingEdited = true;
+                  }),
                 ),
                 if (_scheduled)
                   Padding(

@@ -200,6 +200,21 @@ class SharedState {
         .toList();
   }
 
+  /// What the account has for it, or will have once this device's own edit is
+  /// uploaded.
+  Future<Map<String, dynamic>?> latest(String kind, String id) async {
+    for (final table in const ['sync_outbox', 'sync_entities']) {
+      final row = await store
+          .customSelect(
+            'SELECT value FROM $table WHERE kind=? AND id=?',
+            variables: [Variable(kind), Variable(id)],
+          )
+          .getSingleOrNull();
+      if (row != null) return _decode(row.readNullable<String>('value'));
+    }
+    return null;
+  }
+
   Future<void> rememberFocusFlag(ActivityRule rule) async {
     final flags =
         _decode(await store.setting('focus_flags')) ?? <String, dynamic>{};
@@ -456,12 +471,22 @@ class SharedState {
           if (value['id'] != id) {
             throw const FormatException('A rule changed identity.');
           }
+          final rule = ActivityRule.fromJson({
+            ...value,
+            // New here, it blocks while focusing, as a rule made here does.
+            'focus_block':
+                previous?.focusBlock ?? (flags?[id] as bool?) ?? true,
+          });
           next.add(
             ActivityRule.fromJson({
-              ...value,
-              // New here, it blocks while focusing, as a rule made here does.
-              'focus_block':
-                  previous?.focusBlock ?? (flags?[id] as bool?) ?? true,
+              ...rule.toJson(),
+              // Rules last saved before 1.8.0 don't say. The focus choice of
+              // one device must not decide it.
+              'earned_block':
+                  rule.earnedBlock ??
+                  (rule.dailyMinutes != null ||
+                      rule.schedules.isNotEmpty ||
+                      (previous?.gatesEarnedTime ?? true)),
             }),
           );
         }

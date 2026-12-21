@@ -158,10 +158,13 @@ void main() {
     focused(50);
     expect(c.restrictionForSource('web:youtube.com'), isNull);
     await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    expect(c.earnedLeft, 10);
     expect(
       c.restrictionForSource('web:youtube.com'),
-      AppController.noEarnedTime,
+      'Focus session in progress',
     );
+    expect(c.blockedBecause('web:youtube.com'), 'during your focus session');
+    expect(c.blockSpan('web:youtube.com')?.until, c.session!.end);
     expect(c.restrictionForSource('web:docs.test'), isNull);
   });
 

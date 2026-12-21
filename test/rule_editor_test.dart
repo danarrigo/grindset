@@ -361,6 +361,75 @@ void main() {
     expect(find.textContaining('Distractions is blocked'), findsOneWidget);
   });
 
+  /// A rule whose focus choice here is not the one it was made with, as after
+  /// a focus profile or on another device.
+  ActivityRule games({required bool focus, required bool earned}) =>
+      ActivityRule(
+        id: 'games',
+        name: 'Games',
+        sources: ['web:game.test'],
+        focusBlock: focus,
+        earnedBlock: earned,
+      );
+  String summary(WidgetTester tester) => tester
+      .widget<Text>(find.byKey(const ValueKey('rule-summary')))
+      .data!;
+
+  testWidgets('renaming a rule does not change whether it needs earned time', (
+    tester,
+  ) async {
+    for (final (rule, says) in [
+      (games(focus: true, earned: false), 'Games is blocked while you focus.'),
+      (
+        games(focus: false, earned: true),
+        'Games opens only on time you earned by focusing. '
+            'You can turn this off in Settings.',
+      ),
+    ]) {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(sources: const {}, rule: rule),
+        (value) => saved = value,
+      );
+      expect(summary(tester), says);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Rule name'),
+        'Play',
+      );
+      await tap(tester, 'Save rule');
+      expect(saved!.name, 'Play');
+      expect(saved!.focusBlock, rule.focusBlock);
+      expect(saved!.gatesEarnedTime, rule.gatesEarnedTime);
+    }
+  });
+
+  testWidgets('changing when a rule blocks decides if it needs earned time', (
+    tester,
+  ) async {
+    ActivityRule? saved;
+    await open(
+      tester,
+      RuleEditor(sources: const {}, rule: games(focus: true, earned: false)),
+      (value) => saved = value,
+    );
+    await tap(tester, 'After a daily limit');
+    expect(summary(tester), contains('only on time you earned'));
+    await tap(tester, 'Save rule');
+    expect(saved!.gatesEarnedTime, isTrue);
+
+    await open(
+      tester,
+      RuleEditor(sources: const {}, rule: games(focus: false, earned: true)),
+      (value) => saved = value,
+    );
+    await tap(tester, "While I'm focusing");
+    await tap(tester, "While I'm focusing");
+    expect(summary(tester), 'Games will only be tracked. Nothing is blocked.');
+    await tap(tester, 'Save rule');
+    expect(saved!.gatesEarnedTime, isFalse);
+  });
+
   testWidgets(
     'pasted URLs normalize to hosts, invalid Android IDs are rejected, and unsyncable sources are hidden',
     (tester) async {

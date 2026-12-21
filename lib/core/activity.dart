@@ -371,8 +371,11 @@ class ActivityRule {
   final List<ScheduleWindow> schedules;
   final bool? earnedBlock;
 
-  bool get gatesEarnedTime =>
-      earnedBlock ?? (focusBlock || dailyMinutes != null || schedules.isNotEmpty);
+  /// Whether anything blocks it on this device, rather than only tracking it.
+  bool get blocks =>
+      focusBlock || dailyMinutes != null || schedules.isNotEmpty;
+
+  bool get gatesEarnedTime => earnedBlock ?? blocks;
 
   Map<String, Object?> toJson() => {
     'id': id,

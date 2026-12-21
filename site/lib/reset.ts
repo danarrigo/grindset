@@ -38,7 +38,7 @@ export async function requestReset(fetch: Fetch, email: string): Promise<Result>
 }
 
 export async function setPassword(fetch: Fetch, token: string, password: string): Promise<SetPasswordResult> {
-  if (password.length < 6) return { ok: false, message: "Use at least 6 characters." };
+  if (password.length < 8) return { ok: false, message: "Use at least 8 characters." };
   try {
     const response = await fetch(`${project}/auth/v1/user`, {
       method: "PUT",

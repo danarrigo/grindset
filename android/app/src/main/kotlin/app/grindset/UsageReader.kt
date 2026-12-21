@@ -60,33 +60,28 @@ object UsageReader {
 }
 
 /**
- * Replays usage events into foreground intervals, handed to [emit] as
- * (package, start, end) once each ends.
+ * Replays usage events into the intervals each app was on screen, handed to
+ * [emit] as (package, start, end) once each ends. Several can be at once, as
+ * in split screen or picture-in-picture.
  */
 internal class ForegroundReplay(
     private val resumed: ResumedActivities = ResumedActivities(),
     private val emit: (String, Long, Long) -> Unit,
 ) {
-    private var foreground: String? = null
-    private var began = 0L
+    private val open = LinkedHashMap<String, Long>()
     private var unlocked = true
     private var interactive = true
     private var lastAt: Long? = null
 
     fun close(at: Long) {
-        foreground?.let { emit(it, began, at) }
-        foreground = null
+        for ((pkg, began) in open) emit(pkg, began, at)
+        open.clear()
     }
 
     private fun syncActive(at: Long) {
-        val next = if (unlocked && interactive) resumed.packages.lastOrNull() else null
-        if (next != foreground) {
-            close(at)
-            if (next != null) {
-                foreground = next
-                began = at
-            }
-        }
+        val visible = if (unlocked && interactive) resumed.visible else emptySet()
+        for (pkg in open.keys - visible) open.remove(pkg)?.let { began -> emit(pkg, began, at) }
+        for (pkg in visible) open.getOrPut(pkg) { at }
     }
 
     fun apply(type: Int, pkg: String?, activity: String, at: Long) {
@@ -99,11 +94,11 @@ internal class ForegroundReplay(
                 // Without a shutdown first (a dead battery or a crash), the
                 // phone was off from its last event on, not in use.
                 close(lastAt ?: at)
-                resumed.apply(type, pkg, activity)
+                resumed.apply(type, pkg, activity, at)
                 interactive = true
                 unlocked = true
             }
-            else -> if (!resumed.apply(type, pkg, activity) && type != UsageEvents.Event.ACTIVITY_RESUMED) {
+            else -> if (!resumed.apply(type, pkg, activity, at) && type != UsageEvents.Event.ACTIVITY_RESUMED) {
                 lastAt = at
                 return
             }

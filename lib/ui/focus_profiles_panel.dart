@@ -98,7 +98,7 @@ class _FocusProfilesPanelState extends State<FocusProfilesPanel> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'A profile picks which rules block while you focus on this device. Daily limits and set times stay as they are.',
+            'A profile picks which rules block while you focus on this device. Daily limits, set times and earned time stay as they are.',
           ),
           const SizedBox(height: 12),
           Text(
@@ -143,7 +143,7 @@ class _FocusProfilesPanelState extends State<FocusProfilesPanel> {
                               : () async {
                                   if (await _confirm(
                                         'Use ${profile.name}?',
-                                        'This replaces the Block during focus selection on this device, including any current focus session. Budgets and schedules stay in place. No timer is started or stopped.',
+                                        'This replaces the Block during focus selection on this device, including any current focus session. Budgets, schedules and earned time stay in place. No timer is started or stopped.',
                                         'Use profile',
                                       ) &&
                                       mounted) {

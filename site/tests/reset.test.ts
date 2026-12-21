@@ -35,7 +35,8 @@ test("new password is saved with the link's sign-in, and failures distinguish ex
   expect((await setPassword(fetch, "tok", "longenough")).ok).toBe(true);
   expect(calls[0].options.method).toBe("PUT");
   expect(calls[0].options.headers.Authorization).toBe("Bearer tok");
-  expect((await setPassword(fetch, "tok", "123")).message).toMatch(/at least 6/);
+  expect((await setPassword(fetch, "tok", "1234567")).message).toMatch(/at least 8/);
+  expect(calls).toHaveLength(1);
 
   const unauth = await setPassword(server([{ status: 401 }]).fetch, "old", "longenough");
   expect(unauth.ok).toBe(false);

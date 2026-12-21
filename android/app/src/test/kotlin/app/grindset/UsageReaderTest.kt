@@ -50,9 +50,9 @@ class UsageReaderTest {
         assertEquals(listOf(10L to 20L), withoutBlocked(pkg, 10L, 20L, listOf(Triple(pkg, 18L, 12L))))
     }
 
-    private fun replay(vararg events: Triple<Int, String?, Long>): List<Triple<String, Long, Long>> {
+    private fun replay(vararg events: Triple<Int, String?, Long>, stopEvents: Boolean = true): List<Triple<String, Long, Long>> {
         val records = mutableListOf<Triple<String, Long, Long>>()
-        val replay = ForegroundReplay(ResumedActivities(stopEvents = true)) { pkg, start, end -> records.add(Triple(pkg, start, end)) }
+        val replay = ForegroundReplay(ResumedActivities(stopEvents)) { pkg, start, end -> records.add(Triple(pkg, start, end)) }
         for ((type, pkg, at) in events) replay.apply(type, pkg, "$pkg/Main", at)
         replay.close(1_000L)
         return records
@@ -88,12 +88,81 @@ class UsageReaderTest {
     fun anActivityOpeningItsOwnClassKeepsBeingTracked() {
         val pkg = "com.example.reader"
         assertEquals(
-            listOf(Triple(pkg, 10L, 20L), Triple(pkg, 21L, 1_000L)),
+            listOf(Triple(pkg, 10L, 1_000L)),
             replay(
                 Triple(UsageEvents.Event.ACTIVITY_RESUMED, pkg, 10L),
                 Triple(UsageEvents.Event.ACTIVITY_PAUSED, pkg, 20L),
                 Triple(UsageEvents.Event.ACTIVITY_RESUMED, pkg, 21L),
                 Triple(UsageEvents.Event.ACTIVITY_STOPPED, pkg, 22L),
+            ),
+        )
+    }
+
+    @Test
+    fun bothAppsInSplitScreenAreCounted() {
+        val video = "com.example.video"
+        val browser = "com.example.browser"
+        assertEquals(
+            listOf(Triple(video, 10L, 41L), Triple(browser, 20L, 1_000L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, video, 10L),
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, browser, 20L),
+                Triple(UsageEvents.Event.ACTIVITY_PAUSED, video, 40L),
+                Triple(UsageEvents.Event.ACTIVITY_STOPPED, video, 41L),
+            ),
+        )
+    }
+
+    @Test
+    fun pictureInPictureCountsUntilItCloses() {
+        val video = "com.example.video"
+        assertEquals(
+            listOf(Triple(video, 10L, 60L), Triple("com.launcher", 20L, 1_000L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, video, 10L),
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, "com.launcher", 20L),
+                Triple(UsageEvents.Event.ACTIVITY_PAUSED, video, 21L),
+                Triple(UsageEvents.Event.ACTIVITY_STOPPED, video, 60L),
+            ),
+        )
+    }
+
+    @Test
+    fun aCrashEndsUse() {
+        val pkg = "com.example.video"
+        assertEquals(
+            listOf(Triple(pkg, 10L, 30L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, pkg, 10L),
+                Triple(UsageEvents.Event.ACTIVITY_STOPPED, pkg, 30L),
+            ),
+        )
+    }
+
+    @Test
+    fun aDarkScreenEndsEveryAppOnIt() {
+        val video = "com.example.video"
+        val browser = "com.example.browser"
+        assertEquals(
+            listOf(Triple(video, 10L, 40L), Triple(browser, 20L, 40L), Triple(video, 60L, 1_000L), Triple(browser, 60L, 1_000L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, video, 10L),
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, browser, 20L),
+                Triple(UsageEvents.Event.SCREEN_NON_INTERACTIVE, "android", 40L),
+                Triple(UsageEvents.Event.SCREEN_INTERACTIVE, "android", 60L),
+            ),
+        )
+    }
+
+    @Test
+    fun aPauseEndsUseBeforeAndroid10() {
+        val pkg = "com.example.video"
+        assertEquals(
+            listOf(Triple(pkg, 10L, 20L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, pkg, 10L),
+                Triple(UsageEvents.Event.ACTIVITY_PAUSED, pkg, 20L),
+                stopEvents = false,
             ),
         )
     }

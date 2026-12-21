@@ -43,7 +43,10 @@ object AppBlocker {
      * Recents resumes the launcher without pausing the app underneath; picking
      * that app again only pauses the launcher.
      */
-    private val resumed = ResumedActivities()
+    private var resumed = ResumedActivities()
+
+    /** The same without the last [OVERLAP_MS], which the next scan reads again. */
+    private val settled = ResumedActivities()
     @Volatile private var lastSources: Set<String> = emptySet()
     @Volatile private var system: Pair<Long, Set<String>>? = null
     private var blockedSince = 0L
@@ -68,6 +71,7 @@ object AppBlocker {
     internal const val ACTIVE_BLOCK_REFRESH_MS = 30_000L
     private const val KEEP_MS = 3 * 86_400_000L
     private const val NOTE_LEADS_MS = 2_000L
+    private const val OVERLAP_MS = 5_000L
     internal const val EVENT_ACTIVITY_DESTROYED = 24
     private val protectedPackages = setOf(
         "com.android.settings", "com.android.systemui", "com.android.permissioncontroller",
@@ -154,21 +158,20 @@ object AppBlocker {
     private fun windows(context: Context) =
         context.applicationContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
-    private data class ActivityEvent(val type: Int, val activity: String, val pkg: String?, val timestamp: Long)
-
     /** Applies new activity events since the last scan and returns the front app, if restrictable. */
     private fun scan(context: Context, system: Set<String>): List<String> {
         val now = System.currentTimeMillis()
         val from = synchronized(stateLock) {
             if (now < scannedUntil) {
                 resumed.clear()
+                settled.clear()
                 scannedUntil = 0L
                 notedAtMono = 0L
                 notedAtWall = 0L
                 closed = null
                 foreground = null
             }
-            if (scannedUntil == 0L) maxOf(0L, now - 86_400_000L) else maxOf(0L, scannedUntil - 5_000L)
+            if (scannedUntil == 0L) maxOf(0L, now - 86_400_000L) else maxOf(0L, scannedUntil - OVERLAP_MS)
         }
         val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val events = manager.queryEvents(from, now)
@@ -193,11 +196,8 @@ object AppBlocker {
         val nowMono = SystemClock.elapsedRealtime()
         return synchronized(stateLock) {
             if (events != null) {
-                var changed = 0L
-                for (item in batch) {
-                    if (!resumed.apply(item.type, item.pkg, item.activity)) continue
-                    if (item.timestamp >= notedAtWall) changed = item.timestamp
-                }
+                resumed = settled.replay(batch, now - OVERLAP_MS)
+                val changed = batch.lastOrNull { it.timestamp >= notedAtWall }?.timestamp ?: 0L
                 val noteExpired = notedAtMono > 0L && nowMono - notedAtMono > NOTE_LEADS_MS
                 if (changed > 0L || noteExpired || notedAtMono == 0L) {
                     notedAtMono = 0L
@@ -259,6 +259,7 @@ object AppBlocker {
                 notedAtWall = 0L
                 closed = null
                 resumed.clear()
+                settled.clear()
             }
             return emptyList()
         }
@@ -553,48 +554,105 @@ internal fun withRecordedPeriod(
     return periods.filter { it.third != Long.MAX_VALUE && it.third > cutoff } + Triple(pkg, start, end)
 }
 
+internal data class ActivityEvent(val type: Int, val activity: String, val pkg: String?, val timestamp: Long)
+
 /**
  * Resumed activities ("package/class" to package), oldest first, replayed
- * from usage events. An activity that opens another of its own class sends
- * A1 PAUSED, A2 RESUMED, A1 STOPPED: a stop only removes an activity whose
- * last event was not a resume.
+ * from usage events. Those name no instance, and a stop without a pause means
+ * one of two things: the activity crashed in front, or an older one of its
+ * class stopped after this one replaced it. It is the older one if that was
+ * paused moments ago, unless another activity then takes over, as after a
+ * crash.
  */
 internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION.SDK_INT >= 29) {
     private val activities = LinkedHashMap<String, String>()
-    private val lastEvent = HashMap<String, Int>()
+    private val paused = HashMap<String, String>()
+
+    /** When activities that have yet to stop were paused, per end event and activity. */
+    private val unstopped = HashMap<Pair<Int, String>, ArrayDeque<Long>>()
+
+    /** The resumed activity an older one of its class stopped behind, and when. */
+    private var outlived: Pair<String, Long>? = null
 
     /** Packages of the resumed activities, the newest last. */
     val packages: List<String> get() = activities.values.toList()
 
+    /**
+     * Packages on screen, as Android's own app timers count them: a paused
+     * activity can still be seen, as in picture-in-picture, until it stops.
+     */
+    val visible: Set<String> get() = activities.values.toSet() + paused.values
+
     fun clear() {
         activities.clear()
-        lastEvent.clear()
+        paused.clear()
+        unstopped.clear()
+        outlived = null
+    }
+
+    /**
+     * The state after [events]. This one keeps only those before
+     * [settledBefore], for a reader that gets the later ones again.
+     */
+    fun replay(events: List<ActivityEvent>, settledBefore: Long): ResumedActivities {
+        val next = ResumedActivities(stopEvents)
+        next.activities.putAll(activities)
+        next.paused.putAll(paused)
+        for ((end, times) in unstopped) next.unstopped[end] = ArrayDeque(times)
+        next.outlived = outlived
+        for (event in events) {
+            if (event.timestamp < settledBefore) apply(event.type, event.pkg, event.activity, event.timestamp)
+            next.apply(event.type, event.pkg, event.activity, event.timestamp)
+        }
+        return next
     }
 
     /** Applies one usage event; false for events that change nothing. */
-    fun apply(type: Int, pkg: String?, activity: String): Boolean {
+    fun apply(type: Int, pkg: String?, activity: String, at: Long): Boolean {
         when (type) {
             UsageEvents.Event.ACTIVITY_RESUMED -> {
                 if (pkg == null) return false
+                outlived?.let { (crashed, stoppedAt) ->
+                    if (crashed != activity && at - stoppedAt <= TAKEOVER_MS) activities.remove(crashed)
+                }
+                outlived = null
+                paused.remove(activity)
                 activities.remove(activity)
                 activities[activity] = pkg
-                lastEvent[activity] = type
             }
             UsageEvents.Event.ACTIVITY_PAUSED -> {
+                if (outlived?.first == activity) outlived = null
                 activities.remove(activity)
-                lastEvent[activity] = type
+                if (stopEvents && pkg != null) paused[activity] = pkg
+                for (end in ENDS) unstopped(end, activity, at).addLast(at)
             }
             UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> clear()
-            UsageEvents.Event.ACTIVITY_STOPPED, AppBlocker.EVENT_ACTIVITY_DESTROYED -> {
+            in ENDS -> {
                 if (!stopEvents) return false
-                if (lastEvent[activity] != UsageEvents.Event.ACTIVITY_RESUMED) {
+                val older = unstopped(type, activity, at).removeFirstOrNull() != null
+                if (older && activity in activities) {
+                    outlived = activity to at
+                } else {
                     activities.remove(activity)
-                    lastEvent.remove(activity)
+                    paused.remove(activity)
                 }
             }
             else -> return false
         }
         return true
+    }
+
+    private fun unstopped(end: Int, activity: String, at: Long): ArrayDeque<Long> =
+        unstopped.getOrPut(end to activity) { ArrayDeque() }.apply { removeAll { at - it > STOP_DUE_MS } }
+
+    private companion object {
+        val ENDS = listOf(UsageEvents.Event.ACTIVITY_STOPPED, AppBlocker.EVENT_ACTIVITY_DESTROYED)
+
+        /** Android stops a covered activity once the next one is idle, or 10 seconds after it resumed. */
+        const val STOP_DUE_MS = 20_000L
+
+        /** After a crash Android resumes the next activity at once, or as soon as its process starts. */
+        const val TAKEOVER_MS = 10_000L
     }
 }
 

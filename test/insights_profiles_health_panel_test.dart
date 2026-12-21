@@ -348,6 +348,86 @@ void main() {
     },
   );
 
+  testWidgets('weekly view names the devices it shows', (tester) async {
+    await c.saveRule(
+      ActivityRule(
+        id: 'social',
+        name: 'Social',
+        sources: ['windows:discord.exe'],
+        dailyMinutes: 20,
+      ),
+    );
+    await store.putUsage(
+      UsageInterval(
+        id: 'record',
+        deviceId: 'phone',
+        source: 'windows:discord.exe',
+        start: now.subtract(const Duration(minutes: 30)),
+        end: now,
+      ),
+    );
+    await show(
+      tester,
+      WeeklyInsightsPanel(
+        controller: c,
+        allDevices: true,
+        deviceName: 'all devices',
+      ),
+    );
+    expect(
+      find.text('Social: 10 min above the current limit on all devices'),
+      findsOneWidget,
+    );
+    expect(find.text('Limits reached on all devices: Social'), findsOneWidget);
+    expect(find.text('Budget comparison on all devices'), findsOneWidget);
+    expect(
+      find.textContaining('All devices together: 1 of 1 recorded days'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        RegExp('this.device|other devices', caseSensitive: false),
+      ),
+      findsNothing,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    await show(
+      tester,
+      WeeklyInsightsPanel(controller: c, deviceId: 'phone', deviceName: 'Pixel'),
+    );
+    expect(find.text('Limits reached on Pixel: Social'), findsOneWidget);
+    expect(
+      find.textContaining('On Pixel alone: 1 of 1 recorded days'),
+      findsOneWidget,
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a rule a focus profile leaves out says what still opens it', (
+    tester,
+  ) async {
+    await c.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await c.saveRule(
+      ActivityRule(id: 'video', name: 'Video', sources: ['web:youtube.com']),
+    );
+    await c.saveFocusProfile(
+      FocusProfile(id: 'work', name: 'Work', ruleIds: ['video']),
+    );
+    await c.applyFocusProfile('work');
+    await tester.pumpWidget(GrindsetApp(controller: c));
+    await tester.tap(find.byKey(const ValueKey('nav-2')));
+    await tester.pumpAndSettle();
+    expect(find.text('Opens only on earned time'), findsOneWidget);
+    expect(find.text('Tracked only, never blocked'), findsNothing);
+
+    await c.setEarnedTime(enabled: false, focusMinutes: 5);
+    await tester.pumpAndSettle();
+    expect(find.text('Tracked only, never blocked'), findsOneWidget);
+  });
+
   testWidgets(
     'applying a focus profile during blocking opens the unlock pause dialog',
     (tester) async {
