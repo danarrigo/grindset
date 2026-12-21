@@ -199,7 +199,8 @@ class _HomeState extends State<_Home> {
   @override
   void initState() {
     super.initState();
-    _phase = c.session?.phase ?? SessionPhase.focus;
+    final session = c.session;
+    if (session != null && session.running(c.now)) _phase = session.phase;
     _minutes = c.preferredMinutes(_phase);
   }
 
@@ -1021,15 +1022,17 @@ class _HomeState extends State<_Home> {
     Duration before(String rootId, String? except) => c.history
         .where((s) => s.rootId == rootId && s.id != except)
         .fold(Duration.zero, (sum, s) => sum + s.end.difference(s.start));
-    final completed =
+    final dayStart = accountDay(now, c.location).$1;
+    final endedToday =
         active != null &&
         !now.isBefore(active.end) &&
-        !_configuringNext &&
-        !paused;
+        active.end.isAfter(dayStart);
+    final completed = endedToday && !_configuringNext && !paused;
     // After a finished focus, offer a break; after a break, offer focus. One
     // tap, never started automatically. A session ended early was stopped,
     // not finished (it is shorter than the length it started with), so the
-    // same phase is offered again. Offered once, so the menu can change it.
+    // same phase is offered again. Offered once, so the menu can change it,
+    // and only that day: the next one starts with focus.
     final finished =
         completed &&
         before(active.rootId, active.id) +
@@ -1040,6 +1043,10 @@ class _HomeState extends State<_Home> {
       _phase = finished && active.phase == SessionPhase.focus
           ? SessionPhase.rest
           : SessionPhase.focus;
+      _minutes = c.preferredMinutes(_phase);
+    } else if (_offeredAfter != null && !running && !endedToday) {
+      _offeredAfter = null;
+      _phase = SessionPhase.focus;
       _minutes = c.preferredMinutes(_phase);
     }
     final phase = running
@@ -1114,7 +1121,6 @@ class _HomeState extends State<_Home> {
     }
 
     final shut = shutWhileFocusing(c);
-    final dayStart = accountDay(now, c.location).$1;
     final sessionsToday = c.history
         .where(
           (s) =>

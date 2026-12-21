@@ -824,6 +824,49 @@ void main() {
     },
   );
 
+  testWidgets('the day after a session, focus is offered first again', (
+    tester,
+  ) async {
+    var now = DateTime.utc(2026, 11, 10, 22);
+    final (controller, _) = await open(clock: () => now);
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    void offersFocus() {
+      expect(find.text('Focus done'), findsNothing);
+      expect(find.text('Break over'), findsNothing);
+      expect(find.text('25:00'), findsOneWidget);
+      expect(find.text('Lock in'), findsOneWidget);
+    }
+
+    Future<void> reopen() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Lock in'));
+    await tester.pumpAndSettle();
+    now = DateTime.utc(2026, 11, 10, 22, 30);
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Focus done'), findsOneWidget);
+    expect(find.text('Start break'), findsOneWidget);
+
+    // Left open overnight, then closed and opened.
+    now = DateTime.utc(2026, 11, 11, 8);
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    offersFocus();
+    await reopen();
+    offersFocus();
+
+    // Nor does a break from the day before offer another one.
+    await controller.startSession(const Duration(minutes: 5), SessionPhase.rest);
+    now = DateTime.utc(2026, 11, 12, 8);
+    await reopen();
+    offersFocus();
+  });
+
   testWidgets('a rule can be added on a phone while the keyboard is open', (
     tester,
   ) async {
