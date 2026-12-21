@@ -43,7 +43,7 @@ object AppBlocker {
      * Recents resumes the launcher without pausing the app underneath; picking
      * that app again only pauses the launcher.
      */
-    private val resumed = LinkedHashMap<String, String>()
+    private val resumed = ResumedActivities()
     @Volatile private var lastSources: Set<String> = emptySet()
     @Volatile private var system: Pair<Long, Set<String>>? = null
     private var blockedSince = 0L
@@ -195,26 +195,14 @@ object AppBlocker {
             if (events != null) {
                 var changed = 0L
                 for (item in batch) {
-                    when (item.type) {
-                        UsageEvents.Event.ACTIVITY_RESUMED -> {
-                            val pkg = item.pkg ?: continue
-                            resumed.remove(item.activity)
-                            resumed[item.activity] = pkg
-                        }
-                        UsageEvents.Event.ACTIVITY_PAUSED -> resumed.remove(item.activity)
-                        UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
-                        else -> if (Build.VERSION.SDK_INT >= 29 &&
-                            (item.type == UsageEvents.Event.ACTIVITY_STOPPED || item.type == EVENT_ACTIVITY_DESTROYED)) {
-                            resumed.remove(item.activity)
-                        } else continue
-                    }
+                    if (!resumed.apply(item.type, item.pkg, item.activity)) continue
                     if (item.timestamp >= notedAtWall) changed = item.timestamp
                 }
                 val noteExpired = notedAtMono > 0L && nowMono - notedAtMono > NOTE_LEADS_MS
                 if (changed > 0L || noteExpired || notedAtMono == 0L) {
                     notedAtMono = 0L
                     notedAtWall = 0L
-                    foreground = resumed.values.lastOrNull()
+                    foreground = resumed.packages.lastOrNull()
                     if (reopened(closed, foreground, changed, now, NOTE_LEADS_MS)) closed = null
                 }
                 scannedUntil = now
@@ -223,7 +211,9 @@ object AppBlocker {
             if (noteLeading && (foreground == null || foreground == context.packageName)) {
                 return@synchronized emptyList()
             }
-            listOfNotNull(foreground?.let { restrictableSource(it, system) })
+            // A just-noted window leads usage history; otherwise every resumed
+            // app is in front, as in split screen.
+            frontSources(foreground, if (noteLeading) emptyList() else resumed.packages, system)
         }
     }
 
@@ -259,7 +249,7 @@ object AppBlocker {
         return true
     }
 
-    /** The restrictable foreground app as a list of at most one. Background thread only. */
+    /** The restrictable apps in front, the front one first. Background thread only. */
     fun detectAll(context: Context): List<String> {
         if (!TrackingRuntime.enabled(context) || !permitted(context) || !UsageReader.hasAccess(context)) {
             synchronized(stateLock) {
@@ -563,20 +553,54 @@ internal fun withRecordedPeriod(
     return periods.filter { it.third != Long.MAX_VALUE && it.third > cutoff } + Triple(pkg, start, end)
 }
 
-/** Replays one usage event onto the resumed activities; false for events that change nothing. */
-internal fun applyActivityEvent(resumed: LinkedHashMap<String, String>, type: Int, pkg: String, className: String?): Boolean {
-    val activity = "$pkg/$className"
-    when (type) {
-        UsageEvents.Event.ACTIVITY_RESUMED -> {
-            resumed.remove(activity)
-            resumed[activity] = pkg
-        }
-        UsageEvents.Event.ACTIVITY_PAUSED -> resumed.remove(activity)
-        UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> resumed.clear()
-        else -> return false
+/**
+ * Resumed activities ("package/class" to package), oldest first, replayed
+ * from usage events. An activity that opens another of its own class sends
+ * A1 PAUSED, A2 RESUMED, A1 STOPPED: a stop only removes an activity whose
+ * last event was not a resume.
+ */
+internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION.SDK_INT >= 29) {
+    private val activities = LinkedHashMap<String, String>()
+    private val lastEvent = HashMap<String, Int>()
+
+    /** Packages of the resumed activities, the newest last. */
+    val packages: List<String> get() = activities.values.toList()
+
+    fun clear() {
+        activities.clear()
+        lastEvent.clear()
     }
-    return true
+
+    /** Applies one usage event; false for events that change nothing. */
+    fun apply(type: Int, pkg: String?, activity: String): Boolean {
+        when (type) {
+            UsageEvents.Event.ACTIVITY_RESUMED -> {
+                if (pkg == null) return false
+                activities.remove(activity)
+                activities[activity] = pkg
+                lastEvent[activity] = type
+            }
+            UsageEvents.Event.ACTIVITY_PAUSED -> {
+                activities.remove(activity)
+                lastEvent[activity] = type
+            }
+            UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> clear()
+            UsageEvents.Event.ACTIVITY_STOPPED, AppBlocker.EVENT_ACTIVITY_DESTROYED -> {
+                if (!stopEvents) return false
+                if (lastEvent[activity] != UsageEvents.Event.ACTIVITY_RESUMED) {
+                    activities.remove(activity)
+                    lastEvent.remove(activity)
+                }
+            }
+            else -> return false
+        }
+        return true
+    }
 }
+
+/** The restrictable apps among [foreground] and [resumed] (newest last), the front one first. */
+internal fun frontSources(foreground: String?, resumed: List<String>, system: Set<String>): List<String> =
+    (listOfNotNull(foreground) + resumed.asReversed()).distinct().mapNotNull { restrictableSource(it, system) }
 
 /** Whether the app whose block screen closed is in front again. */
 internal fun reopened(closed: Pair<String, Long>?, foreground: String?, changed: Long, now: Long, noteLeadsMs: Long): Boolean {

@@ -40,87 +40,76 @@ object UsageReader {
         val records = mutableListOf<Map<String, Any>>()
         val system = AppBlocker.systemPackages(context)
         val blocked = AppBlocker.blockedPeriods(context)
-        val resumed = LinkedHashMap<String, String>()
-        var foreground: String? = null
-        var began = from
-        var unlocked = true
-        var interactive = true
-        fun emit(pkg: String, since: Long, at: Long) {
+        val replay = ForegroundReplay { pkg, since, at ->
             val start = maxOf(since, consentFrom)
             val end = minOf(at, until)
             if (pkg !in system && end > start && end > from) {
                 for ((a, b) in withoutBlocked(pkg, start, end, blocked)) records.add(mapOf("source" to "android:$pkg", "start" to a, "end" to b))
             }
         }
-        fun close(at: Long) {
-            foreground?.let { emit(it, began, at) }
-            foreground = null
-        }
-        fun syncActive(at: Long) {
-            val next = if (unlocked && interactive) resumed.values.lastOrNull() else null
-            if (next != foreground) {
-                close(at)
-                if (next != null) {
-                    foreground = next
-                    began = at
-                }
-            }
-        }
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val activity = AppBlocker.activityKey(event)
-            when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    val pkg = event.packageName
-                    if (pkg != null) {
-                        resumed.remove(activity)
-                        resumed[activity] = pkg
-                    }
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    resumed.remove(activity)
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> {
-                    interactive = false
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.KEYGUARD_SHOWN -> {
-                    unlocked = false
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                    interactive = true
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.KEYGUARD_HIDDEN -> {
-                    unlocked = true
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.DEVICE_SHUTDOWN -> {
-                    resumed.clear()
-                    syncActive(event.timeStamp)
-                }
-                UsageEvents.Event.DEVICE_STARTUP -> {
-                    resumed.clear()
-                    interactive = true
-                    unlocked = true
-                    syncActive(event.timeStamp)
-                }
-                else -> if (Build.VERSION.SDK_INT >= 29 &&
-                    (event.eventType == UsageEvents.Event.ACTIVITY_STOPPED ||
-                        event.eventType == AppBlocker.EVENT_ACTIVITY_DESTROYED)) {
-                    resumed.remove(activity)
-                    syncActive(event.timeStamp)
-                }
-            }
+            replay.apply(event.eventType, event.packageName, AppBlocker.activityKey(event), event.timeStamp)
         }
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         // Do not extend an open interval from stale events on a locked screen.
-        if (power.isInteractive && !keyguard.isKeyguardLocked) close(until)
+        if (power.isInteractive && !keyguard.isKeyguardLocked) replay.close(until)
         return records
+    }
+}
+
+/**
+ * Replays usage events into foreground intervals, handed to [emit] as
+ * (package, start, end) once each ends.
+ */
+internal class ForegroundReplay(
+    private val resumed: ResumedActivities = ResumedActivities(),
+    private val emit: (String, Long, Long) -> Unit,
+) {
+    private var foreground: String? = null
+    private var began = 0L
+    private var unlocked = true
+    private var interactive = true
+    private var lastAt: Long? = null
+
+    fun close(at: Long) {
+        foreground?.let { emit(it, began, at) }
+        foreground = null
+    }
+
+    private fun syncActive(at: Long) {
+        val next = if (unlocked && interactive) resumed.packages.lastOrNull() else null
+        if (next != foreground) {
+            close(at)
+            if (next != null) {
+                foreground = next
+                began = at
+            }
+        }
+    }
+
+    fun apply(type: Int, pkg: String?, activity: String, at: Long) {
+        when (type) {
+            UsageEvents.Event.SCREEN_NON_INTERACTIVE -> interactive = false
+            UsageEvents.Event.KEYGUARD_SHOWN -> unlocked = false
+            UsageEvents.Event.SCREEN_INTERACTIVE -> interactive = true
+            UsageEvents.Event.KEYGUARD_HIDDEN -> unlocked = true
+            UsageEvents.Event.DEVICE_STARTUP -> {
+                // Without a shutdown first (a dead battery or a crash), the
+                // phone was off from its last event on, not in use.
+                close(lastAt ?: at)
+                resumed.apply(type, pkg, activity)
+                interactive = true
+                unlocked = true
+            }
+            else -> if (!resumed.apply(type, pkg, activity) && type != UsageEvents.Event.ACTIVITY_RESUMED) {
+                lastAt = at
+                return
+            }
+        }
+        syncActive(at)
+        lastAt = at
     }
 }
 
