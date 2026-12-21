@@ -7,7 +7,8 @@ For a new project, apply every migration in `supabase/migrations/` in filename o
 A local change and its SQLite outbox snapshot commit together. The outbox merges edits to the same entity and keeps one mutation ID across retries. An acknowledgement for an older upload cannot clear an edit made after it. Each change asks for a sync right away. Signed-in apps also poll every 30 seconds and back off after failures.
 
 - Named activity rules and their source links, budgets and schedules are shared.
-- Focus block toggles stay on each device. A newly downloaded activity does not join that device's focus blocklist by itself.
+- Focus block toggles stay on each device. A newly downloaded activity blocks during focus on that device too, until you turn that off there or use a focus profile.
+- Whether an activity needs earned time is shared, as `earned_block`. Focus toggles from a profile or another device do not change it. Changing when the activity blocks, in its editor, does. Versions before 1.8.0 did not send it, so a device keeps its own answer until an edit sends one.
 - The first confirmed timezone becomes the account's timezone, and other devices adopt it. If two devices change the timezone, the user reviews the conflict as with rule edits.
 - One confirmed active focus slot is the source of truth. A second running session cannot replace it, even if a client knows its revision. When offline starts or ends conflict, the device adopts the confirmed slot and explains why. Focus time already spent locally is kept and counted as part of the union. A start that lost and has no elapsed time does not turn into an interval.
 - Each history session keeps a fixed identity, and its known end can only move earlier. A confirmed early finish also closes the matching active slot in the same step. Replayed acknowledgements cannot bring finished timers back.

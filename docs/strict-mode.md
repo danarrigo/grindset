@@ -34,7 +34,7 @@ Running out of earned time does not lock everything. While strict mode is on, ea
 - deleting a rule that gates earned time or saving it less strict,
 - turning strict mode off.
 
-Stricter changes still work, and rules that only track can still be loosened or deleted. Focusing until a minute is earned lifts it.
+Stricter changes still work, and rules that only track can still be loosened or deleted. So does switching focus profiles, which never changes what needs earned time. Focusing until a minute is earned lifts it.
 
 ## What still works
 

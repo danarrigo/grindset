@@ -6,8 +6,8 @@ Every signed CI run builds the upload file. The artifact is `grindset-android-pl
 
 ## Before the first upload
 
-- Privacy policy: https://danarrigo.github.io/grindset-releases/privacy/
-- Account deletion on the web: https://danarrigo.github.io/grindset-releases/delete-account/
+- Privacy policy: https://grindset.now/privacy/
+- Account deletion on the web: https://grindset.now/delete-account/
 - Apply the `delete_account` migration, `supabase/migrations/202611180001_delete_account.sql`, to the hosted project first. Without it, both ways of deleting an account fail and delete nothing.
 
 ## Store listing
