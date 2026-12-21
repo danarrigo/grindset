@@ -159,7 +159,7 @@ export default function Home() {
               </a>{" "}
               or the{" "}
               <a href={releasesPage} className="font-medium text-go no-underline hover:underline">
-                Chrome and Edge extension
+                Chrome, Edge, Brave and Opera extension
               </a>
               , paired with the Windows app.
             </p>
@@ -190,7 +190,7 @@ export default function Home() {
           title="Set rules while you’re calm."
           lede={
             <>
-              Daily budgets, focus blocks and Lock hours. Or one shared budget for all 17 social media services.
+              Daily budgets, focus blocks and Lock hours. Or one shared budget for all 21 social media services.
             </>
           }
         >
