@@ -15,6 +15,7 @@ import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/browser_bridge.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/ui/block_screen.dart';
+import 'package:grindset/ui/desktop_shell.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:grindset/ui/onboarding.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -96,6 +97,59 @@ void main() {
       await tester.tap(find.text('Back to work'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('nav-3')), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the Windows block covers open dialogs and keeps the pages mounted',
+    (tester) async {
+      viewport(tester, const Size(1280, 900));
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+      );
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      final changes = ValueNotifier(0);
+      addTearDown(changes.dispose);
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, changes: changes),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-2')));
+      await tester.pumpAndSettle();
+      final shell = tester.element(find.byType(DesktopShell));
+      unawaited(
+        showDialog<void>(
+          context: shell,
+          builder: (_) => const AlertDialog(title: Text('Half-done edit')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Half-done edit').hitTestable(), findsOneWidget);
+
+      controller.blockedSource = 'windows:discord.exe';
+      controller.blockMessage = 'Focus session in progress';
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(find.text('Not now,\nDiscord.').hitTestable(), findsOneWidget);
+      expect(find.text('Half-done edit').hitTestable(), findsNothing);
+      expect(
+        tester.element(find.byType(DesktopShell, skipOffstage: false)),
+        same(shell),
+      );
+
+      await tester.tap(find.text('Back to work'));
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(find.text('Not now,\nDiscord.'), findsNothing);
+      expect(find.text('Half-done edit').hitTestable(), findsOneWidget);
+      expect(tester.element(find.byType(DesktopShell)), same(shell));
     },
   );
 

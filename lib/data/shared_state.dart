@@ -172,7 +172,10 @@ class SharedState {
     return SharedChange(
       kind: 'focus',
       id: 'active',
-      mutationId: _uuid.v4(),
+      mutationId: _uuid.v5(
+        Namespace.url.value,
+        'grindset:focus-end:${current.id}:$revision',
+      ),
       baseRevision: revision,
       value: ended.toJson(),
     );

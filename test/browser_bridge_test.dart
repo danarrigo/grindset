@@ -545,6 +545,29 @@ void main() {
     );
   });
 
+  test('waking from sleep on the same site does not count the sleep', () async {
+    await pair();
+    await heartbeat();
+    await controller.refresh();
+    now = now.add(const Duration(seconds: 5));
+    await heartbeat();
+    await controller.refresh();
+    now = now.add(const Duration(hours: 2));
+    await heartbeat();
+    await controller.refresh();
+    now = now.add(const Duration(seconds: 5));
+    await heartbeat();
+    await controller.refresh();
+    await controller.reloadUsage();
+    expect(
+      combinedUsage(
+        controller.usage.where((i) => i.source == 'web:example.com'),
+      ),
+      const Duration(seconds: 10),
+    );
+    expect(controller.deviceUsage(controller.deviceId), const Duration(seconds: 10));
+  });
+
   test('a browser heartbeat cannot attribute website use while another app is foreground', () async {
     await pair();
     source = 'windows:notepad.exe';

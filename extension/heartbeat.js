@@ -1,6 +1,6 @@
 // No text, titles, URLs or media metadata are sent from the page.
 function report() {
-  const focused = document.visibilityState === "visible" && document.hasFocus();
+  const focused = document.visibilityState === "visible";
   const mediaPlaying = focused && [...document.querySelectorAll("video,audio")].some(media => !media.paused && !media.ended && media.readyState >= 2);
   chrome.runtime.sendMessage({type: "heartbeat", focused, mediaPlaying}).catch(() => {});
 }

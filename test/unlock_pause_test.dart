@@ -413,6 +413,40 @@ void main() {
     expect(asked, ['Bored', 'Teacher sent the lesson video']);
   });
 
+  testWidgets('the wait stops while the window is inactive and starts over '
+      'when it is back', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<String>(
+              context: context,
+              builder: (_) => const UnlockPauseDialog(
+                what: 'end this focus session early',
+                seconds: 5,
+                because: 'during your focus session',
+              ),
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('Wait 0:03'), findsOneWidget);
+    // Alt-Tab on Windows: the window stays visible but inactive.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('Wait 0:03'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(find.text('Wait 0:05'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('Wait 0:04'), findsOneWidget);
+  });
+
   testWidgets('without an answer from the AI, it stays locked', (tester) async {
     String? result = 'unset';
     await tester.pumpWidget(

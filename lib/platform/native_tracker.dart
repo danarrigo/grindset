@@ -67,10 +67,19 @@ class WindowsActivityStatus {
 }
 
 class ForegroundApp {
-  const ForegroundApp(this.source, this.label, {this.processId = 0});
+  const ForegroundApp(
+    this.source,
+    this.label, {
+    this.processId = 0,
+    this.mediaProcessId = 0,
+  });
   final String source;
   final String label;
   final int processId;
+
+  /// The process that plays a Store app's sound: the app inside the frame
+  /// host. 0 when it is [processId].
+  final int mediaProcessId;
 }
 
 /// Platform access is deliberately separate from timers and rule accounting.
@@ -188,11 +197,18 @@ class NativeTracker {
       final name = _processExecutableName(pid.value);
       if (name == null) return null;
       String? hosted;
+      var hostedPid = 0;
       if (name == 'applicationframehost.exe') {
         final childPid = _uwpChildPid(window, pid.value);
         if (childPid != 0) hosted = _processExecutableName(childPid);
+        if (hosted != null) hostedPid = childPid;
       }
-      return windowsForeground(name, pid.value, hostedName: hosted);
+      return windowsForeground(
+        name,
+        pid.value,
+        hostedName: hosted,
+        hostedProcessId: hostedPid,
+      );
     } finally {
       calloc.free(pid);
     }
@@ -201,11 +217,13 @@ class NativeTracker {
   /// The app in front. A Store app is named after the app inside its frame
   /// host, but keeps the frame host's pid: that process owns the window that
   /// is in front, which is what blocking and activity checks compare with.
+  /// Sound and media are checked on the hosted app's own process.
   @visibleForTesting
   static ForegroundApp? windowsForeground(
     String name,
     int processId, {
     String? hostedName,
+    int hostedProcessId = 0,
   }) {
     final source = hostedName ?? name;
     if (['lockapp.exe', 'logonui.exe'].contains(source)) return null;
@@ -214,6 +232,7 @@ class NativeTracker {
       'windows:$source',
       source.replaceFirst(RegExp(r'\.exe$'), ''),
       processId: processId,
+      mediaProcessId: hostedName == null ? 0 : hostedProcessId,
     );
   }
 
@@ -223,13 +242,16 @@ class NativeTracker {
       false;
 
   /// With [browser], also reads the site from the browser's address bar.
+  /// Sound and media are checked on [mediaProcessId] when it is set.
   Future<WindowsActivityStatus> windowsActivity(
     int processId, {
     bool browser = false,
+    int mediaProcessId = 0,
   }) async {
     final value = await windowsChannel
         .invokeMapMethod<String, dynamic>('activityState', {
           'pid': processId,
+          'mediaPid': mediaProcessId == 0 ? processId : mediaProcessId,
           'browser': browser,
         })
         .timeout(const Duration(seconds: 20));

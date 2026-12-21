@@ -48,6 +48,10 @@ class _CloudServer {
   // The time the server's trigger gives a row turned on.
   DateTime earnedClock = DateTime.utc(2026, 11, 10, 10, 1);
   final revoked = <String>{};
+  bool refuseDevices = false;
+  int loseSharedAcks = 0;
+  Completer<void>? studyGate;
+  Completer<void>? studyArrived;
   Completer<void>? uploadGate;
   Completer<void>? uploadArrived;
   Completer<void>? earnedGate;
@@ -149,6 +153,12 @@ class _CloudServer {
           results.add(result);
         }
         response = results;
+        if (loseSharedAcks > 0) {
+          // Applied on the server, but the answer never arrives.
+          loseSharedAcks--;
+          request.response.statusCode = 503;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        }
       } else if (path == '/rest/v1/shared_state') {
         sharedDownloads++;
         final cursor = int.parse(
@@ -195,6 +205,8 @@ class _CloudServer {
         final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
         response = passes.skip(offset).take(limit).toList();
       } else if (path == '/rest/v1/study_periods' && request.method == 'POST') {
+        if (!(studyArrived?.isCompleted ?? true)) studyArrived!.complete();
+        await studyGate?.future;
         for (final row in jsonDecode(body) as List) {
           final incoming = Map<String, dynamic>.from(row as Map);
           final existingIndex = studies.indexWhere(
@@ -282,15 +294,22 @@ class _CloudServer {
         ];
       } else if (path == '/rest/v1/devices' && request.method == 'POST') {
         final decoded = jsonDecode(body);
-        response = [
+        final upserted = [
           for (final row in decoded is List ? decoded : [decoded])
-            {
-              ...Map<String, dynamic>.from(row as Map),
-              'revoked_at': revoked.contains(row['id'])
-                  ? '2026-11-10T10:00:00Z'
-                  : null,
-            },
+            Map<String, dynamic>.from(row as Map),
         ];
+        // Like guard_device(): BEFORE INSERT runs before ON CONFLICT.
+        if (refuseDevices || upserted.any((row) => revoked.contains(row['id']))) {
+          request.response.statusCode = 403;
+          response = {
+            'code': '42501',
+            'message': 'This device was removed from the account',
+          };
+        } else {
+          response = [
+            for (final row in upserted) {...row, 'revoked_at': null},
+          ];
+        }
       } else if (path == '/rest/v1/rpc/revoke_device') {
         revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
         request.response.statusCode = 204;
@@ -1387,6 +1406,54 @@ void main() {
     expect(server.uploads, uploadsBefore, reason: 'nothing more is uploaded');
   });
 
+  test('a study period saved later during its upload keeps its later end '
+      'and uploads it next', () async {
+    final start = DateTime.now().toUtc().subtract(const Duration(minutes: 30));
+    StudyPeriod period(int minutes) => StudyPeriod(
+      id: 'running',
+      deviceId: 'desktop',
+      source: 'web:youtube.com',
+      start: start,
+      end: start.add(Duration(minutes: minutes)),
+    );
+    await store.putStudyPeriods([period(5)]);
+    server.studyArrived = Completer<void>();
+    server.studyGate = Completer<void>();
+    final first = sync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    await server.studyArrived!.future.timeout(const Duration(seconds: 5));
+    await store.putStudyPeriods([period(10)]);
+    server.studyGate!.complete();
+    await first;
+    expect((await store.studyPeriods()).single.end, period(10).end);
+    expect((await store.studyPeriods(pendingOnly: true)).single.id, 'running');
+    server.studyArrived = null;
+    server.studyGate = null;
+    await sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since);
+    expect(
+      DateTime.parse(server.studies.single['ended_at'] as String),
+      period(10).end,
+    );
+    expect(await store.studyPeriods(pendingOnly: true), isEmpty);
+    expect((await store.studyPeriods()).single.end, period(10).end);
+  });
+
+  test('a refused device registration that is not a removal stays an error',
+      () async {
+    server.refuseDevices = true;
+    await store.putUsage(interval('from-phone', device: 'phone'));
+    await expectLater(
+      sync.synchronize(deviceId: 'phone', platform: 'Android', since: since),
+      throwsA(isA<PostgrestException>().having((e) => e.code, 'code', '42501')),
+    );
+    expect(sync.removed, isFalse);
+    expect(client.auth.currentUser, isNotNull);
+    expect(server.uploads, 0);
+  });
+
   test(
     'partial sync failure still reloads shared state committed to SQLite',
     () async {
@@ -1538,6 +1605,32 @@ void main() {
         DateTime.parse((restRow['value'] as Map)['ended_at'] as String),
         endedAt,
       );
+    });
+
+    test('a lost answer to the unsent end is replayed, and the new session '
+        'survives', () async {
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      await syncDesktop();
+      clock = clock.add(const Duration(seconds: 2));
+      await desktop.endSession();
+      clock = clock.add(const Duration(seconds: 4));
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final focus = desktop.session!;
+      server.loseSharedAcks = 1;
+      await expectLater(syncDesktop(), throwsA(anything));
+      expect(server.loseSharedAcks, 0);
+      await syncDesktop();
+      await desktop.reloadSharedState();
+
+      expect(sharedFocus()['id'], focus.id);
+      expect(desktop.session!.id, focus.id);
+      expect(desktop.session!.end, focus.end);
+      expect(desktop.session!.running(clock), isTrue);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await focusOutbox(), isEmpty);
     });
 
     test('a resume right after a pause keeps running', () async {

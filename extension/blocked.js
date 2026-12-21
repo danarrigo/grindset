@@ -75,7 +75,13 @@ async function refresh() {
   if (passed) return;
   const result = await chrome.runtime.sendMessage({type: "refresh"});
   if (passed) return;
-  if (!result.ok) { $("status").textContent = result.error; return; }
+  if (!result.ok) {
+    // Grindset can't be reached, so nothing blocks the site from here.
+    $("status").textContent = result.error;
+    ended = Boolean(back);
+    if (ended) $("back").textContent = "Open the site";
+    return;
+  }
   $("status").textContent = "";
   entry = restrictionForHost(result.config, domain);
   const canAsk = Boolean(entry && result.config.askAi);
@@ -86,5 +92,4 @@ async function refresh() {
   draw();
 }
 const refreshing = setInterval(() => refresh().catch(() => {}), 2000);
-draw();
 refresh().catch(() => {});

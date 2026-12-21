@@ -197,16 +197,34 @@ class CloudSync extends ChangeNotifier {
       }
       _checkActive(user.id);
       await store.saveSetting('cloud_owner', user.id);
-      final registered = await client
-          .from('devices')
-          .upsert({
-            'user_id': user.id,
-            'id': deviceId,
-            'label': '$platform device',
-            'platform': platform,
-          }, onConflict: 'user_id,id')
-          .select()
-          .timeout(_requestTimeout);
+      final List<Map<String, dynamic>> registered;
+      try {
+        registered = await client
+            .from('devices')
+            .upsert({
+              'user_id': user.id,
+              'id': deviceId,
+              'label': '$platform device',
+              'platform': platform,
+            }, onConflict: 'user_id,id')
+            .select()
+            .timeout(_requestTimeout);
+      } on PostgrestException catch (error) {
+        if (error.code != '42501') rethrow;
+        _checkActive(user.id);
+        final own = await client
+            .from('devices')
+            .select()
+            .eq('user_id', user.id)
+            .eq('id', deviceId)
+            .timeout(_requestTimeout);
+        _checkActive(user.id);
+        if (own.any((row) => row['revoked_at'] != null)) {
+          await _removedHere();
+          return;
+        }
+        rethrow;
+      }
       _checkActive(user.id);
       if (registered.any(
         (row) => row['id'] == deviceId && row['revoked_at'] != null,

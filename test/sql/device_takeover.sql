@@ -64,7 +64,9 @@ end $$;
 -- The older session can no longer write the phone's row.
 select set_config('request.jwt.claims','{"session_id":"cccccccc-cccc-4ccc-8ccc-ccccccccccc1"}',false);
 do $$
-declare denied boolean := false;
+declare
+  denied boolean := false;
+  changed integer := 0;
 begin
   begin
     insert into public.devices(user_id,id,label,platform) values(auth.uid(),'phone','Phone','Android')
@@ -72,16 +74,27 @@ begin
   exception when insufficient_privilege then denied := true; end;
   if not denied then raise exception 'The older session took the phone back'; end if;
   denied := false;
+  -- Its session has ended, so it may not even see the phone.
   begin
     update public.devices set label='Old' where id='phone';
+    get diagnostics changed = row_count;
   exception when insufficient_privilege then denied := true; end;
-  if not denied then raise exception 'The older session updated the phone'; end if;
+  if not denied and changed > 0 then raise exception 'The older session updated the phone'; end if;
   if (select session_id from public.devices where id='phone')<>'cccccccc-cccc-4ccc-8ccc-ccccccccccc2' then
     raise exception 'The phone changed owner';
   end if;
 end $$;
 -- The tablet still belongs to its own session.
 reset role;
+-- The takeover ended the session it replaced, and only that one.
+do $$ begin
+  if exists(select 1 from auth.sessions where id='cccccccc-cccc-4ccc-8ccc-ccccccccccc1') then
+    raise exception 'The replaced session is still live';
+  end if;
+  if (select count(*) from auth.sessions where user_id='33333333-3333-4333-8333-333333333333') <> 3 then
+    raise exception 'A takeover ended another session';
+  end if;
+end $$;
 do $$ begin
   if (select session_id from public.devices where user_id='33333333-3333-4333-8333-333333333333' and id='tablet')<>'cccccccc-cccc-4ccc-8ccc-ccccccccccc3' then
     raise exception 'The tablet changed owner';

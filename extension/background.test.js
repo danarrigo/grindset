@@ -410,3 +410,99 @@ test("heartbeats say whether the browser window is focused, even on pages withou
   assert.equal(heartbeats.at(-1).focused, false);
   assert.equal(heartbeats.at(-1).windowFocused, false);
 });
+
+test("a failed heartbeat still refreshes, so a lost pairing clears blocking at once", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  let currentRules = [];
+  let token = "paired";
+  const asked = [];
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token}), remove: async () => { token = undefined; }}},
+    declarativeNetRequest: {
+      getDynamicRules: async () => currentRules,
+      updateDynamicRules: async ({addRules}) => { currentRules = addRules; },
+    },
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {query: async () => [{id: 1, windowId: 10, active: true, url: "https://example.com/"}], update: async () => {}, onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {get: async () => ({focused: true}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  let unpaired = false;
+  globalThis.fetch = async url => {
+    asked.push(new URL(url).pathname);
+    if (unpaired) return {ok: false, status: 401, json: async () => ({})};
+    return {ok: true, status: 200, json: async () => ({enabled: true, blocked: [{domain: "youtube.com"}]})};
+  };
+  await import(`./background.js?case=heartbeat-fails-${Date.now()}`);
+  await listeners.alarm();
+  assert.equal(currentRules.length, 1);
+
+  unpaired = true;
+  asked.length = 0;
+  await listeners.activated();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.deepEqual(asked, ["/v1/heartbeat"]);
+  assert.equal(token, undefined);
+  assert.equal(currentRules.length, 0, "the refresh after the failed heartbeat clears blocking");
+});
+
+test("failed polls keep counting across a service worker restart", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  let currentRules = [];
+  let shouldFail = false;
+  const session = {};
+  const install = () => {
+    globalThis.chrome = {
+      runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+      storage: {
+        local: {get: async () => ({token: "paired"}), remove: async () => {}},
+        session: {
+          get: async keys => Object.fromEntries([keys].flat().map(key => [key, session[key]])),
+          set: async patch => { Object.assign(session, patch); },
+        },
+      },
+      declarativeNetRequest: {
+        getDynamicRules: async () => currentRules,
+        updateDynamicRules: async ({addRules}) => { currentRules = addRules; },
+      },
+      action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+      tabs: {query: async () => [], update: async () => {}, onActivated: event("activated"), onUpdated: event("updated")},
+      windows: {get: async () => ({focused: true}), onFocusChanged: event("focus")},
+      idle: {queryState: async () => "active", onStateChanged: event("idle")},
+      alarms: {onAlarm: event("alarm")},
+    };
+  };
+  install();
+  globalThis.fetch = async () => {
+    if (shouldFail) throw new Error("timeout");
+    return {ok: true, status: 200, json: async () => ({enabled: true, blocked: [{domain: "youtube.com"}]})};
+  };
+  const realNow = Date.now;
+  let clock = 2_000_000;
+  Date.now = () => clock;
+  try {
+    await import(`./background.js?case=restart-a-${realNow()}`);
+    await listeners.alarm();
+    assert.equal(currentRules.length, 1);
+    shouldFail = true;
+    await listeners.alarm();
+    clock += 15000;
+    await listeners.alarm();
+    assert.equal(session.failedPolls, 2);
+    assert.equal(session.firstFailureAt, 2_000_000);
+
+    // The worker restarts: module state is gone, session storage is not.
+    install();
+    await import(`./background.js?case=restart-b-${realNow()}`);
+    clock += 15000;
+    await listeners.alarm();
+    assert.equal(currentRules.length, 0);
+    assert.equal(session.failedPolls, 0);
+  } finally {
+    Date.now = realNow;
+  }
+});

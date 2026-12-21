@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/data/shared_state.dart';
@@ -136,6 +137,69 @@ void main() {
       expect(controller.earnedLock, isNull);
       await controller.deleteRule('games');
       expect(controller.rules, isEmpty);
+    },
+  );
+
+  test('with no earned time left, past use cannot be marked as study', () async {
+    await store.putUsage(
+      UsageInterval(
+        id: 'played',
+        deviceId: controller.deviceId,
+        source: 'web:game.test',
+        start: DateTime.utc(2026, 11, 10, 9),
+        end: DateTime.utc(2026, 11, 10, 9, 10),
+      ),
+    );
+    await controller.reloadUsage();
+    expect(controller.strictLock, isNull);
+    expect(controller.earnedLock, 'while no earned time is left');
+    await expectLater(
+      controller.markStudy(
+        'web:game.test',
+        DateTime.utc(2026, 11, 10, 9),
+        DateTime.utc(2026, 11, 10, 9, 10),
+      ),
+      throwsA(locked),
+    );
+    expect(await store.studyPeriods(), isEmpty);
+
+    controller.history = [earlierFocus];
+    expect(
+      await controller.markStudy(
+        'web:game.test',
+        DateTime.utc(2026, 11, 10, 9),
+        DateTime.utc(2026, 11, 10, 9, 10),
+      ),
+      isTrue,
+    );
+  });
+
+  test(
+    'with no earned time left, a focus profile cannot stop a rule gating '
+    'earned time, but one that loosens nothing applies',
+    () async {
+      await controller.saveRule(
+        ActivityRule(id: 'chat', name: 'Chat', sources: ['web:chat.test']),
+      );
+      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isTrue);
+      await controller.saveFocusProfile(
+        FocusProfile(id: 'games-only', name: 'Games only', ruleIds: ['games']),
+      );
+      await controller.saveFocusProfile(
+        FocusProfile(id: 'all', name: 'All', ruleIds: ['games', 'chat']),
+      );
+      expect(controller.earnedLock, 'while no earned time is left');
+
+      await expectLater(controller.applyFocusProfile('games-only'), throwsA(locked));
+      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isTrue);
+      expect(controller.restrictionForSource('web:chat.test'), isNotNull);
+
+      await controller.applyFocusProfile('all');
+      expect(controller.rules.every((r) => r.gatesEarnedTime), isTrue);
+
+      controller.history = [earlierFocus];
+      await controller.applyFocusProfile('games-only');
+      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isFalse);
     },
   );
 

@@ -231,10 +231,13 @@ class DesktopLifecycle with WindowListener, TrayListener {
   }
 
   Future<void> dispose() async {
-    await dismissRestriction();
-    await _restrictionWork;
-    _tray.removeListener(this);
-    windowManager.removeListener(this);
-    await _tray.destroy();
+    try {
+      await dismissRestriction();
+      await _restrictionWork;
+    } finally {
+      _tray.removeListener(this);
+      windowManager.removeListener(this);
+      await _tray.destroy();
+    }
   }
 }

@@ -16,8 +16,7 @@ function detectBrowser(nav = globalThis.navigator) {
 const browser = detectBrowser();
 let syncing;
 let policyUpdate = Promise.resolve();
-let failedPolls = 0;
-let firstFailureAt = 0;
+let failures;
 let instanceId;
 let lastMedia = {tabId: null, domain: null, playing: false};
 
@@ -110,20 +109,41 @@ async function unavailable() {
   await chrome.action.setTitle({title: "Grindset - native app disconnected; blocking is unavailable"});
 }
 
+// Kept in session storage, so a restarted service worker keeps counting.
+async function loadFailures() {
+  if (failures) return failures;
+  let stored;
+  try {
+    stored = await chrome.storage.session?.get?.(["failedPolls", "firstFailureAt"]);
+  } catch {}
+  failures ??= {
+    failedPolls: Number.isInteger(stored?.failedPolls) ? stored.failedPolls : 0,
+    firstFailureAt: Number.isFinite(stored?.firstFailureAt) ? stored.firstFailureAt : 0,
+  };
+  return failures;
+}
+
+async function saveFailures(failedPolls, firstFailureAt) {
+  failures = {failedPolls, firstFailureAt};
+  try {
+    await chrome.storage.session?.set?.({failedPolls, firstFailureAt});
+  } catch {}
+}
+
 async function noteRefreshFailure(error) {
   if (error?.unpaired) {
-    failedPolls = 0;
-    firstFailureAt = 0;
+    await saveFailures(0, 0);
     await unavailable();
     return;
   }
   const now = Date.now();
-  if (failedPolls === 0) firstFailureAt = now;
-  failedPolls += 1;
-  if (failedPolls >= DISCONNECT_FAILURES && now - firstFailureAt >= DISCONNECT_GRACE_MS) {
-    failedPolls = 0;
-    firstFailureAt = 0;
+  const {failedPolls, firstFailureAt} = await loadFailures();
+  const first = failedPolls === 0 ? now : firstFailureAt;
+  if (failedPolls + 1 >= DISCONNECT_FAILURES && now - first >= DISCONNECT_GRACE_MS) {
+    await saveFailures(0, 0);
     await unavailable();
+  } else {
+    await saveFailures(failedPolls + 1, first);
   }
 }
 
@@ -138,8 +158,7 @@ async function refresh() {
       await noteRefreshFailure(error);
       throw error;
     }
-    failedPolls = 0;
-    firstFailureAt = 0;
+    if ((await loadFailures()).failedPolls !== 0) await saveFailures(0, 0);
     await apply(config);
     return config;
   })().finally(() => { syncing = undefined; });
@@ -178,8 +197,16 @@ async function sendHeartbeat(sender, message = {}) {
   return true;
 }
 
+// A failed heartbeat still refreshes, so unpairing and disconnects are noticed.
 async function report(sender, message) {
-  if (await sendHeartbeat(sender, message)) await refresh();
+  let sent;
+  try {
+    sent = await sendHeartbeat(sender, message);
+  } catch (error) {
+    await refresh().catch(() => {});
+    throw error;
+  }
+  if (sent) await refresh();
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {

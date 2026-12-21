@@ -39,7 +39,7 @@ part 'ui/home/rules_page.dart';
 part 'ui/home/devices_page.dart';
 part 'ui/home/settings_page.dart';
 
-class GrindsetApp extends StatelessWidget {
+class GrindsetApp extends StatefulWidget {
   const GrindsetApp({
     super.key,
     required this.controller,
@@ -70,23 +70,62 @@ class GrindsetApp extends StatelessWidget {
   final Future<bool> Function(Uri) openLink;
 
   @override
+  State<GrindsetApp> createState() => _GrindsetAppState();
+}
+
+class _GrindsetAppState extends State<GrindsetApp> {
+  final _home = GlobalKey<_HomeState>();
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: changes ?? controller,
+    listenable: widget.changes ?? widget.controller,
     builder: (context, _) => MaterialApp(
       title: 'Grindset',
       debugShowCheckedModeBanner: false,
       theme: grindsetTheme(Brightness.light),
       darkTheme: grindsetTheme(Brightness.dark),
-      themeMode: themeMode ?? controller.themeMode,
+      themeMode: widget.themeMode ?? widget.controller.themeMode,
+      // The Windows block covers every route, open dialogs included, while
+      // the pages stay mounted underneath.
+      builder: (context, navigator) => Stack(
+        fit: StackFit.expand,
+        children: [
+          navigator!,
+          if (widget.controller.tracker.isWindows &&
+              widget.controller.blockedSource != null)
+            Theme(
+              data: grindsetTheme(Brightness.dark),
+              child: HeroControllerScope.none(
+                child: Navigator(
+                  onGenerateRoute: (_) => PageRouteBuilder<void>(
+                    pageBuilder: (context, _, _) => ListenableBuilder(
+                      listenable: widget.changes ?? widget.controller,
+                      builder: (context, _) {
+                        final source = widget.controller.blockedSource;
+                        return Scaffold(
+                          body: source == null
+                              ? const SizedBox.shrink()
+                              : _home.currentState?._blocked(context, source) ??
+                                    const SizedBox.shrink(),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
       home: _Home(
-        controller: controller,
-        cloud: cloud,
-        startupWarning: startupWarning,
-        enableStartup: enableStartup,
-        exportData: exportData,
-        resetDevice: resetDevice,
-        changes: changes,
-        openLink: openLink,
+        key: _home,
+        controller: widget.controller,
+        cloud: widget.cloud,
+        startupWarning: widget.startupWarning,
+        enableStartup: widget.enableStartup,
+        exportData: widget.exportData,
+        resetDevice: widget.resetDevice,
+        changes: widget.changes,
+        openLink: widget.openLink,
       ),
     ),
   );
@@ -94,6 +133,7 @@ class GrindsetApp extends StatelessWidget {
 
 class _Home extends StatefulWidget {
   const _Home({
+    super.key,
     required this.controller,
     this.cloud,
     this.startupWarning,
@@ -213,14 +253,15 @@ class _HomeState extends State<_Home> {
   }
 
   /// Asks an AI for a few minutes in the blocked [source].
-  Future<void> _askForPass(String source, {ThemeData? theme}) async {
+  /// With [from], the dialog opens on the navigator above the block screen.
+  Future<void> _askForPass(String source, {BuildContext? from}) async {
     final name = displayName(c, source);
     var dialogOpen = true;
     final route = DialogRoute<String>(
-      context: context,
+      context: from ?? context,
       barrierDismissible: false,
       builder: (_) => Theme(
-        data: theme ?? Theme.of(context),
+        data: Theme.of(from ?? context),
         child: UnlockPauseDialog(
           what: 'open $name',
           // The AI is the check here; no wait on top of it.
@@ -259,7 +300,10 @@ class _HomeState extends State<_Home> {
     if (c.tracker.isWindows) c.addListener(closeWhenUnblocked);
     final String? reason;
     try {
-      reason = await Navigator.of(context, rootNavigator: true).push(route);
+      reason = await Navigator.of(
+        from ?? context,
+        rootNavigator: true,
+      ).push(route);
     } finally {
       dialogOpen = false;
       if (c.tracker.isWindows) {
@@ -684,42 +728,27 @@ class _HomeState extends State<_Home> {
           signedIn: widget.cloud?.client.auth.currentUser != null,
           onDone: () => _run(c.finishOnboarding),
         );
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Offstage(offstage: showingWindowsBlock, child: onboarding),
-            if (showingWindowsBlock)
-              Theme(
-                data: grindsetTheme(Brightness.dark),
-                child: Builder(
-                  builder: (context) => Scaffold(body: _blocked(context)),
-                ),
-              ),
-          ],
-        );
-      }
-      if (showingWindowsBlock) {
-        return Theme(
-          data: grindsetTheme(Brightness.dark),
-          child: Builder(
-            builder: (context) => Scaffold(body: _blocked(context)),
-          ),
-        );
+        return Offstage(offstage: showingWindowsBlock, child: onboarding);
       }
       final desktop = _desktopLayout;
       final workspace = _page == 0 ? _focusHome() : _secondaryPages(desktop);
-      if (!desktop) return workspace;
-      return Theme(
-        data: _page == 0 ? _focusTheme(context) : Theme.of(context),
-        child: DesktopShell(
-          selected: _page,
-          onSelected: (page) => setState(() => _page = page),
-          destinations: [
-            for (var i = 0; i < _pages.length; i++)
-              (label: _pages[i], icon: _icons[i]),
-          ],
-          attention: setupSteps(c).any((s) => s.broken) ? 4 : null,
-          child: workspace,
+      if (!desktop) {
+        return Offstage(offstage: showingWindowsBlock, child: workspace);
+      }
+      return Offstage(
+        offstage: showingWindowsBlock,
+        child: Theme(
+          data: _page == 0 ? _focusTheme(context) : Theme.of(context),
+          child: DesktopShell(
+            selected: _page,
+            onSelected: (page) => setState(() => _page = page),
+            destinations: [
+              for (var i = 0; i < _pages.length; i++)
+                (label: _pages[i], icon: _icons[i]),
+            ],
+            attention: setupSteps(c).any((s) => s.broken) ? 4 : null,
+            child: workspace,
+          ),
         ),
       );
     },
@@ -823,7 +852,7 @@ class _HomeState extends State<_Home> {
                 ],
               ),
               if (c.blockedSource != null)
-                Positioned.fill(child: _blocked(context)),
+                Positioned.fill(child: _blocked(context, c.blockedSource!)),
             ],
           ),
         ),
@@ -887,7 +916,9 @@ class _HomeState extends State<_Home> {
                   children: [
                     _focus(context),
                     if (c.blockedSource != null)
-                      Positioned.fill(child: _blocked(context)),
+                      Positioned.fill(
+                        child: _blocked(context, c.blockedSource!),
+                      ),
                   ],
                 ),
               ),
@@ -1430,17 +1461,15 @@ class _HomeState extends State<_Home> {
     ),
   );
 
-  Widget _blocked(BuildContext context) {
-    final source = c.blockedSource!;
-    return BlockScreen(
-      controller: c,
-      source: source,
-      onBack: c.dismissBlock,
-      onNeedTime: c.canAskForPass(source)
-          ? () => _askForPass(source, theme: Theme.of(context))
-          : null,
-    );
-  }
+  /// The block screen, shown above every route from [context].
+  Widget _blocked(BuildContext context, String source) => BlockScreen(
+    controller: c,
+    source: source,
+    onBack: c.dismissBlock,
+    onNeedTime: c.canAskForPass(source)
+        ? () => _askForPass(source, from: context)
+        : null,
+  );
 
   Widget _empty(String title, String message) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 46),

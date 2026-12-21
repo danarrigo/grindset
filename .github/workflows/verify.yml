@@ -465,7 +465,9 @@ jobs:
           set -euo pipefail
           site_dir="$RUNNER_TEMP/site"
           trap 'rm -rf "$site_dir"' EXIT
-          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$RELEASES_TOKEN" | base64 | tr -d '\n')"
+          auth_value="$(printf 'x-access-token:%s' "$RELEASES_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth_value"
+          auth_header="AUTHORIZATION: basic $auth_value"
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0='http.https://github.com/.extraheader'
           export GIT_CONFIG_VALUE_0="$auth_header"
@@ -488,7 +490,8 @@ jobs:
 
   cleanup-drafts:
     needs: [release-plan, signed-android, windows-release, android-dispatch, publish]
-    if: always() && (github.event_name == 'workflow_dispatch' || (needs.release-plan.outputs.release == 'true' && needs.publish.result == 'success'))
+    # A manual run that publishes nothing keeps its drafts to download.
+    if: always() && needs.release-plan.outputs.release == 'true' && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

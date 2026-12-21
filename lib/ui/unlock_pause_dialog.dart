@@ -78,7 +78,8 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _left > 0) {
       setState(_start);
-    } else if (state == AppLifecycleState.hidden ||
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused) {
       _timer?.cancel();
     }

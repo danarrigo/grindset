@@ -181,10 +181,18 @@ test("workflows and web-ext lockfile enforce release hardening invariants", () =
   assert.match(verify, /trap 'rm -rf "\$site_dir"' EXIT/);
   assert.match(verify, /-name '\*\.test\.js' -o -name 'package\.json'/);
   assert.match(verify, /cleanup-drafts:/);
+  // Drafts go only after a release is published; a manual run keeps its builds.
   assert.match(
     verify,
-    /if: always\(\) && \(github\.event_name == 'workflow_dispatch' \|\| \(needs\.release-plan\.outputs\.release == 'true' && needs\.publish\.result == 'success'\)\)/,
+    /cleanup-drafts:[\s\S]*?if: always\(\) && needs\.release-plan\.outputs\.release == 'true' && needs\.publish\.result == 'success'\r?\n/,
   );
+  assert.doesNotMatch(
+    verify.slice(verify.indexOf("cleanup-drafts:")).split("\n").find(line => line.includes("if:")),
+    /workflow_dispatch/,
+  );
+  // The derived Basic credential is masked before it can reach any log.
+  const maskAt = verify.indexOf('echo "::add-mask::$auth_value"');
+  assert.ok(maskAt > 0 && maskAt < verify.indexOf('export GIT_CONFIG_VALUE_0="$auth_header"'));
   assert.match(verify, /gh release download "ci-\$GITHUB_RUN_ID-signed"/);
   assert.match(verify, /gh release download "ci-\$GITHUB_RUN_ID-windows"/);
   assert.match(verify, /gh release delete "ci-\$GITHUB_RUN_ID-\$part"/);

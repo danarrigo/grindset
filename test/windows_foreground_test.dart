@@ -16,6 +16,49 @@ void main() {
     },
   );
 
+  test('a Store app checks sound and media on the hosted app\'s own pid', () async {
+    final app = NativeTracker.windowsForeground(
+      'applicationframehost.exe',
+      1200,
+      hostedName: 'spotify.exe',
+      hostedProcessId: 3400,
+    );
+    expect(app?.processId, 1200);
+    expect(app?.mediaProcessId, 3400);
+    expect(
+      NativeTracker.windowsForeground('code.exe', 42)?.mediaProcessId,
+      0,
+    );
+    expect(
+      NativeTracker.windowsForeground(
+        'applicationframehost.exe',
+        1200,
+        hostedProcessId: 3400,
+      )?.mediaProcessId,
+      0,
+      reason: 'an unreadable hosted app is not used',
+    );
+
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final sent = <Map<Object?, Object?>>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(NativeTracker.windowsChannel, (call) async {
+          sent.add(call.arguments as Map<Object?, Object?>);
+          return <String, Object>{'current': true};
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.windowsChannel, null),
+    );
+    final tracker = NativeTracker();
+    await tracker.windowsActivity(1200, mediaProcessId: 3400);
+    await tracker.windowsActivity(42);
+    expect(sent[0]['pid'], 1200);
+    expect(sent[0]['mediaPid'], 3400);
+    expect(sent[1]['pid'], 42);
+    expect(sent[1]['mediaPid'], 42);
+  });
+
   test('a frame host without a readable hosted app stays the frame host', () {
     final app = NativeTracker.windowsForeground(
       'applicationframehost.exe',
