@@ -56,6 +56,21 @@ Map<String, dynamic>? _decode(String? value) =>
 String? _encode(Map<String, dynamic>? value) =>
     value == null ? null : jsonEncode(value);
 
+bool _sameJson(Object? a, Object? b) {
+  if (a is Map && b is Map) {
+    return a.length == b.length &&
+        a.keys.every((key) => b.containsKey(key) && _sameJson(a[key], b[key]));
+  }
+  if (a is List && b is List) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameJson(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return a == b;
+}
+
 /// Durable compare-and-set state, separate from append/extend-only usage sync.
 /// Confirmed policy wins conflicts; losing edits remain available for review.
 class SharedState {
@@ -309,6 +324,13 @@ class SharedState {
         )
         .getSingleOrNull();
     final same = pending?.read<String>('mutation_id') == change.mutationId;
+    // Another device confirmed the very change we made, e.g. both ended the
+    // same long pause: nothing of ours was lost.
+    final lostFocus =
+        same &&
+        !applied &&
+        change.kind == 'focus' &&
+        !_sameJson(change.value, record['value']);
     if (same) {
       if (!applied &&
           !change.bootstrap &&
@@ -324,7 +346,7 @@ class SharedState {
           ],
         );
       }
-      if (!applied && change.kind == 'focus') {
+      if (lostFocus) {
         await store.saveSetting(
           'shared_notice',
           'Focus changed on another device. The confirmed shared session is now shown; elapsed local focus is kept in history.',
@@ -341,10 +363,7 @@ class SharedState {
         [record['revision'], change.kind, change.id, change.baseRevision],
       );
     }
-    await _receive(
-      record,
-      trimUnconfirmedFocus: same && !applied && change.kind == 'focus',
-    );
+    await _receive(record, trimUnconfirmedFocus: lostFocus);
   });
 
   Future<void> receive(Map<String, dynamic> record) =>

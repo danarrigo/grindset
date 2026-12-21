@@ -36,6 +36,9 @@ class _CloudServer {
   final unlockRequests = <Map<String, dynamic>>[];
   final downloadedSince = <String>[];
   bool failUploads = false;
+  bool failPasses = false;
+  final refusedPasses = <String>{};
+  int passUploads = 0;
   // Applies the server's focus/active rules against the real clock.
   bool focusRules = false;
   bool failStudyDeletes = false;
@@ -168,9 +171,23 @@ class _CloudServer {
       } else if (path == '/rest/v1/ai_passes' && request.method == 'POST') {
         // ON CONFLICT DO NOTHING, as the app asks for.
         expect(request.headers.value('prefer'), contains('ignore-duplicates'));
-        for (final row in jsonDecode(body) as List) {
-          if (!passes.any((p) => p['id'] == (row as Map)['id'])) {
-            passes.add(Map<String, dynamic>.from(row as Map));
+        final batch = jsonDecode(body) as List;
+        passUploads++;
+        if (failPasses) {
+          request.response.statusCode = 503;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        } else if (batch.any((row) => refusedPasses.contains(row['id']))) {
+          // Like require_pass_grant: one refused pass fails the whole insert.
+          request.response.statusCode = 403;
+          response = {
+            'code': '42501',
+            'message': 'No AI check allowed this pass',
+          };
+        } else {
+          for (final row in batch) {
+            if (!passes.any((p) => p['id'] == (row as Map)['id'])) {
+              passes.add(Map<String, dynamic>.from(row as Map));
+            }
           }
         }
       } else if (path == '/rest/v1/ai_passes') {
@@ -818,6 +835,71 @@ void main() {
     // The already-sent request may have reached the server. Local reset is not
     // an assertion that cloud history was deleted.
     expect(server.uploaded.single['id'], 'pending-before-reset');
+  });
+
+  AiPass pass(String id) => AiPass(
+    id: id,
+    deviceId: 'desktop',
+    source: 'web:example.test',
+    start: since.add(const Duration(hours: 9)),
+    end: since.add(const Duration(hours: 9, minutes: 5)),
+  );
+
+  test(
+    'a pass the server refuses stays on this device and sync carries on',
+    () async {
+      await store.putAiPasses([
+        pass('refused'),
+        pass('allowed'),
+      ], pending: true);
+      await store.putUsage(interval('after-passes'));
+      server.refusedPasses.add('refused');
+      await sync.synchronize(
+        deviceId: 'desktop',
+        platform: 'Windows',
+        since: since,
+      );
+      expect(sync.lastError, isNull);
+      expect(server.passes.map((p) => p['id']), ['allowed']);
+      expect(await store.aiPasses(pendingOnly: true), isEmpty);
+      expect(
+        (await store.aiPasses()).map((p) => p.id),
+        containsAll(['refused', 'allowed']),
+      );
+      expect(server.uploaded.map((row) => row['id']), ['after-passes']);
+      expect(await store.usage(pendingOnly: true), isEmpty);
+      // The next sync does not send the refused pass again.
+      final sent = server.passUploads;
+      await sync.synchronize(
+        deviceId: 'desktop',
+        platform: 'Windows',
+        since: since,
+      );
+      expect(server.passUploads, sent);
+      expect(sync.lastError, isNull);
+    },
+  );
+
+  test('a pass upload that fails for another reason fails the sync', () async {
+    await store.putAiPasses([pass('offline')], pending: true);
+    await store.putUsage(interval('after-passes'));
+    server.failPasses = true;
+    await expectLater(
+      sync.synchronize(deviceId: 'desktop', platform: 'Windows', since: since),
+      throwsA(isA<PostgrestException>()),
+    );
+    expect(sync.lastError, contains('Network unavailable'));
+    expect((await store.aiPasses(pendingOnly: true)).single.id, 'offline');
+    expect(server.uploaded, isEmpty);
+    expect((await store.usage(pendingOnly: true)).single.id, 'after-passes');
+    server.failPasses = false;
+    await sync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    expect(server.passes.single['id'], 'offline');
+    expect(await store.aiPasses(pendingOnly: true), isEmpty);
   });
 
   test(

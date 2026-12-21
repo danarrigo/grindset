@@ -55,6 +55,35 @@ set role authenticated;
 insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
   values(auth.uid(),'music','phone','web:music.youtube.com',now(),now()+interval '60 minutes');
 reset role;
+-- A pass stored before checks were needed has no check linked to it. A retried
+-- upload of it does nothing and uses no check.
+alter table public.ai_passes disable trigger ai_passes_require_grant;
+insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+  values('11111111-1111-4111-8111-111111111111','stored','phone','web:example.com',now(),now()+interval '5 minutes');
+alter table public.ai_passes enable trigger ai_passes_require_grant;
+set role authenticated;
+insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+  values(auth.uid(),'stored','phone','web:example.com',now(),now()+interval '5 minutes')
+  on conflict(user_id,id) do nothing;
+reset role;
+insert into public.unlock_checks(user_id,checked_at,allowed,pass_minutes)
+  values('11111111-1111-4111-8111-111111111111',now()-interval '4 minutes',true,10);
+set role authenticated;
+insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+  values(auth.uid(),'stored','phone','web:example.com',now(),now()+interval '5 minutes')
+  on conflict(user_id,id) do nothing;
+reset role;
+do $$ begin
+  if has_function_privilege('authenticated','public.require_pass_grant()','EXECUTE')
+     or has_function_privilege('anon','public.require_pass_grant()','EXECUTE') then
+    raise exception 'Clients can run the AI pass trigger function';
+  end if;
+  if (select count(*) from public.ai_passes where id = 'stored') <> 1
+     or (select pass_id from public.unlock_checks where pass_minutes = 10) is not null
+     or exists(select 1 from public.unlock_checks where pass_id = 'stored') then
+    raise exception 'A retried upload of a stored pass used an AI check';
+  end if;
+end $$;
 do $$ begin
   if (select pass_id from public.unlock_checks where pass_minutes = 60) <> 'music'
      or (select pass_id from public.unlock_checks where pass_minutes = 5) <> 'p1'

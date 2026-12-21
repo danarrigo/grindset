@@ -523,4 +523,144 @@ void main() {
       expect(controller.rules.single.dailyMinutes, 15);
     },
   );
+
+  testWidgets(
+    'a saved offline edit waits until there is earned time in strict mode',
+    (tester) async {
+      tzdata.initializeTimeZones();
+      final network = MockClient((request) async {
+        if (request.url.path.endsWith('/token')) {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fixture-access',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'fixture-refresh',
+              'user': {
+                'id': '11111111-1111-4111-8111-111111111111',
+                'aud': 'authenticated',
+                'email': 'fixture@example.test',
+                'created_at': '2026-11-14T00:00:00Z',
+                'app_metadata': <String, Object>{},
+                'user_metadata': <String, Object>{},
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+      late final SupabaseClient client;
+      await tester.runAsync(() async {
+        client = SupabaseClient(
+          'https://fixture.supabase.co',
+          'public-test-key',
+          httpClient: network,
+          authOptions: AuthClientOptions(
+            autoRefreshToken: false,
+            pkceAsyncStorage: _PkceStorage(),
+          ),
+        );
+        await client.auth.signInWithPassword(
+          email: 'fixture@example.test',
+          password: 'fixture-password',
+        );
+      });
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      await store.saveSetting(
+        'cloud_owner',
+        '11111111-1111-4111-8111-111111111111',
+      );
+      final controller = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      final shared = SharedState(store, clock: () => now);
+      await shared.queue('rule', 'games', {
+        'id': 'games',
+        'name': 'Games',
+        'sources': ['web:game.test'],
+        'daily_minutes': 90,
+        'schedules': [],
+      });
+      final pending = (await shared.pending()).single;
+      await shared.accept(
+        pending,
+        applied: false,
+        record: {
+          'kind': 'rule',
+          'id': 'games',
+          'revision': 2,
+          'value': {
+            'id': 'games',
+            'name': 'Games',
+            'sources': ['web:game.test'],
+            'daily_minutes': 15,
+            'schedules': [],
+          },
+        },
+      );
+      await controller.reloadSharedState();
+      await controller.setStrictMode(true);
+      expect(controller.strictLock, isNull);
+      expect(controller.earnedLock, 'while no earned time is left');
+      final cloud = CloudSync(client: client, store: store);
+      cloud.conflicts = await shared.conflicts();
+      addTearDown(() async {
+        await cloud.close();
+        controller.dispose();
+        await tester.runAsync(client.dispose);
+        await store.close();
+        network.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CloudPanel(
+                controller: controller,
+                cloud: cloud,
+                onChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use saved edit'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Strict mode: you can\'t apply an offline edit while no earned time is left.',
+        ),
+        findsOneWidget,
+      );
+      expect(cloud.conflicts, hasLength(1));
+      expect(controller.rules.single.dailyMinutes, 15);
+
+      controller.history = [
+        FocusSession(
+          id: 'earlier',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 9),
+        ),
+      ];
+      expect(controller.earnedLock, isNull);
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use saved edit'));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Strict mode'), findsNothing);
+      expect(cloud.conflicts, isEmpty);
+      expect(controller.rules.single.dailyMinutes, 90);
+    },
+  );
 }
