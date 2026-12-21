@@ -4,6 +4,7 @@ import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
+import 'package:grindset/data/shared_state.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -116,7 +117,7 @@ void main() {
   );
 
   test(
-    'a profile recomputes earned-time gating like saving the rule would',
+    'a profile changes what blocks during focus, not what needs earned time',
     () async {
       await c.saveRule(
         ActivityRule(
@@ -143,21 +144,100 @@ void main() {
       );
       await c.applyFocusProfile('track');
       expect(rule('track').focusBlock, isTrue);
-      expect(rule('track').gatesEarnedTime, isTrue);
+      expect(rule('track').gatesEarnedTime, isFalse);
       expect(rule('games').focusBlock, isFalse);
-      expect(rule('games').gatesEarnedTime, isFalse);
+      expect(rule('games').gatesEarnedTime, isTrue);
       expect(rule('social').gatesEarnedTime, isTrue);
       expect(rule('video').gatesEarnedTime, isTrue);
-
-      final saved = [
-        for (final r in c.rules)
-          ActivityRule.fromJson({...r.toJson()}..remove('earned_block')),
-      ];
-      for (final r in saved) {
-        expect(rule(r.id).gatesEarnedTime, r.gatesEarnedTime, reason: r.id);
-      }
     },
   );
+
+  Future<void> play(AppController on, int minutes) async {
+    await on.store.putUsage(
+      UsageInterval(
+        id: 'played',
+        deviceId: 'phone',
+        source: 'web:game.test',
+        start: at.subtract(const Duration(hours: 2)),
+        end: at.subtract(const Duration(hours: 2)).add(
+          Duration(minutes: minutes),
+        ),
+      ),
+    );
+    await on.reloadUsage();
+  }
+
+  final focused = FocusSession(
+    id: 'earlier',
+    phase: SessionPhase.focus,
+    start: at.subtract(const Duration(minutes: 100)),
+    end: at,
+  );
+
+  test('after a profile on one device, both still show the same earned time', () async {
+    final otherStore = LocalStore.memory();
+    final other = AppController(
+      store: otherStore,
+      tracker: NativeTracker(),
+      clock: () => at,
+    );
+    addTearDown(() async {
+      other.dispose();
+      await otherStore.close();
+    });
+    await other.initialize(poll: false);
+    await c.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    final here = SharedState(store);
+    final there = SharedState(otherStore);
+    var revision = 0;
+    for (final change in await here.pending()) {
+      final record = {
+        'kind': change.kind,
+        'id': change.id,
+        'revision': ++revision,
+        'value': change.value,
+      };
+      await here.accept(change, applied: true, record: record);
+      await there.receive(record);
+    }
+    await other.reloadSharedState();
+    for (final device in [c, other]) {
+      await play(device, 12);
+      device.history = [focused];
+      expect(device.earnedLeft, 8);
+    }
+
+    await c.saveFocusProfile(
+      FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),
+    );
+    await c.applyFocusProfile('work');
+    expect(c.earnedLeft, 8);
+    expect(other.earnedLeft, 8);
+  });
+
+  test('an app a profile leaves out opens during focus, on earned minutes', () async {
+    await c.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await c.saveFocusProfile(
+      FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),
+    );
+    await c.applyFocusProfile('work');
+    c.history = [focused];
+    await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    expect(
+      c.restrictionForSource('windows:discord.exe'),
+      'Focus session in progress',
+    );
+    expect(c.earnedLeft, 20);
+    expect(c.restrictionForSource('web:game.test'), isNull);
+
+    await play(c, 20);
+    expect(c.earnedLeft, 0);
+    expect(c.restrictionForSource('web:game.test'), AppController.noEarnedTime);
+  });
 
   test('deleting an applied profile does not unblock its activities', () async {
     await c.saveFocusProfile(
@@ -246,4 +326,84 @@ void main() {
       );
     },
   );
+
+  group('earned time left over from up to 1.11.0', () {
+    late LocalStore old;
+    setUp(() => old = LocalStore.memory());
+    tearDown(() => old.close());
+
+    ActivityRule games({bool focus = false, bool? earned}) => ActivityRule(
+      id: 'games',
+      name: 'Games',
+      sources: ['web:game.test'],
+      focusBlock: focus,
+      earnedBlock: earned,
+    );
+
+    /// The rule as the account has it, then as this device had it.
+    Future<void> left(Map<String, Object?> account, ActivityRule here) async {
+      await SharedState(old).receive({
+        'kind': 'rule',
+        'id': 'games',
+        'revision': 1,
+        'value': {
+          ...games().toJson()..remove('focus_block'),
+          ...account,
+        },
+      });
+      await old.saveRules([here]);
+      await old.saveSetting('focus_flags', '{"games":${here.focusBlock}}');
+    }
+
+    Future<ActivityRule> start() async {
+      final updated = AppController(
+        store: old,
+        tracker: NativeTracker(),
+        clock: () => at,
+      );
+      addTearDown(updated.dispose);
+      await updated.initialize(poll: false);
+      return updated.rules.single;
+    }
+
+    test('what a profile changed goes back to what the account has', () async {
+      await left({'earned_block': true}, games(earned: false));
+      await old.saveSetting('active_focus_profile', 'work');
+      final rule = await start();
+      expect(rule.focusBlock, isFalse);
+      expect(rule.gatesEarnedTime, isTrue);
+    });
+
+    test('a rule that only tracks does again after a profile added it', () async {
+      await left({'earned_block': false}, games(focus: true, earned: true));
+      await old.saveSetting('active_focus_profile', 'work');
+      final rule = await start();
+      expect(rule.focusBlock, isTrue);
+      expect(rule.gatesEarnedTime, isFalse);
+    });
+
+    test('a pending edit counts before what the account has', () async {
+      await left({'earned_block': true}, games(earned: false));
+      await old.saveSetting('active_focus_profile', 'work');
+      await SharedState(old).queue(
+        'rule',
+        'games',
+        SharedState.sharedRule(games(earned: false)),
+      );
+      expect((await start()).gatesEarnedTime, isFalse);
+    });
+
+    test('where the account does not say, a profile is not the answer', () async {
+      await left({}, games());
+      await old.saveSetting('active_focus_profile', '');
+      expect((await start()).gatesEarnedTime, isTrue);
+    });
+
+    test('a rule that only tracks still does, whatever profile comes later', () async {
+      await left({}, games());
+      expect((await start()).gatesEarnedTime, isFalse);
+      await old.saveSetting('active_focus_profile', 'work');
+      expect((await start()).gatesEarnedTime, isFalse);
+    });
+  });
 }

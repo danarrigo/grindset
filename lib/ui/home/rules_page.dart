@@ -144,10 +144,10 @@ extension _RulesPage on _HomeState {
       for (final window in rule.schedules.take(2))
         'Blocked ${scheduleSummary(context, window)}',
       if (rule.schedules.length > 2) '+${rule.schedules.length - 2} more times',
-      if (!rule.focusBlock &&
-          rule.schedules.isEmpty &&
-          rule.dailyMinutes == null)
-        'Tracked only, never blocked',
+      if (!rule.blocks)
+        c.earnedTimeEnabled && rule.gatesEarnedTime
+            ? 'Opens only on earned time'
+            : 'Tracked only, never blocked',
     ].join(' · ');
     return InkWell(
       onTap: () => _editRule(rule: rule),

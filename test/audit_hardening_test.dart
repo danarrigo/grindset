@@ -232,7 +232,7 @@ void main() {
     await store.close();
   });
 
-  test('focus profiles recompute earned-time gating from the new focus state', () async {
+  test('an app a focus profile leaves out still needs earned time', () async {
     final store = LocalStore.memory();
     final now = DateTime.utc(2026, 12, 18, 10);
     final c = AppController(store: store, tracker: NativeTracker(), clock: () => now);
@@ -260,8 +260,8 @@ void main() {
     await c.applyFocusProfile('light');
     final games = c.rules.firstWhere((r) => r.id == 'games');
     expect(games.focusBlock, isFalse);
-    expect(games.gatesEarnedTime, isFalse);
-    expect(c.restrictionForSource('web:game.test'), isNull);
+    expect(games.gatesEarnedTime, isTrue);
+    expect(c.restrictionForSource('web:game.test'), AppController.noEarnedTime);
     final other = c.rules.firstWhere((r) => r.id == 'other');
     expect(other.gatesEarnedTime, isTrue);
     expect(c.restrictionForSource('web:other.test'), AppController.noEarnedTime);
