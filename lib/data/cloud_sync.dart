@@ -402,19 +402,38 @@ class CloudSync extends ChangeNotifier {
     for (var start = 0; start < pending.length; start += 100) {
       _checkActive(owner);
       final batch = pending.skip(start).take(100).toList();
-      // A pass never changes, so a retried upload keeps the stored one.
-      await client
-          .from('ai_passes')
-          .upsert(
-            batch.map((p) => {...p.toJson(), 'user_id': owner}).toList(),
-            onConflict: 'user_id,id',
-            ignoreDuplicates: true,
-          )
-          .timeout(_requestTimeout);
+      try {
+        await _upsertPasses(owner, batch);
+      } on PostgrestException catch (error) {
+        if (error.code != '42501') rethrow;
+        // One refused pass fails the batch; the server keeps none of it.
+        for (final pass in batch) {
+          _checkActive(owner);
+          try {
+            await _upsertPasses(owner, [pass]);
+          } on PostgrestException catch (error) {
+            if (error.code != '42501') rethrow;
+          }
+          _checkActive(owner);
+          // A refused pass stays on this device and is not retried.
+          await store.putAiPasses([pass], pending: false);
+        }
+        continue;
+      }
       _checkActive(owner);
       await store.putAiPasses(batch, pending: false);
     }
   }
+
+  // A pass never changes, so a retried upload keeps the stored one.
+  Future<void> _upsertPasses(String owner, List<AiPass> passes) => client
+      .from('ai_passes')
+      .upsert(
+        passes.map((p) => {...p.toJson(), 'user_id': owner}).toList(),
+        onConflict: 'user_id,id',
+        ignoreDuplicates: true,
+      )
+      .timeout(_requestTimeout);
 
   Future<void> _downloadPasses(String owner, DateTime since) async {
     for (var offset = 0; ; offset += 500) {
