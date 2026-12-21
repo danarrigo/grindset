@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.10.1",
-  "notes": "Sync no longer gets stuck on an AI pass the server refuses, strict mode keeps saved offline edits locked while no earned time is left, and devices that end the same paused session no longer show a false notice."
+  "version": "1.11.0",
+  "notes": "Strict mode closes two ways around earned time, a removed device signs out on its next sync, the Windows block covers open dialogs, and split screen on Android is blocked. Update Grindset on all your devices together."
 }
