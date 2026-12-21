@@ -77,12 +77,12 @@ export function SiteFooter() {
             <Link href="/privacy/" className="text-muted no-underline transition-colors duration-150 hover:text-ink">
               Privacy policy
             </Link>
-            <Link href="/reset-password/" className="text-muted no-underline transition-colors duration-150 hover:text-ink">
+            <a href="/reset-password/" className="text-muted no-underline transition-colors duration-150 hover:text-ink">
               Reset password
-            </Link>
-            <Link href="/delete-account/" className="text-muted no-underline transition-colors duration-150 hover:text-ink">
+            </a>
+            <a href="/delete-account/" className="text-muted no-underline transition-colors duration-150 hover:text-ink">
               Delete your account
-            </Link>
+            </a>
             <a
               href="https://github.com/danarrigo/grindset-releases/releases"
               className="text-muted no-underline transition-colors duration-150 hover:text-ink"
