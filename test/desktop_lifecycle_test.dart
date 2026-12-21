@@ -59,11 +59,14 @@ class _Tray implements TrayManager {
   @override
   void addListener(TrayListener listener) {}
 
-  @override
-  void removeListener(TrayListener listener) {}
+  int removed = 0;
+  int destroyed = 0;
 
   @override
-  Future<void> destroy() async {}
+  void removeListener(TrayListener listener) => removed++;
+
+  @override
+  Future<void> destroy() async => destroyed++;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -103,6 +106,24 @@ void main() {
   }
 
   const app = ForegroundApp('windows:discord.exe', 'Discord', processId: 42);
+
+  test('quitting cleans up the tray even when the block cannot be dismissed', () async {
+    messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, (
+      call,
+    ) async {
+      if (call.method == 'presentRestriction') return 'shown';
+      throw PlatformException(code: 'GONE');
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, null),
+    );
+    final tray = _Tray();
+    final lifecycle = DesktopLifecycle(quit: () async {}, tray: tray);
+    expect(await lifecycle.showRestriction(app), isTrue);
+    await expectLater(lifecycle.dispose(), throwsA(isA<PlatformException>()));
+    expect(tray.removed, 1);
+    expect(tray.destroyed, 1);
+  });
   for (final focused in [true, false]) {
     test(
       'restriction activation ${focused ? 'verifies foreground' : 'reports Windows refusal'}',
