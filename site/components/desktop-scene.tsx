@@ -419,7 +419,7 @@ function AppWindow({
                   <span className="font-semibold text-ink">Social media</span>
                   <span className="shrink-0 font-semibold tabular-nums text-go">18 min left</span>
                 </div>
-                <p className="text-[calc(var(--u)*3.2)] text-muted">17 services · 30 min a day</p>
+                <p className="text-[calc(var(--u)*3.2)] text-muted">21 services · 30 min a day</p>
                 <div className="mt-[calc(var(--u)*2)] h-[calc(var(--u)*1.4)] bg-well">
                   <div className="h-full w-full origin-left bg-go" style={{ transform: "scaleX(0.4)" }} />
                 </div>
