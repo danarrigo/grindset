@@ -17,6 +17,7 @@ class WeeklyInsightsPanel extends StatefulWidget {
     required this.controller,
     this.deviceId,
     this.allDevices = false,
+    this.otherDevices = false,
     this.deviceName = 'this device',
   });
   final AppController controller;
@@ -24,6 +25,9 @@ class WeeklyInsightsPanel extends StatefulWidget {
   /// The device to show; this device when null, unless [allDevices].
   final String? deviceId;
   final bool allDevices;
+
+  /// Whether the account has devices besides this one.
+  final bool otherDevices;
 
   /// Lowercase, as in "Today on all devices".
   final String deviceName;
@@ -214,7 +218,9 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
               ),
               _stat('Days with observations', '${report.recordedDays} of 7'),
               _stat(
-                widget.allDevices ? 'Focused' : 'Focused on all devices',
+                widget.otherDevices && !widget.allDevices
+                    ? 'Focused on all devices'
+                    : 'Focused',
                 _usageLabel(report.focused),
               ),
             ],

@@ -1973,6 +1973,54 @@ void main() {
     expect(find.textContaining('WhatsApp'), findsNothing);
   });
 
+  // Source: review fix 2. "Focused on all devices" only where one of several
+  // devices is picked; otherwise the figure is labelled Focused.
+  testWidgets('Weekly insights says focus spans all devices only when one of '
+      'several is picked', (tester) async {
+    final (controller, store) = await open();
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 1);
+    await tester.tap(find.text('Weekly insights'));
+    await tester.pumpAndSettle();
+    expect(find.text('This week on this device'), findsOneWidget);
+    expect(find.text('Focused'), findsOneWidget);
+    expect(find.text('Focused on all devices'), findsNothing);
+
+    late SupabaseClient client;
+    await tester.runAsync(() async {
+      client = SupabaseClient(
+        'https://fixture.supabase.co',
+        'public-test-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+    });
+    final cloud = CloudSync(client: client, store: store)
+      ..devices = [
+        {'id': controller.deviceId, 'label': 'Windows device'},
+        {'id': 'phone', 'label': 'Android device'},
+      ];
+    addTearDown(() async {
+      await cloud.close();
+      await tester.runAsync(client.dispose);
+    });
+    await tester.pumpWidget(GrindsetApp(controller: controller, cloud: cloud));
+    await tester.pumpAndSettle();
+    expect(find.text('This week on all devices'), findsOneWidget);
+    expect(find.text('Focused'), findsOneWidget);
+    expect(find.text('Focused on all devices'), findsNothing);
+    for (final key in [
+      'activity-device-phone',
+      'activity-device-${controller.deviceId}',
+    ]) {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      expect(find.text('Focused on all devices'), findsOneWidget);
+      expect(find.text('Focused'), findsNothing);
+    }
+  });
+
   testWidgets('turning Lock hours off and on again keeps the saved times', (
     tester,
   ) async {

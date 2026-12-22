@@ -74,6 +74,7 @@ extension _ActivityPage on _HomeState {
             controller: c,
             deviceId: device,
             allDevices: device == null,
+            otherDevices: remote.isNotEmpty,
             deviceName: deviceName,
           ),
         ],

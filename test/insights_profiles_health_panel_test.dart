@@ -497,7 +497,11 @@ void main() {
     ];
     await show(
       tester,
-      WeeklyInsightsPanel(controller: c, deviceName: 'this device'),
+      WeeklyInsightsPanel(
+        controller: c,
+        otherDevices: true,
+        deviceName: 'this device',
+      ),
     );
     expect(find.text('Focused on all devices'), findsOneWidget);
     expect(find.text('2 hr 30 min'), findsOneWidget);
@@ -509,11 +513,19 @@ void main() {
       WeeklyInsightsPanel(
         controller: c,
         allDevices: true,
+        otherDevices: true,
         deviceName: 'all devices',
       ),
     );
     expect(find.text('Focused'), findsOneWidget);
     expect(find.text('Focused on all devices'), findsNothing);
     expect(find.text('2 hr 30 min'), findsOneWidget);
+    // Without other devices, the figure is simply this device's.
+    await show(
+      tester,
+      WeeklyInsightsPanel(controller: c, deviceName: 'this device'),
+    );
+    expect(find.text('Focused'), findsOneWidget);
+    expect(find.text('Focused on all devices'), findsNothing);
   });
 }
