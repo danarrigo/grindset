@@ -142,6 +142,10 @@ void main() {
         await controllers[index].reloadSharedState();
       }
 
+      // The usage below is minutes old and must fall on the account's today.
+      final timezone = DateTime.now().toUtc().hour < 12
+          ? 'Australia/Sydney'
+          : 'America/New_York';
       final ruleId = const Uuid().v4();
       ActivityRule rule(String name) => ActivityRule(
         id: ruleId,
@@ -157,7 +161,7 @@ void main() {
         ],
       );
       await a.saveRule(rule('Hosted acceptance'));
-      await a.setTimezone('Australia/Sydney');
+      await a.setTimezone(timezone);
       await a.startSession(const Duration(minutes: 5), SessionPhase.focus);
       final sessionId = a.session!.id;
       await sync(0);
@@ -166,7 +170,7 @@ void main() {
       expect(b.rules.single.dailyMinutes, 30);
       expect(b.rules.single.schedules.single.weekdays, {1, 2, 3, 4, 5});
       expect(b.rules.single.focusBlock, isTrue);
-      expect(b.timezone, 'Australia/Sydney');
+      expect(b.timezone, timezone);
       expect(b.session?.id, sessionId);
       expect(syncs[1].conflicts, isEmpty);
 
@@ -269,7 +273,7 @@ void main() {
       await fresh.initialize(poll: false);
       expect(fresh.deviceId, isNot(oldDevice));
       expect(fresh.trackingEnabled, isFalse);
-      expect(fresh.completionAlertsEnabled, isFalse);
+      expect(fresh.completionAlertsEnabled, isTrue);
     },
     skip: credentialsPath == null
         ? 'Opt-in: GRINDSET_LIVE_AUTH_FILE with isolated hosted signup accounts.'

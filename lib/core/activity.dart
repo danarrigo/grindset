@@ -271,6 +271,10 @@ Duration combinedUsage(
   );
 }
 
+/// Whether the account day [instant] falls on is a Saturday or Sunday.
+bool isWeekend(DateTime instant, tz.Location location) =>
+    tz.TZDateTime.from(instant, location).weekday >= DateTime.saturday;
+
 class ScheduleWindow {
   ScheduleWindow({
     required Iterable<int> weekdays,
@@ -351,13 +355,16 @@ class ActivityRule {
     required Iterable<String> sources,
     this.focusBlock = true,
     this.dailyMinutes,
+    this.weekendMinutes,
     Iterable<ScheduleWindow> schedules = const [],
     this.earnedBlock,
   }) : sources = Set.unmodifiable(sources),
        schedules = List.unmodifiable(schedules) {
     if (name.trim().isEmpty ||
         this.sources.isEmpty ||
-        (dailyMinutes != null && dailyMinutes! <= 0)) {
+        (dailyMinutes != null && dailyMinutes! <= 0) ||
+        (weekendMinutes != null &&
+            (dailyMinutes == null || weekendMinutes! <= 0))) {
       throw ArgumentError(
         'An activity needs a name, sources, and positive limit.',
       );
@@ -368,6 +375,9 @@ class ActivityRule {
   final Set<String> sources;
   final bool focusBlock;
   final int? dailyMinutes;
+
+  /// The limit on Saturday and Sunday in place of [dailyMinutes], if any.
+  final int? weekendMinutes;
   final List<ScheduleWindow> schedules;
   final bool? earnedBlock;
 
@@ -377,12 +387,20 @@ class ActivityRule {
 
   bool get gatesEarnedTime => earnedBlock ?? blocks;
 
+  /// The daily limit of the account day [instant] falls on: [weekendMinutes]
+  /// on Saturday and Sunday when set, otherwise [dailyMinutes].
+  int? minutesOn(DateTime instant, tz.Location location) =>
+      isWeekend(instant, location)
+      ? weekendMinutes ?? dailyMinutes
+      : dailyMinutes;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
     'sources': sources.toList(),
     'focus_block': focusBlock,
     'daily_minutes': dailyMinutes,
+    if (weekendMinutes != null) 'weekend_minutes': weekendMinutes,
     'schedules': schedules.map((s) => s.toJson()).toList(),
     if (earnedBlock != null) 'earned_block': earnedBlock,
   };
@@ -392,6 +410,7 @@ class ActivityRule {
     sources: (json['sources'] as List).cast<String>(),
     focusBlock: json['focus_block'] as bool,
     dailyMinutes: json['daily_minutes'] as int?,
+    weekendMinutes: json['weekend_minutes'] as int?,
     schedules: (json['schedules'] as List).map(
       (s) => ScheduleWindow.fromJson(Map<String, dynamic>.from(s as Map)),
     ),
@@ -428,7 +447,7 @@ String? blockingReason({
   if (rule.schedules.any((s) => s.contains(now, location))) {
     return 'Scheduled restriction';
   }
-  if (rule.dailyMinutes != null) {
+  if (rule.minutesOn(now, location) case final minutes?) {
     final (start, end) = accountDay(now, location);
     final covered = usageOf(rule, intervals);
     final used = combinedUsage(
@@ -436,7 +455,7 @@ String? blockingReason({
       from: start,
       until: now.isBefore(end) ? now : end,
     );
-    if (used >= Duration(minutes: rule.dailyMinutes!)) {
+    if (used >= Duration(minutes: minutes)) {
       return 'Daily budget reached';
     }
   }
@@ -452,15 +471,21 @@ List<ScheduleWindow> decodeFocusHours(String json) => List.unmodifiable([
 ]);
 
 /// Whether [next] blocks at least everything [old] does: no app removed, no
-/// higher daily limit, focus blocking and every scheduled time kept.
+/// higher limit on weekdays or on weekends, focus blocking and every
+/// scheduled time kept.
 bool isStricter(ActivityRule old, ActivityRule next) =>
     old.sources.every(next.sources.contains) &&
     (!old.focusBlock || next.focusBlock) &&
     (!old.gatesEarnedTime || next.gatesEarnedTime) &&
-    (old.dailyMinutes == null ||
-        (next.dailyMinutes != null &&
-            next.dailyMinutes! <= old.dailyMinutes!)) &&
+    _noHigher(old.dailyMinutes, next.dailyMinutes) &&
+    _noHigher(
+      old.weekendMinutes ?? old.dailyMinutes,
+      next.weekendMinutes ?? next.dailyMinutes,
+    ) &&
     coversWindows(next.schedules, old.schedules);
+
+bool _noHigher(int? old, int? next) =>
+    old == null || (next != null && next <= old);
 
 List<(int, int)> _weeklySegments(Iterable<ScheduleWindow> windows) {
   final raw = <(int, int)>[];

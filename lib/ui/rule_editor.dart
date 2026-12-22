@@ -53,16 +53,20 @@ class RuleEditor extends StatefulWidget {
 }
 
 const _limitChoices = [15, 30, 60];
+const _weekendChoices = [30, 60, 120];
 
 class _RuleEditorState extends State<RuleEditor> {
   final _form = GlobalKey<FormState>();
   late final TextEditingController _name;
   late final TextEditingController _minutes;
+  late final TextEditingController _weekendMinutes;
   final _search = TextEditingController();
   late final Set<String> _selected;
   late bool _focus;
   late bool _budget;
   late bool _customLimit;
+  late bool _weekend;
+  late bool _customWeekend;
   late bool _scheduled;
 
   /// Whether when it blocks was changed here. All devices share whether a rule
@@ -94,6 +98,10 @@ class _RuleEditorState extends State<RuleEditor> {
     final minutes = rule?.dailyMinutes ?? preset?.dailyMinutes ?? 30;
     _minutes = TextEditingController(text: '$minutes');
     _customLimit = !_limitChoices.contains(minutes);
+    _weekend = rule?.weekendMinutes != null;
+    final weekend = rule?.weekendMinutes ?? 120;
+    _weekendMinutes = TextEditingController(text: '$weekend');
+    _customWeekend = !_weekendChoices.contains(weekend);
     _selected = {...?rule?.sources, ...?preset?.sources};
     _picking = _selected.isEmpty;
     _focus = rule?.focusBlock ?? true;
@@ -113,6 +121,7 @@ class _RuleEditorState extends State<RuleEditor> {
   void dispose() {
     _name.dispose();
     _minutes.dispose();
+    _weekendMinutes.dispose();
     _search.dispose();
     super.dispose();
   }
@@ -226,12 +235,17 @@ class _RuleEditorState extends State<RuleEditor> {
           'Use valid website domains, Android app IDs or Windows .exe names.',
         );
       }
+      final daily = _budget ? int.parse(_minutes.text) : null;
+      final weekend = _budget && _weekend
+          ? int.parse(_weekendMinutes.text)
+          : null;
       final rule = ActivityRule(
         id: widget.rule?.id ?? const Uuid().v4(),
         name: _name.text.trim(),
         sources: sources,
         focusBlock: _focus,
-        dailyMinutes: _budget ? int.parse(_minutes.text) : null,
+        dailyMinutes: daily,
+        weekendMinutes: weekend == daily ? null : weekend,
         schedules: _scheduled
             ? _schedules.map((draft) => draft.save()).toList()
             : [],
@@ -509,13 +523,15 @@ class _RuleEditorState extends State<RuleEditor> {
     final unnamed = _name.text.trim().isEmpty;
     final name = unnamed ? 'These apps' : _name.text.trim();
     final minutes = int.tryParse(_minutes.text);
+    final weekend = _weekend ? int.tryParse(_weekendMinutes.text) : null;
     final earned =
         widget.earnedTime &&
         (_earnedBlock ?? (_focus || _budget || _scheduled));
     final parts = [
       if (_focus) 'while you focus',
       if (_budget && minutes != null && minutes > 0)
-        'after ${_limitLabel(minutes)} a day',
+        'after ${_limitLabel(minutes)} a day'
+            '${weekend != null && weekend > 0 && weekend != minutes ? ' (${_limitLabel(weekend)} on weekends)' : ''}',
       if (_scheduled) _setTimes(),
     ];
     if (parts.isEmpty && !earned) {
@@ -658,50 +674,32 @@ class _RuleEditorState extends State<RuleEditor> {
                   }),
                 ),
                 if (_budget) ...[
+                  _limitRow(
+                    key: const ValueKey('weekday-limits'),
+                    days: _weekend ? 'Monday to Friday' : null,
+                    choices: _limitChoices,
+                    controller: _minutes,
+                    custom: _customLimit,
+                    onCustom: (custom) => _customLimit = custom,
+                  ),
                   Padding(
-                    padding: EdgeInsets.only(left: _indent),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final minutes in _limitChoices)
-                          _choice(
-                            label: _limitLabel(minutes),
-                            selected:
-                                !_customLimit && _minutes.text == '$minutes',
-                            onSelected: (_) => setState(() {
-                              _customLimit = false;
-                              _minutes.text = '$minutes';
-                            }),
-                          ),
-                        _choice(
-                          label: 'Custom',
-                          selected: _customLimit,
-                          onSelected: (_) =>
-                              setState(() => _customLimit = true),
-                        ),
-                      ],
+                    padding: EdgeInsets.only(left: _indent, top: 4),
+                    child: CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      title: const Text('Different on weekends'),
+                      value: _weekend,
+                      onChanged: (v) => setState(() => _weekend = v ?? false),
                     ),
                   ),
-                  if (_customLimit)
-                    Padding(
-                      padding: EdgeInsets.only(left: _indent, top: 12),
-                      child: TextFormField(
-                        controller: _minutes,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        decoration: const InputDecoration(
-                          labelText: 'Minutes a day',
-                        ),
-                        onChanged: (_) => setState(() {}),
-                        validator: (v) =>
-                            (int.tryParse(v ?? '') ?? 0) < 1 ||
-                                (int.tryParse(v ?? '') ?? 0) > 1440
-                            ? 'Choose 1 to 1440 minutes'
-                            : null,
-                      ),
+                  if (_weekend)
+                    _limitRow(
+                      key: const ValueKey('weekend-limits'),
+                      days: 'Saturday and Sunday',
+                      choices: _weekendChoices,
+                      controller: _weekendMinutes,
+                      custom: _customWeekend,
+                      onCustom: (custom) => _customWeekend = custom,
                     ),
                   const SizedBox(height: 8),
                 ],
@@ -966,14 +964,89 @@ class _RuleEditorState extends State<RuleEditor> {
     );
   }
 
+  /// One row of daily limit choices with its Custom field. [days] names the
+  /// days it is for, when the weekend has its own row.
+  Widget _limitRow({
+    required Key key,
+    required String? days,
+    required List<int> choices,
+    required TextEditingController controller,
+    required bool custom,
+    required void Function(bool custom) onCustom,
+  }) => Padding(
+    key: key,
+    padding: EdgeInsets.only(left: _indent),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (days != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              days,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final minutes in choices)
+              _choice(
+                label: _limitLabel(minutes),
+                semanticsLabel: days == null
+                    ? null
+                    : '${_limitLabel(minutes)}, $days',
+                selected: !custom && controller.text == '$minutes',
+                onSelected: (_) => setState(() {
+                  onCustom(false);
+                  controller.text = '$minutes';
+                }),
+              ),
+            _choice(
+              label: 'Custom',
+              semanticsLabel: days == null ? null : 'Custom, $days',
+              selected: custom,
+              onSelected: (_) => setState(() => onCustom(true)),
+            ),
+          ],
+        ),
+        if (custom)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: TextFormField(
+              controller: controller,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                labelText: days == null
+                    ? 'Minutes a day'
+                    : 'Minutes a day, $days',
+              ),
+              onChanged: (_) => setState(() {}),
+              validator: (v) =>
+                  (int.tryParse(v ?? '') ?? 0) < 1 ||
+                      (int.tryParse(v ?? '') ?? 0) > 1440
+                  ? 'Choose 1 to 1440 minutes'
+                  : null,
+            ),
+          ),
+      ],
+    ),
+  );
+
   /// Outlined when off, brand green when on, so every option reads as tappable.
   Widget _choice({
     required String label,
+    String? semanticsLabel,
     required bool selected,
     required ValueChanged<bool> onSelected,
   }) => choiceChip(
     context,
     label: label,
+    semanticsLabel: semanticsLabel,
     selected: selected,
     onSelected: onSelected,
   );

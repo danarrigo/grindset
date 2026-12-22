@@ -128,10 +128,10 @@ class WeeklyInsights {
         .toList();
     final budgets = [
       for (final rule in rules)
-        if (rule.dailyMinutes != null)
+        if (rule.minutesOn(start, date.location) case final minutes?)
           (
             name: rule.name,
-            limit: Duration(minutes: rule.dailyMinutes!),
+            limit: Duration(minutes: minutes),
             used: combinedUsage(
               study.isEmpty
                   ? usageOf(rule, rows)

@@ -304,6 +304,15 @@ void main() {
           location: tz.UTC,
           rules: [daily],
           used: (_) => const Duration(minutes: 28, seconds: 30),
+        ),
+        isNull,
+      );
+      expect(
+        upcomingBlock(
+          now: late,
+          location: tz.UTC,
+          rules: [daily],
+          used: (_) => const Duration(minutes: 29, seconds: 30),
         )?.cause,
         BlockCause.dailyLimit,
       );
@@ -682,6 +691,76 @@ void main() {
       expect(alerts.warnings, [
         ('YouTube closes in 1 min', 'Its daily limit is almost reached.'),
       ]);
+    });
+
+    group('with a weekend limit', () {
+      // 18 December 2026 is a Friday, the 19th a Saturday.
+      Future<void> weekendRule(int weekend) => controller.saveRule(
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: ['android:com.google.android.youtube'],
+          focusBlock: false,
+          dailyMinutes: 30,
+          weekendMinutes: weekend,
+        ),
+      );
+      Future<void> used(int minutes) async {
+        final start = DateTime.utc(now.year, now.month, now.day, 6);
+        await store.putUsage(
+          UsageInterval(
+            id: 'pc-$minutes',
+            deviceId: 'pc',
+            source: 'android:com.google.android.youtube',
+            start: start,
+            end: start.add(Duration(minutes: minutes)),
+          ),
+        );
+        await controller.reloadUsage();
+      }
+
+      Future<void> inFront() async {
+        await pumpEventQueue();
+        front = ['android:com.example.launcher'];
+        await controller.refresh();
+        now = now.add(const Duration(seconds: 1));
+        front = ['android:com.google.android.youtube'];
+        await controller.refresh();
+        now = now.add(const Duration(seconds: 1));
+        await controller.refresh();
+        await pumpEventQueue();
+      }
+
+      test('on a weekday the weekday limit warns', () async {
+        now = DateTime.utc(2026, 12, 18, 10);
+        await weekendRule(120);
+        await used(29);
+        await inFront();
+        expect(alerts.warnings, [
+          ('YouTube closes in 1 min', 'Its daily limit is almost reached.'),
+        ]);
+      });
+
+      test('on a Saturday the weekend limit warns, and again once it is '
+          'raised', () async {
+        now = DateTime.utc(2026, 12, 19, 10);
+        await weekendRule(120);
+        await used(29);
+        await inFront();
+        expect(alerts.warnings, isEmpty);
+        await used(119);
+        await inFront();
+        expect(alerts.warnings, [
+          ('YouTube closes in 1 min', 'Its daily limit is almost reached.'),
+        ]);
+        await weekendRule(150);
+        await inFront();
+        expect(alerts.warnings, hasLength(1));
+        await used(149);
+        await inFront();
+        expect(alerts.warnings, hasLength(2));
+        expect(alerts.warnings.last.$2, 'Its daily limit is almost reached.');
+      });
     });
 
     test('nothing while Android blocking is off', () async {

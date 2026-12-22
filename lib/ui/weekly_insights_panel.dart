@@ -291,7 +291,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
           ),
           Text(
             c.rules.any((r) => r.dailyMinutes != null)
-                ? '${widget.allDevices ? 'All devices together' : 'On ${widget.deviceName} alone'}: ${report.budgetDays} of ${report.recordedDays} recorded days reached a current daily budget. ${widget.allDevices ? '' : 'Other devices may also have used the shared budget. '}This applies today’s budgets and source selections to past observations; it is not a history of past rule settings.'
+                ? '${widget.allDevices ? 'All devices together' : 'On ${widget.deviceName} alone'}: ${report.budgetDays} of ${report.recordedDays} recorded days reached a current daily budget. ${widget.allDevices ? '' : 'Other devices may also have used the shared budget. '}This applies your current budgets and source selections to past observations; it is not a history of past rule settings.'
                 : 'No daily budgets are currently configured.',
           ),
           const SizedBox(height: 20),

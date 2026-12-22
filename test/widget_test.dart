@@ -1376,6 +1376,55 @@ void main() {
     );
   });
 
+  testWidgets('a rule card shows the limit of the day', (tester) async {
+    // 19 December 2026 is a Saturday, the 21st a Monday.
+    var now = DateTime.utc(2026, 12, 19, 10);
+    final (controller, store) = await open(clock: () => now);
+    await controller.setTimezone('Asia/Jakarta');
+    await controller.saveRule(
+      ActivityRule(
+        id: 'youtube',
+        name: 'YouTube',
+        dailyMinutes: 30,
+        weekendMinutes: 120,
+        sources: ['web:youtube.com'],
+      ),
+    );
+    Future<void> usedToday() async {
+      await store.putUsage(
+        UsageInterval(
+          id: 'pc-${now.day}',
+          deviceId: 'pc',
+          source: 'web:youtube.com',
+          start: now.subtract(const Duration(minutes: 20)),
+          end: now,
+        ),
+      );
+      await controller.reloadUsage();
+    }
+
+    await usedToday();
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 2);
+    expect(find.text('1 hr 40 min left today'), findsOneWidget);
+    final bar = tester.widget<LinearProgressIndicator>(
+      find.byType(LinearProgressIndicator),
+    );
+    expect(bar.value, closeTo(20 / 120, 0.001));
+    now = DateTime.utc(2026, 12, 21, 10);
+    await usedToday();
+    await tester.pumpAndSettle();
+    expect(find.text('10 min left today'), findsOneWidget);
+    expect(
+      tester
+          .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator))
+          .value,
+      closeTo(20 / 30, 0.001),
+    );
+  });
+
   testWidgets('timer-only previews show no build label or setup prompt', (
     tester,
   ) async {

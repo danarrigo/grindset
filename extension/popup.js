@@ -68,6 +68,7 @@ async function save(minutes) {
   if (saving || !site) return;
   saving = true;
   const name = site.name;
+  const days = site.action === "change" ? site.days : undefined;
   for (const button of $("choices").children) button.disabled = true;
   let result;
   try {
@@ -79,7 +80,7 @@ async function save(minutes) {
   if (result?.ok) {
     draw(popupView(result, domain));
     $("status").classList.remove("error");
-    $("status").textContent = savedMessage(name, minutes);
+    $("status").textContent = savedMessage(name, minutes, days);
     (site?.action === "change" ? $("change") : $("settings")).focus();
   } else {
     $("status").classList.add("error");

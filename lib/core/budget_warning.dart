@@ -33,9 +33,10 @@ List<BudgetWarning> nearBudgetWarnings({
   final (start, _) = accountDay(now, location);
   return [
     for (final rule in rules)
-      if (rule.dailyMinutes != null)
+      if (rule.minutesOn(now, location) case final minutes?)
         ..._warning(
           rule,
+          Duration(minutes: minutes),
           combinedUsage(
             outsidePasses(usageOf(rule, intervals), study),
             from: start,
@@ -45,8 +46,7 @@ List<BudgetWarning> nearBudgetWarnings({
   ];
 }
 
-List<BudgetWarning> _warning(ActivityRule rule, Duration used) {
-  final limit = Duration(minutes: rule.dailyMinutes!);
+List<BudgetWarning> _warning(ActivityRule rule, Duration limit, Duration used) {
   if (used >= limit || used.inMicroseconds * 100 < limit.inMicroseconds * 80) {
     return [];
   }

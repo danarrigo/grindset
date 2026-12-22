@@ -344,6 +344,11 @@ void main() {
         find.textContaining('not a history of past rule settings'),
         findsOneWidget,
       );
+      expect(
+        find.textContaining('This applies your current budgets'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('today’s budgets'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
