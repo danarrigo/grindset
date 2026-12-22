@@ -1,21 +1,36 @@
 import Link from "next/link";
 
+export function GMark({ className = "" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="7.2" fill="#1c1c1e" />
+      <g fill="#fff">
+        <rect x="8" y="7" width="16" height="4" />
+        <rect x="8" y="7" width="4" height="18" />
+        <rect x="8" y="21" width="16" height="4" />
+        <rect x="20" y="15" width="4" height="10" />
+      </g>
+      <rect x="15" y="15" width="9" height="4" fill="#30d158" />
+    </svg>
+  );
+}
+
+export function LockIcon() {
+  return (
+    <svg className="size-[13px] shrink-0" viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="4" y="8.6" width="12" height="8.8" rx="2" fill="currentColor" />
+      <path d="M6.8 9V6.4a3.2 3.2 0 0 1 6.4 0V9" fill="none" stroke="currentColor" strokeWidth="1.8" />
+    </svg>
+  );
+}
+
 export function Logo() {
   return (
     <Link
       href="/"
       className="pressable inline-flex items-center gap-2.5 text-[18px] font-semibold tracking-[-0.02em] text-ink no-underline"
     >
-      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true">
-        <rect width="32" height="32" rx="7.2" fill="#1c1c1e" />
-        <g fill="#fff">
-          <rect x="8" y="7" width="16" height="4" />
-          <rect x="8" y="7" width="4" height="18" />
-          <rect x="8" y="21" width="16" height="4" />
-          <rect x="20" y="15" width="4" height="10" />
-        </g>
-        <rect x="15" y="15" width="9" height="4" fill="#30d158" />
-      </svg>
+      <GMark className="size-[26px]" />
       Grindset
     </Link>
   );
@@ -49,12 +64,14 @@ export function DownloadButton({ large = false }: { large?: boolean }) {
   return (
     <a
       href={downloadHref}
-      className={`pressable cta-pill inline-flex items-center gap-2.5 rounded-full bg-go font-semibold text-on-go no-underline ${
-        large ? "px-7 py-4 text-[17px] tracking-[-0.01em]" : "px-5 py-2.5 text-[14px]"
+      className={`pressable cta inline-flex items-center bg-ink font-semibold text-ground no-underline ${
+        large
+          ? "gap-2.5 rounded-[13px] py-[17px] pr-7 pl-6 text-[17px] tracking-[-0.012em]"
+          : "gap-[7px] rounded-[9px] py-[9px] pr-3.5 pl-3 text-[14px]"
       }`}
     >
-      <DownloadIcon />
-      Download for Windows
+      <DownloadIcon className={large ? "" : "size-[15px]"} />
+      {large ? "Download for Windows" : "Download"}
     </a>
   );
 }

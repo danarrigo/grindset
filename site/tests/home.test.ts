@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { releaseDownloadPrefix, windowsInstaller, windowsInstallerForVersion } from "@/lib/release";
-import { clock, remainingAt, sessionSeconds } from "@/lib/timer";
+import { clock } from "@/lib/timer";
 
 test("the download picks only a trusted Windows installer URL", () => {
   const trusted = `${releaseDownloadPrefix}v1.6.35/grindset-1.6.35-windows-x64-setup.exe`;
@@ -23,9 +23,8 @@ test("the download picks only a trusted Windows installer URL", () => {
   expect(windowsInstallerForVersion("1.7.5-beta.1")).toBeNull();
 });
 
-test("the demo timer counts down and restarts instead of stopping at zero", () => {
+test("the demo clock shows whole seconds and never goes below zero", () => {
   expect(clock(18 * 60)).toBe("18:00");
   expect(clock(65.9)).toBe("01:05");
-  expect(remainingAt(18 * 60, 60)).toBe(17 * 60);
-  expect(remainingAt(10, 15)).toBe(sessionSeconds - 5);
+  expect(clock(-3)).toBe("00:00");
 });

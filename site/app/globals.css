@@ -18,11 +18,6 @@
   --on-go: #ffffff;
   --stop: #c81e2b;
   --stop-soft: rgba(200, 30, 43, 0.09);
-  --app-ground: #f7f7f9;
-  --taskbar: rgba(243, 243, 246, 0.72);
-  --taskbar-active: rgba(255, 255, 255, 0.85);
-  --glow: rgba(26, 127, 55, 0.15);
-  --window-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 2px 6px rgba(0, 0, 0, 0.06), 0 30px 60px -22px rgba(16, 40, 24, 0.38);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -48,11 +43,6 @@
     --on-go: #04210b;
     --stop: #ff6961;
     --stop-soft: rgba(255, 105, 97, 0.15);
-    --app-ground: #111113;
-    --taskbar: rgba(24, 24, 27, 0.72);
-    --taskbar-active: rgba(255, 255, 255, 0.12);
-    --glow: rgba(48, 209, 88, 0.2);
-    --window-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 40px 80px -24px rgba(0, 0, 0, 0.85);
   }
 }
 
@@ -117,195 +107,6 @@ p {
   text-wrap: pretty;
 }
 
-.hero-pad {
-  padding-block: clamp(20px, 4svh, 40px);
-}
-
-.hero-clock {
-  font-size: min(460px, 39cqw, max(96px, calc((100svh - 450px) * 1.25)));
-}
-
-.hero-title {
-  font-size: clamp(38px, min(5.6vw, 7.6svh), 84px);
-}
-
-.hero-stage::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    radial-gradient(55% 42% at 26% 60%, var(--glow), transparent 70%),
-    radial-gradient(38% 30% at 88% 18%, color-mix(in srgb, var(--glow) 55%, transparent), transparent 70%);
-}
-
-.hero-bar-fill {
-  box-shadow: 0 4px 22px -2px color-mix(in srgb, var(--go) 70%, transparent);
-  transition: transform 300ms linear;
-}
-
-.chapter-pad {
-  padding-block: clamp(72px, 12svh, 140px);
-}
-
-.chapter-title {
-  font-size: clamp(38px, min(5vw, 8svh), 76px);
-}
-
-.scene-fit {
-  width: min(100%, calc((100svh - 230px) * 1.6));
-}
-
-@media (max-width: 639px) {
-  .scene-fit {
-    width: 100%;
-  }
-}
-
-.desktop-scene {
-  box-shadow: var(--window-shadow);
-  contain: paint;
-  isolation: isolate;
-}
-
-.scene-wallpaper {
-  transform: translateZ(0);
-  background:
-    radial-gradient(70% 90% at 12% 112%, rgba(48, 209, 88, 0.5), transparent 60%),
-    radial-gradient(55% 70% at 96% -4%, rgba(130, 190, 255, 0.45), transparent 62%),
-    radial-gradient(70% 55% at 62% 58%, rgba(225, 247, 233, 0.95), transparent 72%),
-    linear-gradient(160deg, #eef5f1 0%, #dcefe4 55%, #cde6da 100%);
-}
-
-.scene-wallpaper::before {
-  content: "";
-  position: absolute;
-  left: -15%;
-  top: 46%;
-  width: 130%;
-  height: 46%;
-  border-radius: 50%;
-  background: linear-gradient(90deg, transparent, rgba(48, 209, 88, 0.5) 30%, rgba(200, 245, 215, 0.75) 60%, transparent);
-  filter: blur(44px);
-  transform: rotate(-11deg);
-}
-
-@media (prefers-color-scheme: dark) {
-  .scene-wallpaper {
-    background:
-      radial-gradient(70% 90% at 12% 112%, rgba(48, 209, 88, 0.42), transparent 60%),
-      radial-gradient(55% 70% at 96% -4%, rgba(60, 110, 200, 0.35), transparent 62%),
-      linear-gradient(160deg, #08100b 0%, #0b1a11 55%, #0a1510 100%);
-  }
-  .scene-wallpaper::before {
-    background: linear-gradient(90deg, transparent, rgba(26, 127, 55, 0.6) 30%, rgba(48, 209, 88, 0.45) 60%, transparent);
-  }
-}
-
-.scene-window {
-  box-shadow: var(--window-shadow);
-}
-
-.scene-taskbar {
-  background: var(--taskbar);
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-@keyframes settle-a {
-  from {
-    transform: translate3d(-5%, 14%, 0) rotate(-1.5deg);
-  }
-}
-
-@keyframes settle-b {
-  from {
-    transform: translate3d(6%, 20%, 0) rotate(1deg);
-  }
-}
-
-@supports (animation-timeline: view()) {
-  @media (prefers-reduced-motion: no-preference) {
-    .scene-win-a,
-    .scene-win-b {
-      animation-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
-      animation-fill-mode: both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 42%;
-    }
-    .scene-win-a {
-      animation-name: settle-a;
-    }
-    .scene-win-b {
-      animation-name: settle-b;
-    }
-  }
-}
-
-.ai-beam {
-  position: absolute;
-  left: 50%;
-  top: -70%;
-  bottom: -70%;
-  width: min(520px, 90vw);
-  transform: translate3d(-50%, 0, 0);
-  pointer-events: none;
-  background:
-    linear-gradient(90deg, transparent calc(50% - 1px), rgba(215, 255, 228, 0.5) 50%, transparent calc(50% + 1px)),
-    radial-gradient(50% 50% at 50% 50%, rgba(48, 209, 88, 0.3), transparent 100%);
-  mask-image: linear-gradient(180deg, transparent, #000 25%, #000 75%, transparent);
-}
-
-.app-icon-3d {
-  width: clamp(88px, 13svh, 128px);
-  aspect-ratio: 1;
-  border-radius: 26%;
-  background: linear-gradient(155deg, #3c3c40 0%, #1c1c1e 45%, #0d0d0f 100%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset 0 -3px 6px rgba(0, 0, 0, 0.5),
-    0 2px 4px rgba(0, 0, 0, 0.2),
-    0 26px 50px -16px rgba(0, 0, 0, 0.45),
-    0 40px 90px -30px color-mix(in srgb, var(--go) 65%, transparent);
-  transform: perspective(600px) rotateX(10deg) rotateY(-14deg) rotateZ(-5deg);
-  animation: icon-float 6s ease-in-out infinite;
-}
-
-@keyframes icon-float {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -10px;
-  }
-}
-
-.chapter-night {
-  background: #111113;
-  color: #f5f5f7;
-}
-
-.chapter-night .app-video {
-  --surface: #1c1c1e;
-  --surface-alt: #161618;
-  --line: rgba(255, 255, 255, 0.11);
-  --muted: #a1a1a6;
-  --faint: #86868b;
-}
-
-.app-video {
-  isolation: isolate;
-}
-
-@media (prefers-color-scheme: dark) {
-  .chapter-night {
-    background: #0b0b0c;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(255, 255, 255, 0.06);
-  }
-}
-
 .pressable {
   transition:
     transform 160ms var(--ease-out),
@@ -318,36 +119,6 @@ p {
 
 .pressable:active {
   transform: scale(0.97);
-}
-
-.cta-pill {
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--go) 76%, #fff) 0%,
-    var(--go) 52%,
-    color-mix(in srgb, var(--go) 86%, #000) 100%
-  );
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-    0 1px 2px rgba(0, 0, 0, 0.18),
-    0 14px 34px -12px color-mix(in srgb, var(--go) 78%, transparent);
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .cta-pill:hover {
-    filter: brightness(1.06);
-    transform: translateY(-1px);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.45),
-      inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-      0 1px 2px rgba(0, 0, 0, 0.18),
-      0 20px 46px -12px color-mix(in srgb, var(--go) 90%, transparent);
-  }
-  .cta-pill:active {
-    filter: brightness(0.98);
-    transform: scale(0.97);
-  }
 }
 
 .switch-track {
@@ -406,12 +177,8 @@ p {
   .pressable,
   .switch-track,
   .switch-thumb,
-  .faq-panel,
-  .hero-bar-fill {
+  .faq-panel {
     transition: none !important;
-  }
-  .app-icon-3d {
-    animation: none;
   }
 }
 
@@ -454,19 +221,4 @@ p {
 .btn.danger { background: var(--stop); color: #ffffff; }
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled) { filter: brightness(1.08); }
-}
-
-.earned-figure {
-  font-size: min(88px, 13cqw);
-  white-space: nowrap;
-}
-
-@media (max-width: 1023px) {
-  .ai-beam {
-    display: none;
-  }
-}
-
-#scene-reason:focus-visible {
-  outline: none;
 }
