@@ -348,13 +348,15 @@ void main() {
             reason: '$body',
           );
         }
-        expect(
-          (await request(
+        try {
+          final oversized = await request(
             '/v1/limit',
             body: {'domain': 'youtube.com', 'minutes': 'x' * 5000},
-          )).$1,
-          400,
-        );
+          );
+          expect(oversized.$1, 400);
+        } on HttpException {
+          // The server closes before reading it all; Windows reports a reset.
+        }
         expect(controller.rules, isEmpty);
         expect((await limit('youtube.com', 1)).$1, 200);
         expect(controller.rules.single.dailyMinutes, 1);
@@ -462,6 +464,56 @@ void main() {
         'android:com.google.android.youtube',
       });
       expect(rule.schedules.single.toJson(), window.toJson());
+    });
+
+    test('a rule for a wider domain is shared and not changed', () async {
+      await pair();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'ms',
+          name: 'Microsoft',
+          sources: ['web:microsoft.com'],
+          dailyMinutes: 60,
+        ),
+      );
+      await controller.saveRule(
+        ActivityRule(
+          id: 'ex',
+          name: 'Example',
+          sources: ['web:example.com'],
+          dailyMinutes: 60,
+        ),
+      );
+      expect(
+        (await site('teams.microsoft.com')).$2['site']['limit']['own'],
+        isFalse,
+      );
+      expect(
+        (await site('blog.example.com')).$2['site']['limit']['own'],
+        isFalse,
+      );
+      expect((await site('example.com')).$2['site']['limit']['own'], isTrue);
+      expect(
+        (await site('www.example.com')).$2['site']['limit']['own'],
+        isTrue,
+      );
+      expect((await limit('teams.microsoft.com', 15, rule: 'ms')).$1, 409);
+      expect((await limit('blog.example.com', 15, rule: 'ex')).$1, 409);
+      expect(controller.rules.map((r) => r.dailyMinutes), everyElement(60));
+      expect((await limit('www.example.com', 15, rule: 'ex')).$1, 200);
+      expect(controller.rules.firstWhere((r) => r.id == 'ex').dailyMinutes, 15);
+    });
+
+    test('the YouTube rule is its own on every YouTube host', () async {
+      await pair();
+      expect((await limit('youtube.com', 30)).$1, 200);
+      for (final host in ['youtube.com', 'm.youtube.com', 'youtu.be']) {
+        expect(
+          (await site(host)).$2['site']['limit']['own'],
+          isTrue,
+          reason: host,
+        );
+      }
     });
 
     test('a limit shared with other apps is named and not changed', () async {
@@ -916,7 +968,10 @@ void main() {
       ),
       const Duration(seconds: 10),
     );
-    expect(controller.deviceUsage(controller.deviceId), const Duration(seconds: 10));
+    expect(
+      controller.deviceUsage(controller.deviceId),
+      const Duration(seconds: 10),
+    );
   });
 
   test('a browser heartbeat cannot attribute website use while another app is foreground', () async {
@@ -1052,102 +1107,97 @@ void main() {
     },
   );
 
-  test(
-    'an unfocused heartbeat from a different extension origin does not erase another browser observation',
-    () async {
-      source = 'windows:firefox.exe';
-      const firefoxOrigin = 'moz-extension://11111111-1111-4111-8111-111111111111';
-      const zenOrigin = 'moz-extension://22222222-2222-4222-8222-222222222222';
-      final firefoxPair = await request(
-        '/v1/pair',
-        origin: firefoxOrigin,
-        body: {'code': bridge.beginPairing()},
-        authorized: false,
-      );
-      expect(firefoxPair.$1, 200);
-      final firefoxToken = firefoxPair.$2['token'] as String;
-      final zenPair = await request(
-        '/v1/pair',
-        origin: zenOrigin,
-        body: {'code': bridge.beginPairing()},
-        authorized: false,
-      );
-      expect(zenPair.$1, 200);
-      final zenToken = zenPair.$2['token'] as String;
-      expect(firefoxToken, isNot(zenToken));
+  test('an unfocused heartbeat from a different extension origin does not erase another browser observation', () async {
+    source = 'windows:firefox.exe';
+    const firefoxOrigin =
+        'moz-extension://11111111-1111-4111-8111-111111111111';
+    const zenOrigin = 'moz-extension://22222222-2222-4222-8222-222222222222';
+    final firefoxPair = await request(
+      '/v1/pair',
+      origin: firefoxOrigin,
+      body: {'code': bridge.beginPairing()},
+      authorized: false,
+    );
+    expect(firefoxPair.$1, 200);
+    final firefoxToken = firefoxPair.$2['token'] as String;
+    final zenPair = await request(
+      '/v1/pair',
+      origin: zenOrigin,
+      body: {'code': bridge.beginPairing()},
+      authorized: false,
+    );
+    expect(zenPair.$1, 200);
+    final zenToken = zenPair.$2['token'] as String;
+    expect(firefoxToken, isNot(zenToken));
 
-      token = firefoxToken;
-      final focused = await request(
-        '/v1/heartbeat',
-        origin: firefoxOrigin,
-        body: {
-          'browser': 'firefox',
-          'domain': 'example.com',
-          'focused': true,
-          'mediaPlaying': false,
-        },
-      );
-      expect(focused.$1, 200);
-      expect(bridge.observationFor(source)?.source, 'web:example.com');
+    token = firefoxToken;
+    final focused = await request(
+      '/v1/heartbeat',
+      origin: firefoxOrigin,
+      body: {
+        'browser': 'firefox',
+        'domain': 'example.com',
+        'focused': true,
+        'mediaPlaying': false,
+      },
+    );
+    expect(focused.$1, 200);
+    expect(bridge.observationFor(source)?.source, 'web:example.com');
 
-      // A token issued for Firefox is rejected for Zen's origin.
-      final wrongOrigin = await request(
-        '/v1/heartbeat',
-        origin: zenOrigin,
-        body: {
-          'browser': 'firefox',
-          'domain': 'other.test',
-          'focused': false,
-          'mediaPlaying': false,
-        },
-      );
-      expect(wrongOrigin.$1, 401);
+    // A token issued for Firefox is rejected for Zen's origin.
+    final wrongOrigin = await request(
+      '/v1/heartbeat',
+      origin: zenOrigin,
+      body: {
+        'browser': 'firefox',
+        'domain': 'other.test',
+        'focused': false,
+        'mediaPlaying': false,
+      },
+    );
+    expect(wrongOrigin.$1, 401);
 
-      token = zenToken;
-      final otherBlur = await request(
-        '/v1/heartbeat',
-        origin: zenOrigin,
-        body: {
-          'browser': 'firefox',
-          'domain': 'other.test',
-          'focused': false,
-          'mediaPlaying': false,
-        },
-      );
-      expect(otherBlur.$1, 200);
-      expect(bridge.observationFor(source)?.source, 'web:example.com');
-    },
-  );
+    token = zenToken;
+    final otherBlur = await request(
+      '/v1/heartbeat',
+      origin: zenOrigin,
+      body: {
+        'browser': 'firefox',
+        'domain': 'other.test',
+        'focused': false,
+        'mediaPlaying': false,
+      },
+    );
+    expect(otherBlur.$1, 200);
+    expect(bridge.observationFor(source)?.source, 'web:example.com');
+  });
 
-  test(
-    'Windows native audio playback keeps tracking active even when browser extension reports no media',
-    () async {
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(
-            NativeTracker.windowsChannel,
-            (_) async => {
-              'current': true,
-              'idleMs': 240000,
-              'idleKnown': true,
-              'mediaAvailable': true,
-              'mediaPlaying': true,
-            },
-          );
-      await pair();
-      await heartbeat(domain: 'video.test');
-      await controller.refresh();
-      now = now.add(const Duration(seconds: 5));
-      await heartbeat(domain: 'video.test');
-      await controller.refresh();
-      await controller.reloadUsage();
-      expect(
-        combinedUsage(
-          controller.usage.where((i) => i.source == 'web:video.test'),
-        ),
-        const Duration(seconds: 5),
-      );
-    },
-  );
+  test('Windows native audio playback keeps tracking active even when browser extension reports no media', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          NativeTracker.windowsChannel,
+          (_) async => {
+            'current': true,
+            'idleMs': 240000,
+            'idleKnown': true,
+            'mediaAvailable': true,
+            'mediaPlaying': true,
+          },
+        );
+    await pair();
+    await heartbeat(domain: 'video.test');
+    await controller.refresh();
+    now = now.add(const Duration(seconds: 5));
+    await heartbeat(domain: 'video.test');
+    await controller.refresh();
+    await controller.reloadUsage();
+    expect(
+      combinedUsage(
+        controller.usage.where((i) => i.source == 'web:video.test'),
+      ),
+      const Duration(seconds: 5),
+    );
+  });
 }
 
 class _Failed implements Exception {
