@@ -90,4 +90,4 @@ For a new project, apply the [migrations](supabase/migrations/) in filename orde
 
 ## Licensing
 
-Grindset bundles Inter under its [SIL Open Font License](assets/fonts/OFL.txt). Symbols come from the licensed Flutter Cupertino Icons package, not a proprietary Apple font. The rest of this repository is released under the [MIT License](LICENSE). The [distribution repository](https://github.com/danarrigo/grindset-releases) holds the release files and the update feed.
+Grindset bundles Inter under its [SIL Open Font License](assets/fonts/OFL.txt). Symbols come from the licensed Flutter Cupertino Icons package, not a proprietary Apple font. The logos of other services in `site/public/logos/` belong to their owners. The rest of this repository is released under the [MIT License](LICENSE). The [distribution repository](https://github.com/danarrigo/grindset-releases) holds the release files and the update feed.
