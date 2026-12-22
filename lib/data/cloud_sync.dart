@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../app_controller.dart' show UnlockJudge;
 import '../core/activity.dart';
 import '../core/earned_balance.dart';
 import 'local_store.dart';
@@ -672,6 +673,8 @@ class CloudSync extends ChangeNotifier {
   }
 
   bool get signedIn => client.auth.currentUser != null;
+
+  UnlockJudge? get aiCheck => signedIn ? checkUnlock : null;
 
   /// Asks the server's AI whether [reason] is good enough to loosen a block.
   /// Throws [UnlockCheckFailed] when there is no answer.

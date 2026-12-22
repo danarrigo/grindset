@@ -1331,11 +1331,7 @@ class _HomeState extends State<_Home> {
     const phase = -2;
     const profiles = -3;
     const takeBreak = -4;
-    final canBreak =
-        c.unlockPause > 0 &&
-        !c.strictMode &&
-        c.blockingNow != null &&
-        !c.onBreak;
+    final canBreak = c.breaksOffered && c.blockingNow != null && !c.onBreak;
     final breakLabel =
         'Take a ${AppController.breakLength.inMinutes}-minute break';
     final choice = _desktopLayout

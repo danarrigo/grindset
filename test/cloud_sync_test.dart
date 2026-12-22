@@ -778,6 +778,29 @@ void main() {
     },
   );
 
+  test('the AI check is offered only while signed in', () async {
+    await sync.startAutomatic(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: () => since,
+      onDownloaded: () async {},
+    );
+    var offered = sync.aiCheck != null;
+    sync.addListener(() => offered = sync.aiCheck != null);
+    expect(offered, isTrue);
+
+    await client.auth.signOut();
+    await pumpEventQueue();
+    expect(offered, isFalse);
+
+    await client.auth.signInWithPassword(
+      email: 'owner@example.test',
+      password: 'test-password-only',
+    );
+    await pumpEventQueue();
+    expect(offered, isTrue);
+  });
+
   test(
     'the first sync fetches the past week for insights, later ones today',
     () async {
