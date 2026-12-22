@@ -252,6 +252,357 @@ void main() {
     expect((await request('/v1/rules')).$2['blocked'], hasLength(1));
   });
 
+  group('the toolbar popup', () {
+    Future<(int, Map<String, dynamic>)> site(String? domain) =>
+        request('/v1/site', body: {'domain': domain});
+    Future<(int, Map<String, dynamic>)> limit(
+      String domain,
+      int minutes, {
+      String? rule,
+    }) => request(
+      '/v1/limit',
+      body: {'domain': domain, 'minutes': minutes, 'rule': rule},
+    );
+    UsageInterval used(String source, int minutes) => UsageInterval(
+      id: 'use-$source-$minutes',
+      deviceId: 'phone',
+      source: source,
+      start: now.subtract(Duration(minutes: minutes)),
+      end: now,
+    );
+
+    setUp(() async {
+      await bridge.close();
+      bridge = BrowserBridge(
+        store: store,
+        now: () => now,
+        trackingEnabled: () => controller.trackingEnabled,
+        restrictions: controller.websiteRestrictions,
+        siteStatus: controller.siteStatus,
+        limitSite: controller.limitSite,
+      );
+      await bridge.start(port: 0);
+      controller.browserBridge = bridge;
+    });
+
+    test('needs pairing, and a web page can never ask', () async {
+      expect((await site('youtube.com')).$1, 401);
+      expect((await limit('youtube.com', 15)).$1, 401);
+      await pair();
+      for (final origin in ['https://example.com', 'null', null]) {
+        expect(
+          (await request(
+            '/v1/site',
+            body: {'domain': 'youtube.com'},
+            origin: origin,
+          )).$1,
+          403,
+        );
+        expect(
+          (await request(
+            '/v1/limit',
+            body: {'domain': 'youtube.com', 'minutes': 15},
+            origin: origin,
+          )).$1,
+          403,
+        );
+      }
+      expect(
+        (await request('/v1/site?domain=youtube.com')).$1,
+        404,
+        reason: 'Only POST, so the browser always sends an origin.',
+      );
+      expect(controller.rules, isEmpty);
+    });
+
+    test(
+      'takes hosts only, minutes from 1 to 1440 and no other keys',
+      () async {
+        await pair();
+        for (final body in <Map<String, Object?>>[
+          {'domain': 'https://youtube.com/watch?v=1'},
+          {'domain': 'youtube.com/watch'},
+          {'domain': 42},
+          {'domain': 'youtube.com', 'title': 'Lecture'},
+          {'domain': 'youtube.com', 'url': 'https://youtube.com/'},
+        ]) {
+          expect(
+            (await request('/v1/site', body: body)).$1,
+            400,
+            reason: '$body',
+          );
+        }
+        for (final body in <Map<String, Object?>>[
+          {'domain': 'https://youtube.com/', 'minutes': 15},
+          {'domain': 'youtube.com', 'minutes': 0},
+          {'domain': 'youtube.com', 'minutes': 1441},
+          {'domain': 'youtube.com', 'minutes': 15.5},
+          {'domain': 'youtube.com', 'minutes': '15'},
+          {'domain': 'youtube.com'},
+          {'domain': 'youtube.com', 'minutes': 15, 'rule': 7},
+          {'domain': 'youtube.com', 'minutes': 15, 'title': 'Lecture'},
+        ]) {
+          expect(
+            (await request('/v1/limit', body: body)).$1,
+            400,
+            reason: '$body',
+          );
+        }
+        expect(
+          (await request(
+            '/v1/limit',
+            body: {'domain': 'youtube.com', 'minutes': 'x' * 5000},
+          )).$1,
+          400,
+        );
+        expect(controller.rules, isEmpty);
+        expect((await limit('youtube.com', 1)).$1, 200);
+        expect(controller.rules.single.dailyMinutes, 1);
+      },
+    );
+
+    test('asking about a site is not using it', () async {
+      await pair();
+      expect((await site('youtube.com')).$2, {
+        'enabled': true,
+        'site': {'name': 'YouTube'},
+      });
+      expect((await site(null)).$2, {'enabled': true});
+      await controller.refresh();
+      await controller.reloadUsage();
+      expect(controller.usage, isEmpty);
+      expect(bridge.observationFor(source), isNull);
+    });
+
+    test('a known service gets the Limit button\'s rule for it', () async {
+      await pair();
+      final saved = await limit('www.youtube.com', 30);
+      expect(saved.$1, 200);
+      final rule = controller.rules.single;
+      expect(rule.name, 'YouTube');
+      expect(rule.sources, {
+        'web:youtube.com',
+        'web:youtu.be',
+        'android:com.google.android.youtube',
+      });
+      expect(rule.dailyMinutes, 30);
+      expect(rule.focusBlock, isTrue);
+      expect(rule.schedules, isEmpty);
+      expect(rule.gatesEarnedTime, isTrue);
+      expect(saved.$2['site'], {
+        'name': 'YouTube',
+        'limit': {
+          'rule': rule.id,
+          'name': 'YouTube',
+          'minutes': 30,
+          'left': 30,
+          'own': true,
+        },
+      });
+      // Applies at once, everywhere the rule reaches.
+      controller.usage = [used('android:com.google.android.youtube', 30)];
+      expect((await site('youtu.be')).$2['site']['limit']['left'], 0);
+      final blocked = (await request('/v1/rules')).$2['blocked'] as List;
+      expect(
+        blocked.map((b) => b['domain']),
+        containsAll(['youtube.com', 'youtu.be']),
+      );
+      // Asking again with no rule id is out of date now.
+      expect((await limit('youtube.com', 15)).$1, 409);
+    });
+
+    test('an unknown host gets a rule for just that host', () async {
+      await pair();
+      expect((await site('notes.example.org')).$2['site'], {
+        'name': 'notes.example.org',
+      });
+      expect((await limit('notes.example.org', 15)).$1, 200);
+      final rule = controller.rules.single;
+      expect(rule.name, 'notes.example.org');
+      expect(rule.sources, {'web:notes.example.org'});
+      expect(rule.focusBlock, isTrue);
+    });
+
+    test('a rule for only this service is changed, keeping the rest', () async {
+      await pair();
+      final window = ScheduleWindow(
+        weekdays: [6, 7],
+        startMinute: 8 * 60,
+        endMinute: 9 * 60,
+      );
+      await controller.saveRule(
+        ActivityRule(
+          id: 'yt',
+          name: 'Videos',
+          sources: ['web:youtube.com', 'android:com.google.android.youtube'],
+          focusBlock: false,
+          dailyMinutes: 60,
+          schedules: [window],
+        ),
+      );
+      controller.usage = [used('web:youtube.com', 20)];
+      expect((await site('youtube.com')).$2['site']['limit'], {
+        'rule': 'yt',
+        'name': 'Videos',
+        'minutes': 60,
+        'left': 40,
+        'own': true,
+      });
+      expect((await limit('youtube.com', 15)).$1, 409);
+      expect((await limit('youtube.com', 15, rule: 'other')).$1, 409);
+      final changed = await limit('youtube.com', 30, rule: 'yt');
+      expect(changed.$1, 200);
+      expect(changed.$2['site']['limit']['left'], 10);
+      final rule = controller.rules.single;
+      expect(rule.dailyMinutes, 30);
+      expect(rule.name, 'Videos');
+      expect(rule.focusBlock, isFalse);
+      expect(rule.sources, {
+        'web:youtube.com',
+        'android:com.google.android.youtube',
+      });
+      expect(rule.schedules.single.toJson(), window.toJson());
+    });
+
+    test('a limit shared with other apps is named and not changed', () async {
+      await pair();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'social',
+          name: 'Social media',
+          sources: ['web:youtube.com', 'web:instagram.com'],
+          dailyMinutes: 60,
+        ),
+      );
+      await controller.saveRule(
+        ActivityRule(
+          id: 'yt',
+          name: 'YouTube',
+          sources: ['web:youtube.com'],
+          dailyMinutes: 90,
+        ),
+      );
+      controller.usage = [used('web:instagram.com', 42)];
+      // Of several limits, the one with the least time left.
+      expect((await site('youtube.com')).$2['site']['limit'], {
+        'rule': 'social',
+        'name': 'Social media',
+        'minutes': 60,
+        'left': 18,
+        'own': false,
+      });
+      final refused = await limit('youtube.com', 15, rule: 'social');
+      expect(refused.$1, 409);
+      expect(refused.$2['error'], isA<String>());
+      expect(
+        controller.rules.firstWhere((r) => r.id == 'social').dailyMinutes,
+        60,
+      );
+    });
+
+    test('strict mode refuses a longer limit in its own words', () async {
+      await pair();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'yt',
+          name: 'YouTube',
+          sources: ['web:youtube.com'],
+          dailyMinutes: 30,
+        ),
+      );
+      await controller.setStrictMode(true);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final refused = await limit('youtube.com', 60, rule: 'yt');
+      expect(refused.$1, 409);
+      expect(refused.$2, {
+        'error':
+            'Strict mode: you can\'t loosen a rule during your focus session.',
+      });
+      expect(controller.rules.single.dailyMinutes, 30);
+      // Stricter is always fine.
+      expect((await limit('youtube.com', 15, rule: 'yt')).$1, 200);
+      expect(controller.rules.single.dailyMinutes, 15);
+    });
+
+    test('a change behind the unlock pause is left to the app', () async {
+      await pair();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'yt',
+          name: 'YouTube',
+          sources: ['web:youtube.com'],
+          dailyMinutes: 30,
+        ),
+      );
+      await controller.setUnlockPause(30);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final refused = await limit('youtube.com', 60, rule: 'yt');
+      expect(refused.$1, 409);
+      expect(refused.$2, {
+        'error': 'Change this in Grindset. It asks for a reason first.',
+        'unlockPause': true,
+      });
+      expect(controller.rules.single.dailyMinutes, 30);
+    });
+
+    test('tracking off says so and saves nothing', () async {
+      await pair();
+      await controller.disableTracking();
+      expect((await site('youtube.com')).$2, {'enabled': false});
+      expect((await limit('youtube.com', 15)).$1, 409);
+      expect(controller.rules, isEmpty);
+    });
+
+    test('the earned minutes and when the next one comes', () async {
+      await pair();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'yt',
+          name: 'YouTube',
+          sources: ['web:youtube.com'],
+          dailyMinutes: 60,
+        ),
+      );
+      controller.history = [
+        FocusSession(
+          id: 'morning',
+          phase: SessionPhase.focus,
+          start: now.subtract(const Duration(minutes: 22)),
+          end: now,
+        ),
+      ];
+      final balance = controller.earnedBalance!;
+      expect((await site(null)).$2['earned'], {
+        'left': balance.left,
+        'nextIn': balance.nextIn,
+      });
+    });
+  });
+
+  test(
+    'an app without the popup requests answers that it does not know them',
+    () async {
+      await pair();
+      expect(
+        (await request('/v1/site', body: {'domain': 'youtube.com'})).$1,
+        404,
+      );
+      expect(
+        (await request(
+          '/v1/limit',
+          body: {'domain': 'youtube.com', 'minutes': 15},
+        )).$1,
+        404,
+      );
+    },
+  );
+
   test('health records only authenticated successful policy requests and resets on disconnect', () async {
     expect(bridge.isListening, isTrue);
     expect(bridge.lastPolicyRequestAt, isNull);

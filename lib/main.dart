@@ -193,6 +193,8 @@ Future<void> main(List<String> args) async {
         restrictions: controller.websiteRestrictions,
         askForPass: (host, reason) =>
             controller.requestPass('web:$host', name: host, reason: reason),
+        siteStatus: controller.siteStatus,
+        limitSite: controller.limitSite,
       );
       try {
         await bridge.start();
