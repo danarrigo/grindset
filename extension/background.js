@@ -1,4 +1,4 @@
-import {hostFromUrl, buildRules, restrictionForHost, badge, MAX_DYNAMIC_RULES} from "./policy.js";
+import {hostFromUrl, websiteHost, buildRules, restrictionForHost, badge, MAX_DYNAMIC_RULES} from "./policy.js";
 
 const base = "http://127.0.0.1:47831/v1";
 const DISCONNECT_FAILURES = 3;
@@ -64,6 +64,12 @@ async function request(path, body, paired = true, timeout = 4000) {
   if (!response.ok) {
     const error = new Error(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
     if (response.status === 401) error.unpaired = true;
+    error.status = response.status;
+    if (response.status === 409) {
+      const refusal = await response.json().catch(() => null);
+      if (typeof refusal?.error === "string") error.message = refusal.error;
+      error.unlockPause = refusal?.unlockPause === true;
+    }
     throw error;
   }
   return response.json();
@@ -209,7 +215,37 @@ async function report(sender, message) {
   if (sent) await refresh();
 }
 
+// What the popup shows. Only the host is sent, and asking is not using.
+async function siteStatus(domain) {
+  try {
+    return {ok: true, status: await request("/site", {domain})};
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  // An app from before the popup: the balance its rules carry, nothing more.
+  const config = await refresh();
+  return {ok: true, legacy: true, status: {enabled: config.enabled, ...(Number.isInteger(config.earnedLeft) ? {earned: {left: config.earnedLeft}} : {})}};
+}
+
+async function limitSite(message) {
+  const domain = websiteHost(message.domain);
+  if (!domain) throw new Error("Open a website to limit it.");
+  const rule = typeof message.rule === "string" ? message.rule : null;
+  const status = await request("/limit", {domain, minutes: message.minutes, rule});
+  await syncing?.catch(() => {});
+  await refresh().catch(() => {});
+  return {ok: true, status};
+}
+
+function popupFailure(error) {
+  return {ok: false, error: error.message, unpaired: Boolean(error.unpaired), offline: !error.status, unlockPause: Boolean(error.unlockPause)};
+}
+
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  if (sender.url === chrome.runtime.getURL("popup.html") && (message.type === "status" || message.type === "limit")) {
+    (message.type === "status" ? siteStatus(websiteHost(message.domain)) : limitSite(message)).then(reply, error => reply(popupFailure(error)));
+    return true;
+  }
   (async () => {
     if (message.type === "heartbeat" && sender.tab) { await report(sender, message); return {ok: true}; }
     if (message.type === "pair" && sender.url === chrome.runtime.getURL("setup.html")) {
@@ -261,4 +297,3 @@ chrome.tabs.onUpdated.addListener((_id, change, tab) => {
 });
 chrome.windows.onFocusChanged.addListener(() => report().catch(() => {}));
 chrome.idle.onStateChanged.addListener(() => report().catch(() => {}));
-chrome.action.onClicked.addListener(() => chrome.runtime.openOptionsPage());

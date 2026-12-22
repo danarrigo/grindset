@@ -12,6 +12,7 @@ import 'core/focus_session.dart';
 import 'core/focus_profile.dart';
 import 'core/budget_warning.dart';
 import 'core/service_catalog.dart';
+import 'core/site_limit.dart';
 import 'data/local_store.dart';
 import 'data/shared_state.dart';
 import 'platform/native_tracker.dart';
@@ -2745,6 +2746,82 @@ class AppController extends ChangeNotifier {
             },
       ],
     };
+  }
+
+  /// What the browser's toolbar popup shows: the earned minutes, and the
+  /// daily limit on [host] with the least time left. Asking is not using.
+  Map<String, Object> siteStatus(String? host) {
+    final balance = earnedBalance;
+    final status = <String, Object>{
+      'enabled': trackingEnabled,
+      if (balance != null)
+        'earned': {'left': balance.left, 'nextIn': balance.nextIn},
+    };
+    if (host == null || !trackingEnabled) return status;
+    final limits = siteLimits(rules, host);
+    final left = {
+      for (final rule in limits)
+        rule: Duration(minutes: rule.dailyMinutes!) - ruleUsage(rule),
+    };
+    final shown = limits.isEmpty
+        ? null
+        : (limits..sort((a, b) => left[a]!.compareTo(left[b]!))).first;
+    status['site'] = {
+      'name': sourceName('web:$host'),
+      if (shown != null)
+        'limit': {
+          'rule': shown.id,
+          'name': shown.name,
+          'minutes': shown.dailyMinutes!,
+          'left': left[shown]! <= Duration.zero
+              ? 0
+              : (left[shown]!.inSeconds + 59) ~/ 60,
+          'own': limits.length == 1 && limitsOnlySite(shown, host),
+        },
+    };
+    return status;
+  }
+
+  /// Sets a daily limit on [host] from the browser: a new rule as the
+  /// Activity page makes it when [rule] is null, otherwise a new daily limit
+  /// on that rule, which must still be the only one and cover only [host].
+  Future<Map<String, Object>> limitSite(
+    String host,
+    int minutes, {
+    String? rule,
+  }) async {
+    if (!trackingEnabled) {
+      throw const SiteLimitRefused(
+        'Tracking is off in Grindset, so nothing is blocked.',
+      );
+    }
+    final limits = siteLimits(rules, host);
+    final old = limits.length == 1 ? limits.single : null;
+    if (rule == null ? limits.isNotEmpty : old?.id != rule) {
+      throw const SiteLimitRefused('This changed in Grindset. Try again.');
+    }
+    if (old != null && !limitsOnlySite(old, host)) {
+      throw const SiteLimitRefused('Change it in Grindset.');
+    }
+    try {
+      await saveRule(
+        old == null
+            ? siteLimitRule(_uuid.v4(), host, minutes)
+            : ActivityRule.fromJson({
+                ...old.toJson(),
+                'daily_minutes': minutes,
+              }),
+        baseRevision: old == null ? 0 : ruleRevision(old.id),
+      );
+    } on StrictModeLocked catch (error) {
+      throw SiteLimitRefused(error.message);
+    } on UnlockPauseNeeded {
+      throw const SiteLimitRefused(
+        'Change this in Grindset. It asks for a reason first.',
+        unlockPause: true,
+      );
+    }
+    return siteStatus(host);
   }
 
   /// Why [source] is blocked now, or null. [reasons] remembers each rule's
