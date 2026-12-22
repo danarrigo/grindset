@@ -28,7 +28,7 @@ if has "grindset-$version-browser-extension.zip"; then
   echo "  4. To update, unzip the new version over the same place and choose **Reload** on the extensions page."
 fi
 if has "grindset-$version-android-arm64.apk"; then
-  echo "- **Android (64-bit ARM phones):** \`grindset-$version-android-arm64.apk\`. Open it on your phone and allow your browser to install apps when Android asks. To update, install the new APK over your current one. Uninstalling first deletes the data on the phone."
+  echo "- **Android:** Grindset for Android is coming soon. \`grindset-$version-android-arm64.apk\` is an early test build for 64-bit ARM phones, not the launch version. If you test it, install each new APK over the last one. Uninstalling first deletes the data on the phone."
 fi
 if has "SHA256SUMS.txt"; then
   echo "- **Checking a download:** \`SHA256SUMS.txt\` lists each file's SHA-256 checksum. On Windows, run \`Get-FileHash <file>\` in PowerShell and compare. On Linux or macOS, run \`sha256sum -c SHA256SUMS.txt\` in the download folder."
