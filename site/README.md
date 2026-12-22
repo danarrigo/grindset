@@ -1,6 +1,8 @@
 # Grindset downloads
 
-This repository holds the public release files and the update feed. The Grindset website lives at grindset.now. The app source is private.
+This repository holds the public release files and the update feed. The Grindset website lives at grindset.now. The source code is open at [danarrigo/grindset](https://github.com/danarrigo/grindset) under the MIT License.
+
+Grindset runs on Windows, with browser extensions for Chrome-family browsers and Firefox. Android is coming soon. Until then, releases include an Android APK as an early test build.
 
 - [Downloads](https://github.com/danarrigo/grindset-releases/releases/latest)
 - [Website](https://grindset.now/)

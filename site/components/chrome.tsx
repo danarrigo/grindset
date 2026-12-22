@@ -109,7 +109,15 @@ export function SiteFooter() {
           </nav>
         </div>
         <p className="mt-7 max-w-[68ch] text-[13px] leading-relaxed">
-          The app source is private. This website counts visits with Cloudflare Web Analytics, which uses no cookies.
+          The{" "}
+          <a
+            href="https://github.com/danarrigo/grindset"
+            className="text-muted underline transition-colors duration-150 hover:text-ink"
+          >
+            source code
+          </a>{" "}
+          is open under the MIT License. This website counts visits with Cloudflare Web Analytics, which uses no
+          cookies.
         </p>
       </div>
     </footer>
