@@ -964,7 +964,6 @@ class _RuleEditorState extends State<RuleEditor> {
     );
   }
 
-  /// Outlined when off, brand green when on, so every option reads as tappable.
   /// One row of daily limit choices with its Custom field. [days] names the
   /// days it is for, when the weekend has its own row.
   Widget _limitRow({
@@ -1038,6 +1037,7 @@ class _RuleEditorState extends State<RuleEditor> {
     ),
   );
 
+  /// Outlined when off, brand green when on, so every option reads as tappable.
   Widget _choice({
     required String label,
     String? semanticsLabel,
