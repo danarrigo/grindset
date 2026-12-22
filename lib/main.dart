@@ -99,7 +99,9 @@ Future<void> main(List<String> args) async {
           onDownloaded: controller.reloadSharedState,
         );
         controller.onSharedChange = cloud.requestSync;
-        controller.askAi = cloud.checkUnlock;
+        void offerAi() => controller.askAi = cloud?.aiCheck;
+        cloud.addListener(offerAi);
+        offerAi();
       } catch (error) {
         startupWarning = [
           ?startupWarning,

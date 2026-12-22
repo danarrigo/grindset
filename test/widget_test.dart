@@ -220,6 +220,49 @@ void main() {
     controller.dispose();
   });
 
+  testWidgets('a block screen offers the AI only while it can be asked', (
+    tester,
+  ) async {
+    viewport(tester, const Size(1280, 900));
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _WindowsTracker(),
+      clock: () => DateTime.utc(2026, 11, 10, 10),
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    final changes = ValueNotifier(0);
+    addTearDown(() async {
+      changes.dispose();
+      controller.dispose();
+      await store.close();
+    });
+    await controller.saveRule(
+      ActivityRule(id: 'chat', name: 'Chat', sources: ['windows:discord.exe']),
+    );
+    controller.blockedSource = 'windows:discord.exe';
+    controller.blockMessage = AppController.noEarnedTime;
+    await tester.pumpWidget(
+      GrindsetApp(controller: controller, changes: changes),
+    );
+    await tester.pumpAndSettle();
+    final ask = find.text('Need it? Ask AI for a few minutes');
+    expect(find.text('Not now,\nDiscord.'), findsOneWidget);
+    expect(ask, findsNothing);
+
+    controller.askAi = ({
+      required what,
+      required because,
+      required reason,
+      required localTime,
+      required unlocksToday,
+    }) async => (allow: false, message: 'No', minutes: null);
+    changes.value++;
+    await tester.pumpAndSettle();
+    expect(ask, findsOneWidget);
+  });
+
   Future<(AppController, LocalStore)> open({DateTime Function()? clock}) async {
     final store = LocalStore.memory();
     final controller = AppController(
@@ -756,6 +799,45 @@ void main() {
     // The Focus line is the one place on the desktop that states it.
     expect(find.textContaining('12 min left'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('earned time explains breaks and the AI only when offered', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    viewport(tester, const Size(390, 844));
+    await controller.saveRule(
+      ActivityRule(id: 'video', name: 'Video', sources: ['web:youtube.com']),
+    );
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    Future<({bool breaks, bool ai})> explained() async {
+      await tester.tap(find.textContaining('Earned  ', findRichText: true));
+      await tester.pumpAndSettle();
+      expect(find.text('How earned time works'), findsOneWidget);
+      final shown = (
+        breaks: find.text('Breaks').evaluate().isNotEmpty,
+        ai: find.text('Asking AI').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      return shown;
+    }
+
+    expect(await explained(), (breaks: false, ai: false));
+
+    await controller.setUnlockPause(30);
+    controller.askAi = ({
+      required what,
+      required because,
+      required reason,
+      required localTime,
+      required unlocksToday,
+    }) async => (allow: false, message: 'No', minutes: null);
+    expect(await explained(), (breaks: true, ai: true));
+
+    await controller.setStrictMode(true);
+    expect(await explained(), (breaks: false, ai: true));
   });
 
   testWidgets('all mobile pages fit at 320 pixels with enlarged text', (

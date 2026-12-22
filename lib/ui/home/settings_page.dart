@@ -411,14 +411,16 @@ extension _SettingsPage on _HomeState {
                   'Spend in your rule apps',
                   "Apps and sites in a rule that blocks something open only while you have minutes left. Time in them on any of your devices uses them up. The rule's own limit still applies.",
                 ),
-                (
-                  'Breaks',
-                  'A 15-minute break lifts limits and Lock hours, but rule apps still need earned minutes.',
-                ),
-                (
-                  'Asking AI',
-                  'If you really need a blocked app, explain why on its block screen. Time the AI gives is free.',
-                ),
+                if (c.breaksOffered)
+                  (
+                    'Breaks',
+                    'A 15-minute break lifts limits and Lock hours, but rule apps still need earned minutes.',
+                  ),
+                if (c.askAi != null)
+                  (
+                    'Asking AI',
+                    'If you really need a blocked app, explain why on its block screen. Time the AI gives is free.',
+                  ),
               ]) ...[
                 Text(
                   title,

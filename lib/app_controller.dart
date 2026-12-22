@@ -1105,6 +1105,8 @@ class AppController extends ChangeNotifier {
 
   bool get onBreak => breakUntil != null && now.isBefore(breakUntil!);
 
+  bool get breaksOffered => unlockPause > 0 && !strictMode;
+
   /// Whether loosening something now first needs the unlock pause.
   bool get needsUnlockPause =>
       unlockPause > 0 &&
