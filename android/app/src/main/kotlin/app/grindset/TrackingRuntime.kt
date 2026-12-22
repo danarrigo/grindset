@@ -31,6 +31,8 @@ object TrackingRuntime {
     private var stoppingEngine = false
     @Volatile private var cachedInstantAvailable: Boolean? = null
 
+    val hasEngine: Boolean get() = cachedEngine != null
+
     fun engine(context: Context, shellArgs: Array<String>? = null): FlutterEngine {
         cachedEngine?.let { return it }
         val app = context.applicationContext
@@ -245,6 +247,10 @@ object TrackingRuntime {
                 "saveExport" -> ExportFile.save(context, activity.get(),
                     checkNotNull(call.argument<String>("path")), checkNotNull(call.argument<String>("name")), result)
                 "hasUsageAccess" -> result.success(UsageReader.hasAccess(context))
+                "launchHandled" -> {
+                    activity.get()?.let { forgetLaunch(it) }
+                    result.success(null)
+                }
                 "initializeTracking" -> {
                     val prefs = preferences(context)
                     // A stop from the notification is authoritative, even if Dart was killed.
@@ -426,9 +432,32 @@ object TrackingRuntime {
         channel?.invokeMethod("studyRequested", mapOf("start" to start, "source" to source))
     }
 
+    /** Dart asked for this screen's launch details at startup, long ago; it asks again now. */
+    fun activityCreated() {
+        channel?.invokeMethod("activityCreated", null)
+    }
+
+    /** The press that opened [host] was acted on, or belongs to an earlier life of it. */
+    fun forgetLaunch(host: Activity) {
+        host.intent = Intent(host.intent).setAction(Intent.ACTION_MAIN)
+    }
+
     fun dismissRequested() {
         channel?.invokeMethod("dismissRequested", null)
     }
+}
+
+internal enum class LaunchStep { NONE, ANNOUNCE, FORGET }
+
+/**
+ * A recreated screen keeps the intent of its first life, whose press was
+ * already handled. A new screen on an engine that already ran must tell Dart,
+ * which asked for launch details only once, at startup.
+ */
+internal fun launchStep(restored: Boolean, engineWasRunning: Boolean): LaunchStep = when {
+    restored -> LaunchStep.FORGET
+    engineWasRunning -> LaunchStep.ANNOUNCE
+    else -> LaunchStep.NONE
 }
 
 internal fun permissionIssue(usageAccess: Boolean, notificationsAllowed: () -> Boolean, channelBlocked: () -> Boolean): String? =

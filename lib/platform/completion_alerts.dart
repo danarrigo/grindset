@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -20,7 +23,7 @@ class CompletionAlerts {
   Future<void> _initialize() => _initialization ??=
       () async {
         final ready = await _plugin.initialize(
-          onDidReceiveNotificationResponse: _respond,
+          onDidReceiveNotificationResponse: _pressed,
           settings: const InitializationSettings(
             android: AndroidInitializationSettings('ic_notification'),
             windows: WindowsInitializationSettings(
@@ -48,8 +51,9 @@ class CompletionAlerts {
   static const _focusAction = 'timer_focus';
   void Function(SessionPhase? start)? _onTimer;
 
-  Future<NotificationAppLaunchDetails?>? _launch;
-  bool _launchHandled = false;
+  static const _usage = MethodChannel('app.grindset/usage');
+  Future<void> _launchTail = Future.value();
+  int _presses = 0;
 
   /// Hears taps on the update notification: [handler] gets its version, and
   /// whether Download update was pressed. Includes the tap that started the
@@ -58,7 +62,7 @@ class CompletionAlerts {
     void Function(String version, {required bool download}) handler,
   ) async {
     _onUpdate = handler;
-    await _respondToLaunch(_updatePayload);
+    await _respondToLaunch();
   }
 
   /// Hears presses on the timer's notice: [handler] gets the timer a button
@@ -68,22 +72,49 @@ class CompletionAlerts {
     void Function(SessionPhase? start) handler,
   ) async {
     _onTimer = handler;
-    await _respondToLaunch(_timerPayload);
+    await _respondToLaunch();
   }
 
-  Future<void> _respondToLaunch(String payload) async {
-    await _initialize();
-    if (!android) return;
-    final launch = await (_launch ??= _plugin
-        .getNotificationAppLaunchDetails());
-    final response = launch?.notificationResponse;
-    if (_launchHandled ||
-        launch?.didNotificationLaunchApp != true ||
-        response == null ||
-        !(response.payload ?? '').startsWith(payload)) {
-      return;
+  /// Android opened a screen on the running app, maybe from a notice.
+  Future<void> activityCreated() => _respondToLaunch();
+
+  /// Android remembers the press that opened a screen. Once acted on, Android
+  /// forgets it, so no later check acts on it again.
+  Future<void> _respondToLaunch() {
+    final check = _launchTail.then((_) async {
+      await _initialize();
+      if (!android) return;
+      final presses = _presses;
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      final response = launch?.notificationResponse;
+      // A press heard meanwhile is the same one, already acted on.
+      if (presses != _presses ||
+          launch?.didNotificationLaunchApp != true ||
+          response == null) {
+        return;
+      }
+      final payload = response.payload ?? '';
+      final bound = payload.startsWith(_timerPayload)
+          ? _onTimer != null
+          : payload.startsWith(_updatePayload) && _onUpdate != null;
+      if (!bound) return;
+      await _usage.invokeMethod<void>('launchHandled');
+      _respond(response);
+    });
+    _launchTail = check.then<void>(
+      (_) {},
+      onError: (Object error, StackTrace stack) {},
+    );
+    return check;
+  }
+
+  void _pressed(NotificationResponse response) {
+    if (android) {
+      _presses++;
+      unawaited(
+        _usage.invokeMethod<void>('launchHandled').catchError((Object _) {}),
+      );
     }
-    _launchHandled = true;
     _respond(response);
   }
 

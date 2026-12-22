@@ -289,6 +289,7 @@ class NativeTracker {
     required void Function() onForegroundChanged,
     required void Function(String source) onPassRequested,
     Future<void> Function(bool start, String? source)? onStudyRequested,
+    Future<void> Function()? onActivityCreated,
   }) {
     channel.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -306,6 +307,8 @@ class NativeTracker {
             arguments['start'] == true,
             arguments['source'] as String?,
           );
+        case 'activityCreated':
+          await onActivityCreated?.call();
         default:
           throw MissingPluginException(
             'Unknown Android callback: ${call.method}',

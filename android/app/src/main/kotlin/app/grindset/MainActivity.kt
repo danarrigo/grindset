@@ -3,13 +3,17 @@ package app.grindset
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterShellArgs
 
 class MainActivity : FlutterActivity() {
+    private var engineWasRunning = false
+
     override fun provideFlutterEngine(context: Context): FlutterEngine {
         TrackingRuntime.attach(this)
+        engineWasRunning = TrackingRuntime.hasEngine
         val shellArgs = if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             FlutterShellArgs.fromIntent(intent).toArray()
         } else {
@@ -19,6 +23,15 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun shouldDestroyEngineWithHost(): Boolean = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        when (launchStep(restored = savedInstanceState != null, engineWasRunning)) {
+            LaunchStep.FORGET -> TrackingRuntime.forgetLaunch(this)
+            LaunchStep.ANNOUNCE -> TrackingRuntime.activityCreated()
+            LaunchStep.NONE -> {}
+        }
+    }
 
     override fun onResume() {
         super.onResume()

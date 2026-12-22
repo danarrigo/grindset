@@ -1562,6 +1562,8 @@ class AppController extends ChangeNotifier {
                   ? Future<void>.value()
                   : startStudy(source)
             : endStudy(),
+        onActivityCreated: () async =>
+            await completionAlerts?.activityCreated(),
       );
       try {
         await _adoptAndroidStatus(

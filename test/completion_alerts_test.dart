@@ -87,6 +87,15 @@ void main() {
               );
           }
         });
+    // Android forgets the press that opened its screen once Dart handled it.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(NativeTracker.channel, (call) async {
+          if (call.method != 'launchHandled') {
+            throw StateError('Unexpected Android request: ${call.method}');
+          }
+          launch = null;
+          return null;
+        });
     store = LocalStore.memory();
     controller = AppController(
       store: store,
@@ -102,6 +111,8 @@ void main() {
     await store.close();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(NativeTracker.channel, null);
     debugDefaultTargetPlatformOverride = null;
   });
 
