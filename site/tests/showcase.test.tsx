@@ -1,22 +1,35 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { DemoAppProvider } from "@/components/demo-app";
 import { DesktopScene } from "@/components/desktop-scene";
 import { FaqAccordion } from "@/components/faq-accordion";
-import { activityItems, durationText, earnedMinutes, revealScript } from "@/lib/demo";
+import { activityItems, blockedSites, blockFor, durationText, earnedMinutes, lockHoursAt, timeLabel } from "@/lib/demo";
 
-beforeEach(() => {
+const stubMotion = (reduced: boolean) =>
   vi.stubGlobal(
     "matchMedia",
     vi.fn().mockReturnValue({
-      matches: true,
+      matches: reduced,
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
     }),
   );
-});
+
+const renderScene = () =>
+  render(
+    <DemoAppProvider>
+      <DesktopScene />
+    </DemoAppProvider>,
+  );
+
+const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+const reason = () => (screen.getByLabelText("Why do you need it?") as HTMLInputElement).value;
+
+beforeEach(() => stubMotion(true));
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -53,53 +66,113 @@ test("FaqAccordion expands and collapses questions", () => {
 });
 
 test("DesktopScene lets visitors try the session and rules in one place", () => {
-  render(<DesktopScene />);
+  renderScene();
   expect(screen.getByRole("region", { name: "Try Grindset" })).toBeTruthy();
-  expect(screen.getByText("18:00")).toBeTruthy();
+  expect(screen.getByRole("timer").textContent).toBe("18:00");
 
   fireEvent.click(screen.getByRole("button", { name: "End session" }));
-  expect(screen.getByText("Strict mode is on. This session can’t end early.").className).toContain("opacity-100");
+  expect(screen.getByText("Strict mode is on. This session can’t end early.")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("tab", { name: "Rules" }));
+  expect(screen.getByRole("img", { name: "Extension badge showing 3 earned minutes" })).toBeTruthy();
   fireEvent.click(screen.getByRole("switch", { name: "Strict mode" }));
   fireEvent.click(screen.getByRole("switch", { name: "Earned time" }));
   expect(screen.queryByLabelText(/Extension badge/)).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Focus" }));
+  expect(screen.queryByText("Strict mode is on. This session can’t end early.")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "End session" }));
-  expect(screen.getByRole("button", { name: "Lock in" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "50 min" }));
+  expect(screen.getByRole("timer").textContent).toBe("50:00");
+  fireEvent.click(screen.getByRole("button", { name: "Lock in" }));
+  expect(screen.getByRole("button", { name: "End session" })).toBeTruthy();
+  expect(screen.getByText("50 min left", { exact: false })).toBeTruthy();
 });
 
-test("the scene's AI ask fills in a scripted excuse whatever the visitor types, then answers", () => {
-  render(<DesktopScene />);
+test("an urge is denied and a real need opens the door, then it shuts again", () => {
+  vi.useFakeTimers();
+  renderScene();
   fireEvent.click(screen.getByRole("tab", { name: "Reddit" }));
-  expect(screen.getByText("reddit.com stays shut.")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Ask AI for a few minutes" }));
+  expect(screen.getByText(/Not now,\s+Reddit\./)).toBeTruthy();
+  expect(reason()).toBe("");
 
-  const input = () => screen.getByLabelText("Explain why you need to unlock") as HTMLInputElement;
-  const askButton = () => screen.getByRole("button", { name: "Ask AI" }) as HTMLButtonElement;
-  fireEvent.change(input(), { target: { value: "qwe" } });
-  expect(input().value).toBe("One");
-  expect(askButton().disabled).toBe(true);
-
-  fireEvent.change(input(), { target: { value: "x".repeat(200) } });
-  expect(input().value).toBe("One quick scroll, I’ll be fast");
-  fireEvent.click(askButton());
+  fireEvent.click(screen.getByRole("button", { name: "One quick scroll" }));
+  expect(reason()).toBe("One quick scroll, I’ll be fast");
   expect(screen.getByText("Denied.")).toBeTruthy();
-  expect(screen.getByText("A quick scroll is how the hour goes. Stay with it.")).toBeTruthy();
+  expect(screen.getByText("Denied. A quick scroll is how the hour goes. Stay with it.")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(input().value).toBe("");
-  fireEvent.change(input(), { target: { value: "x".repeat(200) } });
-  expect(input().value).toBe("I need the thread that fixes my Python error");
-  fireEvent.click(askButton());
-  expect(screen.getByText("Allowed · 10 min.")).toBeTruthy();
-  expect(screen.getByText("Okay, 10 minutes for that thread.")).toBeTruthy();
+  const need = () => fireEvent.click(screen.getByRole("button", { name: "Fix a Python error" }));
+  need();
+  expect(screen.getByText("Denied.")).toBeTruthy();
+  wait(2300);
+  need();
+  expect(reason()).toBe("I need the thread that fixes my Python error");
+  expect(screen.queryByText("Denied.")).toBeNull();
+  expect(screen.getByText(/Open for\s+10 min\./)).toBeTruthy();
+  expect(screen.getByText(/^Until .+\. Okay, 10 minutes for that thread\.$/)).toBeTruthy();
+  wait(1350);
+  expect(screen.getByText("09:59 left")).toBeTruthy();
+  wait(4600 + 760);
+  expect(screen.getByText(/Not now,\s+Reddit\./)).toBeTruthy();
+  expect(reason()).toBe("");
+});
 
-  fireEvent.click(screen.getByRole("tab", { name: "YouTube" }));
-  fireEvent.click(screen.getByRole("button", { name: "Ask AI for a few minutes" }));
-  expect(input().value).toBe("");
-  fireEvent.change(input(), { target: { value: "abcd" } });
-  expect(input().value).toBe("Just");
+test("the door plays by itself in view until a visitor takes over", () => {
+  vi.useFakeTimers();
+  stubMotion(false);
+  let seen: (entries: { isIntersecting: boolean }[]) => void = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: typeof seen) {
+        seen = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  renderScene();
+  wait(5000);
+  expect(reason()).toBe("");
+
+  act(() => seen([{ isIntersecting: true }]));
+  wait(1500 + 28 * 7);
+  expect(reason()).toBe("Just 10");
+  wait(3500);
+  expect(screen.getByText("Denied.")).toBeTruthy();
+  expect(screen.getByText("Denied.").closest("[role='status']")).toBeNull();
+
+  act(() => seen([{ isIntersecting: false }]));
+  expect(reason()).toBe("");
+
+  act(() => seen([{ isIntersecting: true }]));
+  fireEvent.click(screen.getByRole("tab", { name: "X" }));
+  wait(30_000);
+  expect(reason()).toBe("");
+  expect(screen.getByText(/Not now,\s+X\./)).toBeTruthy();
+});
+
+test("blocks are worded like the extension's block page", () => {
+  const [youtube, x, reddit] = blockedSites;
+  const now = new Date(2026, 11, 22, 10, 7);
+  const end = new Date(2026, 11, 22, 10, 25);
+  const session = { left: 18 * 60, done: 0.28, end };
+  const limit = { label: "Daily limit reached", detail: "Opens again tomorrow", done: 1 };
+  expect(blockFor(youtube, session, now)).toEqual({
+    label: "Focus session",
+    detail: `18 min left · ends ${timeLabel(end)}`,
+    done: 0.28,
+  });
+  expect(blockFor(youtube, { ...session, end: null }, null).detail).toBe("18 min left");
+  expect(blockFor(youtube, null, now)).toEqual(limit);
+  expect(blockFor(x, session, now)).toEqual(limit);
+  expect(blockFor(reddit, session, null)).toMatchObject({ label: "Lock hours", detail: "" });
+
+  const noon = new Date(2026, 11, 22, 12, 0);
+  expect(blockFor(reddit, session, now)).toEqual(lockHoursAt(now));
+  expect(lockHoursAt(now).detail).toBe(`1 hr 53 min left · ends ${timeLabel(noon)}`);
+  expect(lockHoursAt(now).done).toBeCloseTo(67 / 180);
+  expect(lockHoursAt(noon).detail).toContain("2 hr left");
 });
 
 test("durationText and activityItems format and rank the activity list", () => {
@@ -115,7 +188,7 @@ test("durationText and activityItems format and rank the activity list", () => {
 });
 
 test("DesktopScene Activity tab switches range and Limit jumps to Rules", () => {
-  render(<DesktopScene />);
+  renderScene();
   fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
   expect(screen.getByText("2 hr 3 min")).toBeTruthy();
   expect(screen.getByText("Unlocked once today: a lecture video.")).toBeTruthy();
@@ -126,7 +199,7 @@ test("DesktopScene Activity tab switches range and Limit jumps to Rules", () => 
 });
 
 test("DesktopScene Devices tab removes another device only after confirming", () => {
-  render(<DesktopScene />);
+  renderScene();
   fireEvent.click(screen.getByRole("tab", { name: "Devices" }));
   expect(screen.getByText("Work laptop")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Remove Work laptop from account" }));
@@ -136,11 +209,4 @@ test("DesktopScene Devices tab removes another device only after confirming", ()
   fireEvent.click(screen.getByRole("button", { name: "Remove" }));
   expect(screen.queryByText("Work laptop")).toBeNull();
   expect(screen.getByText("No other devices connected")).toBeTruthy();
-});
-
-test("revealScript shows only as much of the script as was typed", () => {
-  expect(revealScript("Hello", 0)).toBe("");
-  expect(revealScript("Hello", 3)).toBe("Hel");
-  expect(revealScript("Hello", 99)).toBe("Hello");
-  expect(revealScript("Hello", -2)).toBe("");
 });

@@ -3,37 +3,45 @@ export function earnedMinutes(focusedMinutes: number, ratio = 5): number {
   return Math.floor(focusedMinutes / ratio);
 }
 
-export type BlockedSitePreview = {
-  id: string;
-  label: string;
-  domain: string;
-  rule: string;
-  remaining: string;
-};
+export type BlockedSite = { id: "youtube" | "x" | "reddit"; name: string; domain: string };
 
-export const blockedSitePreviews: readonly BlockedSitePreview[] = [
-  {
-    id: "youtube",
-    label: "YouTube",
-    domain: "youtube.com",
-    rule: "Blocked during focus session",
-    remaining: "18 min left in session",
-  },
-  {
-    id: "x",
-    label: "X",
-    domain: "x.com",
-    rule: "All social media · daily budget reached",
-    remaining: "0 min left today",
-  },
-  {
-    id: "reddit",
-    label: "Reddit",
-    domain: "reddit.com",
-    rule: "Locked during Lock hours",
-    remaining: "Opens at 12:00 PM",
-  },
+export const blockedSites: readonly BlockedSite[] = [
+  { id: "youtube", name: "YouTube", domain: "youtube.com" },
+  { id: "x", name: "X", domain: "x.com" },
+  { id: "reddit", name: "Reddit", domain: "reddit.com" },
 ];
+
+export const timeLabel = (date: Date) => date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+export type Block = { label: string; detail: string; done: number };
+
+const lockHoursLength = 3 * 60;
+
+/** Lock hours that always end on a full hour, one to two hours from now. */
+export function lockHoursAt(now: Date): Block {
+  const end = new Date(now);
+  end.setHours(end.getHours() + 2, 0, 0, 0);
+  const left = Math.floor((end.getTime() - now.getTime()) / 60_000);
+  return {
+    label: "Lock hours",
+    detail: `${durationText(left)} left · ends ${timeLabel(end)}`,
+    done: 1 - left / lockHoursLength,
+  };
+}
+
+/** Why a site is blocked, worded like the extension's block page. `now` is null until the page knows the time. */
+export function blockFor(
+  site: BlockedSite,
+  session: { left: number; done: number; end: Date | null } | null,
+  now: Date | null,
+): Block {
+  if (site.id === "youtube" && session) {
+    const { left, done, end } = session;
+    return { label: "Focus session", detail: `${Math.ceil(left / 60)} min left${end ? ` · ends ${timeLabel(end)}` : ""}`, done };
+  }
+  if (site.id === "reddit") return now ? lockHoursAt(now) : { label: "Lock hours", detail: "", done: 0.5 };
+  return { label: "Daily limit reached", detail: "Opens again tomorrow", done: 1 };
+}
 
 export type ActivityRange = "today" | "week";
 
@@ -77,53 +85,77 @@ export const otherDevices: readonly DemoDevice[] = [
   { id: "laptop", name: "Work laptop", detail: "Windows · Last contacted 2 hr ago" },
 ];
 
-export type ScriptedAsk = { ask: string; allow: boolean; verdict: string; reply: string };
+export type ScriptedAsk = { chip: string; ask: string; reply: string; minutes: number | null };
 
-export const scriptedAsks: Record<string, readonly [ScriptedAsk, ScriptedAsk]> = {
+export const scriptedAsks: Record<BlockedSite["id"], readonly [ScriptedAsk, ScriptedAsk]> = {
   youtube: [
     {
+      chip: "I’m bored",
       ask: "Just 10 minutes of YouTube, I’m bored",
-      allow: false,
-      verdict: "Denied",
       reply: "That sounds like boredom, not a need. Back to work.",
+      minutes: null,
     },
     {
+      chip: "Lecture for class",
       ask: "I need the lecture video for today’s problem set",
-      allow: true,
-      verdict: "Allowed · 25 min",
       reply: "Okay, 25 minutes for that lecture.",
+      minutes: 25,
     },
   ],
   x: [
     {
+      chip: "What’s trending",
       ask: "Just want to see what’s trending real quick",
-      allow: false,
-      verdict: "Denied",
       reply: "Trending can wait until your session ends.",
+      minutes: null,
     },
     {
+      chip: "Outage status",
       ask: "Our team posts the outage status on X, I need it now",
-      allow: true,
-      verdict: "Allowed · 5 min",
       reply: "Okay, 5 minutes to check the status.",
+      minutes: 5,
     },
   ],
   reddit: [
     {
+      chip: "One quick scroll",
       ask: "One quick scroll, I’ll be fast",
-      allow: false,
-      verdict: "Denied",
       reply: "A quick scroll is how the hour goes. Stay with it.",
+      minutes: null,
     },
     {
+      chip: "Fix a Python error",
       ask: "I need the thread that fixes my Python error",
-      allow: true,
-      verdict: "Allowed · 10 min",
       reply: "Okay, 10 minutes for that thread.",
+      minutes: 10,
     },
   ],
 };
 
-export function revealScript(script: string, typed: number): string {
-  return script.slice(0, Math.min(Math.max(0, typed), script.length));
+export type Budget = { left: number; spent: boolean; using: number | null; step: number };
+
+export const dailyBudget = 30;
+export const fullBudget: Budget = { left: dailyBudget, spent: false, using: null, step: 0 };
+
+const budgetApps = [0, 9, 2, 17, 5, 12, 1, 8, 19, 3, 14, 7];
+const budgetMinutes = [4, 3, 5, 2, 4, 3, 5, 4];
+
+/** One shared limit: each step another app uses some of it, then all of them shut, then the day starts over. */
+export function nextBudget({ left, spent, step }: Budget): Budget {
+  if (spent) return fullBudget;
+  if (left === 0) return { left, spent: true, using: null, step };
+  return {
+    left: Math.max(0, left - budgetMinutes[step % budgetMinutes.length]),
+    spent: false,
+    using: budgetApps[step % budgetApps.length],
+    step: step + 1,
+  };
+}
+
+export const tallyGroups = 5;
+export const tallyStrokes = 5;
+
+/** How much of one tally stroke is drawn when `progress` of all of them are, from 0 to 1. */
+export function strokeFill(progress: number, index: number): number {
+  return Math.min(1, Math.max(0, progress * tallyGroups * tallyStrokes - index));
 }
