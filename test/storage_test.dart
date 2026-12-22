@@ -24,6 +24,8 @@ void main() {
       final store = LocalStore.memory();
       addTearDown(store.close);
       await store.saveSetting('timezone', 'Asia/Tokyo');
+      await store.saveSetting('block_warnings_enabled', 'false');
+      await store.saveSetting('session_breaks_enabled', 'false');
       await store.saveSetting(
         'browser_pair_token',
         'never-export-pairing-secret',
@@ -51,7 +53,11 @@ void main() {
       expect(archive['format'], 'grindset-export');
       expect(archive['version'], 1);
       expect(archive['exported_at'], '2026-11-11T00:00:00.000Z');
-      expect(archive['settings'], {'timezone': 'Asia/Tokyo'});
+      expect(archive['settings'], {
+        'block_warnings_enabled': 'false',
+        'session_breaks_enabled': 'false',
+        'timezone': 'Asia/Tokyo',
+      });
       expect(
         (archive['intervals'] as List).single['source'],
         'android:example.app',

@@ -392,6 +392,8 @@ void _writeArchive(
       'tracking_enabled',
       'completion_alerts_enabled',
       'budget_warnings_enabled',
+      'block_warnings_enabled',
+      'session_breaks_enabled',
       'android_imported_until',
       'tracking_interruption',
     };

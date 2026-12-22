@@ -24,6 +24,8 @@ class _Alerts extends CompletionAlerts {
     required bool enabled,
     FocusSession? session,
     bool paused = false,
+    String? focused,
+    bool offerBreak = true,
   }) async => null;
   @override
   Future<String?> showBudgetWarnings(

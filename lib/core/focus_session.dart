@@ -1,3 +1,5 @@
+import 'activity.dart';
+
 enum SessionPhase { focus, rest }
 
 class FocusSession {
@@ -80,3 +82,27 @@ class PausedFocus {
     left: Duration(milliseconds: json['left_ms'] as int),
   );
 }
+
+/// Time focused between [from] and [until] in [sessions]: focus phases only,
+/// overlapping time once, a running session up to [until].
+Duration focusedBetween(
+  Iterable<FocusSession> sessions,
+  DateTime from,
+  DateTime until,
+) => combinedUsage(
+  [
+    for (final s in sessions)
+      if (s.phase == SessionPhase.focus &&
+          s.start.isBefore(until) &&
+          s.end.isAfter(from))
+        UsageInterval(
+          id: s.id,
+          deviceId: '',
+          source: 'focus',
+          start: s.start,
+          end: s.end,
+        ),
+  ],
+  from: from,
+  until: until,
+);

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/core/weekly_insights.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -170,5 +171,107 @@ void main() {
     );
     expect(report.total, const Duration(minutes: 105));
     expect(report.recordedDays, 2);
+  });
+
+  group('focus', () {
+    FocusSession focus(
+      String id,
+      DateTime start,
+      Duration length, {
+      SessionPhase phase = SessionPhase.focus,
+    }) => FocusSession(
+      id: id,
+      phase: phase,
+      start: start,
+      end: start.add(length),
+    );
+
+    test('each day and the week count focus phases only, overlapping time '
+        'once, on every device', () {
+      final now = DateTime.utc(2026, 11, 16, 12);
+      final report = WeeklyInsights(
+        intervals: [
+          row(
+            'app',
+            DateTime.utc(2026, 11, 16, 9),
+            DateTime.utc(2026, 11, 16, 10),
+          ),
+        ],
+        rules: const [],
+        deviceId: 'pc',
+        now: now,
+        location: tz.UTC,
+        focus: [
+          focus('a', DateTime.utc(2026, 11, 16, 8), const Duration(hours: 1)),
+          // Another device's session overlapping the first half hour.
+          focus(
+            'b',
+            DateTime.utc(2026, 11, 16, 8, 30),
+            const Duration(hours: 1, minutes: 5),
+          ),
+          focus(
+            'rest',
+            DateTime.utc(2026, 11, 16, 10),
+            const Duration(minutes: 15),
+            phase: SessionPhase.rest,
+          ),
+          focus(
+            'c',
+            DateTime.utc(2026, 11, 13, 7),
+            const Duration(minutes: 25),
+          ),
+          // Older than the 7 days.
+          focus('old', DateTime.utc(2026, 11, 1, 7), const Duration(hours: 3)),
+        ],
+      );
+      expect(report.days.last.focused, const Duration(hours: 1, minutes: 35));
+      expect(report.days[3].focused, const Duration(minutes: 25));
+      expect(
+        [for (final day in report.days) day.focused > Duration.zero],
+        [false, false, false, true, false, false, true],
+      );
+      expect(report.focused, const Duration(hours: 2));
+      // Focus shows whichever device is selected.
+      final phone = WeeklyInsights(
+        intervals: const [],
+        rules: const [],
+        deviceId: 'phone',
+        now: now,
+        location: tz.UTC,
+        focus: [
+          focus('a', DateTime.utc(2026, 11, 16, 8), const Duration(hours: 1)),
+        ],
+      );
+      expect(phone.focused, const Duration(hours: 1));
+    });
+
+    test('a session over midnight is split at midnight in the account '
+        'timezone, and a running one counts up to now', () {
+      final jakarta = tz.getLocation('Asia/Jakarta');
+      // 23:30 to 00:45 in Jakarta, UTC+7.
+      final late = DateTime.utc(2026, 11, 14, 16, 30);
+      final now = DateTime.utc(2026, 11, 16, 3);
+      final report = WeeklyInsights(
+        intervals: const [],
+        rules: const [],
+        deviceId: null,
+        now: now,
+        location: jakarta,
+        focus: [
+          focus('late', late, const Duration(hours: 1, minutes: 15)),
+          // Started 20 minutes ago, planned for 50.
+          focus(
+            'running',
+            now.subtract(const Duration(minutes: 20)),
+            const Duration(minutes: 50),
+          ),
+        ],
+      );
+      expect(report.days[4].date.day, 14);
+      expect(report.days[4].focused, const Duration(minutes: 30));
+      expect(report.days[5].focused, const Duration(minutes: 45));
+      expect(report.days[6].focused, const Duration(minutes: 20));
+      expect(report.focused, const Duration(hours: 1, minutes: 35));
+    });
   });
 }

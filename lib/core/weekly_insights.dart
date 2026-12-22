@@ -1,6 +1,7 @@
 import 'package:timezone/timezone.dart' as tz;
 
 import 'activity.dart';
+import 'focus_session.dart';
 
 class RecordedDay {
   const RecordedDay({
@@ -9,17 +10,22 @@ class RecordedDay {
     required this.hasRecords,
     required this.budgetsReached,
     required this.budgetOverruns,
+    this.focused = Duration.zero,
   });
   final tz.TZDateTime date;
   final Duration usage;
   final bool hasRecords;
   final List<String> budgetsReached;
   final List<({String name, Duration excess})> budgetOverruns;
+
+  /// Time focused that day, on every device.
+  final Duration focused;
 }
 
 /// A projection of confirmed intervals, never an estimate of unobserved time.
 /// One device's, or every device's with overlapping time counted once when
-/// [deviceId] is null.
+/// [deviceId] is null. Focus belongs to the account, so [focused] and each
+/// day's focus count every device's [focus] sessions either way.
 class WeeklyInsights {
   WeeklyInsights({
     required Iterable<UsageInterval> intervals,
@@ -28,6 +34,7 @@ class WeeklyInsights {
     required DateTime now,
     required tz.Location location,
     Iterable<StudyPeriod> study = const [],
+    Iterable<FocusSession> focus = const [],
   }) {
     final local = tz.TZDateTime.from(now, location);
     final start = tz.TZDateTime(
@@ -45,6 +52,13 @@ class WeeklyInsights {
         )
         .toList();
     final studyList = study.toList();
+    final sessions = [
+      for (final s in focus)
+        if (s.phase == SessionPhase.focus &&
+            s.end.isAfter(start) &&
+            s.start.isBefore(now))
+          s,
+    ];
     days = [
       for (var index = 0; index < 7; index++)
         _day(
@@ -58,8 +72,10 @@ class WeeklyInsights {
           rules,
           now,
           studyList,
+          sessions,
         ),
     ];
+    focused = focusedBetween(sessions, start, now);
     total = combinedUsage(recorded, from: start, until: now);
     matched = combinedUsage(
       recorded.where(
@@ -86,6 +102,7 @@ class WeeklyInsights {
   late final Duration total;
   late final Duration matched;
   late final List<({String source, Duration duration})> topSources;
+  late final Duration focused;
   int get recordedDays => days.where((day) => day.hasRecords).length;
   int get budgetDays =>
       days.where((day) => day.budgetsReached.isNotEmpty).length;
@@ -96,6 +113,7 @@ class WeeklyInsights {
     Iterable<ActivityRule> rules,
     DateTime now,
     List<StudyPeriod> study,
+    List<FocusSession> focus,
   ) {
     final start = date.toUtc();
     final next = tz.TZDateTime(
@@ -136,6 +154,7 @@ class WeeklyInsights {
           if (budget.used > budget.limit)
             (name: budget.name, excess: budget.used - budget.limit),
       ],
+      focused: focusedBetween(focus, start, until),
     );
   }
 }

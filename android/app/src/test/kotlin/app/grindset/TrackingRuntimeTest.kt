@@ -57,4 +57,12 @@ class TrackingRuntimeTest {
         assertTrue(readInterrupted(null, { true }, { false }, 3L, { throw AssertionError() }))
         assertTrue(readInterrupted(null, { true }, { true }, 3L, { 4L }))
     }
+
+    @Test
+    fun onlyANewScreenOnARunningEngineAsksDartAgain() {
+        assertEquals(LaunchStep.NONE, launchStep(restored = false, engineWasRunning = false))
+        assertEquals(LaunchStep.ANNOUNCE, launchStep(restored = false, engineWasRunning = true))
+        assertEquals(LaunchStep.FORGET, launchStep(restored = true, engineWasRunning = true))
+        assertEquals(LaunchStep.FORGET, launchStep(restored = true, engineWasRunning = false))
+    }
 }

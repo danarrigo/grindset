@@ -6,6 +6,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import '../app_controller.dart';
 import '../core/activity.dart';
+import '../core/focus_session.dart';
 import '../core/service_catalog.dart';
 import '../core/weekly_insights.dart';
 import 'appearance.dart';
@@ -16,6 +17,7 @@ class WeeklyInsightsPanel extends StatefulWidget {
     required this.controller,
     this.deviceId,
     this.allDevices = false,
+    this.otherDevices = false,
     this.deviceName = 'this device',
   });
   final AppController controller;
@@ -23,6 +25,9 @@ class WeeklyInsightsPanel extends StatefulWidget {
   /// The device to show; this device when null, unless [allDevices].
   final String? deviceId;
   final bool allDevices;
+
+  /// Whether the account has devices besides this one.
+  final bool otherDevices;
 
   /// Lowercase, as in "Today on all devices".
   final String deviceName;
@@ -40,6 +45,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
   DateTime? _snapshotAt;
   List<ActivityRule>? _projectedRules;
   List<StudyPeriod>? _projectedStudy;
+  List<FocusSession>? _projectedFocus;
   WeeklyInsights? _report;
   String _scope(AppController c) =>
       '${c.deviceId}/${c.timezone}/${accountDay(c.now, c.location).$1}';
@@ -135,7 +141,8 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
         _error == null &&
         _rows != null &&
         (!identical(_projectedRules, c.rules) ||
-            !identical(_projectedStudy, c.studyPeriods))) {
+            !identical(_projectedStudy, c.studyPeriods) ||
+            !identical(_projectedFocus, c.history))) {
       _report = WeeklyInsights(
         intervals: _rows!,
         rules: c.rules,
@@ -143,9 +150,11 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
         now: _snapshotAt!,
         location: c.location,
         study: c.studyPeriods,
+        focus: c.history,
       );
       _projectedRules = c.rules;
       _projectedStudy = c.studyPeriods;
+      _projectedFocus = c.history;
     }
     final report = _report;
     return Column(
@@ -208,6 +217,12 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
                     : _usageLabel(report.matched),
               ),
               _stat('Days with observations', '${report.recordedDays} of 7'),
+              _stat(
+                widget.otherDevices && !widget.allDevices
+                    ? 'Focused on all devices'
+                    : 'Focused',
+                _usageLabel(report.focused),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -250,6 +265,11 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
                                 .map((d) => d.usage.inMilliseconds)
                                 .reduce(math.max),
                           ),
+                    ),
+                  if (day.focused > Duration.zero)
+                    Text(
+                      '${_usageLabel(day.focused)} focused',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   for (final overrun in day.budgetOverruns)
                     Text(

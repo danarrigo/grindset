@@ -103,7 +103,7 @@ void main() {
       expect(find.text('Social: 10 min left today'), findsOneWidget);
       expect(c.budgetWarnings.single.name, 'Social');
       expect(c.rules.single.dailyMinutes, 50);
-      expect(c.completionAlertsEnabled, isFalse);
+      expect(await c.store.setting('completion_alerts_enabled'), isNull);
     },
   );
 
@@ -471,4 +471,61 @@ void main() {
       expect(find.textContaining('Give a reason'), findsNothing);
     },
   );
+
+  testWidgets('weekly view shows the account focus, total and by day', (
+    tester,
+  ) async {
+    c.history = [
+      FocusSession(
+        id: 'today',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 16, 8),
+        end: DateTime.utc(2026, 11, 16, 10, 5),
+      ),
+      FocusSession(
+        id: 'break',
+        phase: SessionPhase.rest,
+        start: DateTime.utc(2026, 11, 16, 10, 5),
+        end: DateTime.utc(2026, 11, 16, 10, 20),
+      ),
+      FocusSession(
+        id: 'monday',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 13, 9),
+        end: DateTime.utc(2026, 11, 13, 9, 25),
+      ),
+    ];
+    await show(
+      tester,
+      WeeklyInsightsPanel(
+        controller: c,
+        otherDevices: true,
+        deviceName: 'this device',
+      ),
+    );
+    expect(find.text('Focused on all devices'), findsOneWidget);
+    expect(find.text('2 hr 30 min'), findsOneWidget);
+    expect(find.text('2 hr 5 min focused'), findsOneWidget);
+    expect(find.text('25 min focused'), findsOneWidget);
+    expect(find.textContaining('focused'), findsNWidgets(2));
+    await show(
+      tester,
+      WeeklyInsightsPanel(
+        controller: c,
+        allDevices: true,
+        otherDevices: true,
+        deviceName: 'all devices',
+      ),
+    );
+    expect(find.text('Focused'), findsOneWidget);
+    expect(find.text('Focused on all devices'), findsNothing);
+    expect(find.text('2 hr 30 min'), findsOneWidget);
+    // Without other devices, the figure is simply this device's.
+    await show(
+      tester,
+      WeeklyInsightsPanel(controller: c, deviceName: 'this device'),
+    );
+    expect(find.text('Focused'), findsOneWidget);
+    expect(find.text('Focused on all devices'), findsNothing);
+  });
 }
