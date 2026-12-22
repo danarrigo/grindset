@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.12.0",
-  "notes": "Android no longer keeps a block screen up after an app crashes, focus profiles leave earned time the same on every device, and split screen and picture-in-picture count on Android. Update Grindset on all your devices together."
+  "version": "1.13.0",
+  "notes": "Grindset warns you about 2 minutes before it blocks the app you're using, the timer's notification has buttons for a break or more focus, and Weekly insights shows your past focus. In the browser, click Grindset's icon to see your earned minutes and limit the site you're on."
 }
