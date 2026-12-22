@@ -202,7 +202,7 @@ extension _RulesPage on _HomeState {
                 ),
               ],
             ),
-            if (rule.dailyMinutes case final limit?)
+            if (rule.minutesOn(c.now, c.location) case final limit?)
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: _budgetBar(c.ruleUsage(rule), limit),

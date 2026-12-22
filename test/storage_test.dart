@@ -241,6 +241,33 @@ void main() {
     },
   );
 
+  test('a weekend limit is kept on this device and in the export', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'grindset-export-test-',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final store = LocalStore.memory();
+    addTearDown(store.close);
+    await store.saveRules([
+      ActivityRule(
+        id: 'yt',
+        name: 'YouTube',
+        sources: ['web:youtube.com'],
+        dailyMinutes: 30,
+        weekendMinutes: 120,
+      ),
+    ]);
+    final restored = (await store.rules()).single;
+    expect(restored.dailyMinutes, 30);
+    expect(restored.weekendMinutes, 120);
+    final file = File('${directory.path}/export.json');
+    await store.exportTo(file, exportedAt: DateTime.utc(2026, 12, 19));
+    final archive = jsonDecode(await file.readAsString()) as Map;
+    final rules = jsonDecode((archive['settings'] as Map)['rules'] as String);
+    expect((rules as List).single['weekend_minutes'], 120);
+    expect(rules.single['daily_minutes'], 30);
+  });
+
   test(
     'putUsage ignores sub-millisecond intervals without violating the SQLite check constraint',
     () async {

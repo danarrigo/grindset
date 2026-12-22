@@ -172,7 +172,7 @@ class _CloudPanelState extends State<CloudPanel> {
               '${s.weekdays.map((d) => days[d - 1]).join(', ')} ${time(s.startMinute)}-${time(s.endMinute)}',
         )
         .join('\n');
-    return '${rule.name}\nSources: ${rule.sources.join(', ')}\nDaily budget: ${rule.dailyMinutes == null ? 'None' : '${rule.dailyMinutes} min'}\nSchedules: ${schedules.isEmpty ? 'None' : schedules}';
+    return '${rule.name}\nSources: ${rule.sources.join(', ')}\nDaily budget: ${rule.dailyMinutes == null ? 'None' : '${rule.dailyMinutes} min${rule.weekendMinutes == null ? '' : ' (${rule.weekendMinutes} min on weekends)'}'}\nSchedules: ${schedules.isEmpty ? 'None' : schedules}';
   }
 
   Future<void> _review(SharedConflict conflict) async {

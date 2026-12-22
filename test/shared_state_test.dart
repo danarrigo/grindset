@@ -92,6 +92,76 @@ void main() {
     expect((await receive(4, {'daily_minutes': 30})).earnedBlock, isTrue);
   });
 
+  test('a weekend limit is queued, received, kept through a conflict and removed on every device', () async {
+    await controller.saveRule(
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: ['web:example.com'],
+        dailyMinutes: 30,
+        weekendMinutes: 120,
+      ),
+    );
+    final change = (await shared.pending()).single;
+    expect(change.value!['daily_minutes'], 30);
+    expect(change.value!['weekend_minutes'], 120);
+    await shared.accept(
+      change,
+      applied: true,
+      record: record('rule', 'video', 1, change.value),
+    );
+    await shared.receive(
+      record('rule', 'video', 2, {...rule('Video'), 'weekend_minutes': 90}),
+    );
+    await controller.reloadSharedState();
+    expect(controller.rules.single.weekendMinutes, 90);
+    // Removed on another device: the key is gone from what it sends.
+    await shared.receive(record('rule', 'video', 3, rule('Video')));
+    await controller.reloadSharedState();
+    expect(controller.rules.single.weekendMinutes, isNull);
+    expect(controller.rules.single.dailyMinutes, 30);
+    // Removed here: nothing is sent for it.
+    await controller.saveRule(
+      ActivityRule.fromJson({
+        ...controller.rules.single.toJson(),
+        'weekend_minutes': 60,
+      }),
+    );
+    await controller.saveRule(
+      ActivityRule.fromJson(
+        {...controller.rules.single.toJson()}..remove('weekend_minutes'),
+      ),
+    );
+    expect(
+      (await shared.pending()).single.value,
+      isNot(contains('weekend_minutes')),
+    );
+    await shared.accept(
+      (await shared.pending()).single,
+      applied: true,
+      record: record('rule', 'video', 4, rule('Video')),
+    );
+    // An offline edit that conflicts keeps its weekend limit for review.
+    await shared.queue('rule', 'video', {
+      ...rule('Video'),
+      'weekend_minutes': 45,
+    });
+    await shared.accept(
+      (await shared.pending()).single,
+      applied: false,
+      record: record('rule', 'video', 5, {
+        ...rule('Video'),
+        'weekend_minutes': 150,
+      }),
+    );
+    expect((await store.rules()).single.weekendMinutes, 150);
+    final conflict = (await shared.conflicts()).single;
+    expect(conflict.change.value!['weekend_minutes'], 45);
+    await shared.resolveConflict(conflict.change.mutationId, retry: true);
+    expect((await store.rules()).single.weekendMinutes, 45);
+    expect((await shared.pending()).single.value!['weekend_minutes'], 45);
+  });
+
   test('an acknowledgement cannot erase an edit made while the old upload was in flight', () async {
     await shared.queue('rule', 'video', rule('First'));
     final old = (await shared.pending()).single;

@@ -460,4 +460,302 @@ void main() {
       expect(saved!.sources, {'web:x.com'});
     },
   );
+  group('a different limit on weekends', () {
+    ActivityRule limited({int? weekend}) => ActivityRule(
+      id: 'video',
+      name: 'Video',
+      sources: ['web:youtube.com'],
+      focusBlock: false,
+      dailyMinutes: 30,
+      weekendMinutes: weekend,
+    );
+    Finder chip(String label) => find.widgetWithText(ChoiceChip, label);
+    // The weekend row comes second, so its chips are the last ones.
+    Finder weekendChip(String label) => chip(label).last;
+    String summary(WidgetTester tester) =>
+        tester.widget<Text>(find.byKey(const ValueKey('rule-summary'))).data!;
+    Future<void> tapFinder(WidgetTester tester, Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('starts unticked; ticked, it names the days and starts at '
+        '2 hr', (tester) async {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: limited(), timezone: 'Asia/Jakarta'),
+        (value) => saved = value,
+      );
+      expect(find.text('Different on weekends'), findsOneWidget);
+      expect(find.text('Monday to Friday'), findsNothing);
+      expect(find.text('Saturday and Sunday'), findsNothing);
+      expect(chip('2 hr'), findsNothing);
+      expect(summary(tester), contains('after 30 min a day.'));
+      await tap(tester, 'Different on weekends');
+      expect(find.text('Monday to Friday'), findsOneWidget);
+      expect(find.text('Saturday and Sunday'), findsOneWidget);
+      expect(chip('Custom'), findsNWidgets(2));
+      expect(tester.widget<ChoiceChip>(chip('2 hr')).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(chip('30 min').first).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(chip('30 min').last).selected, isFalse);
+      expect(
+        summary(tester),
+        contains('after 30 min a day (2 hr on weekends).'),
+      );
+      // The weekday row keeps its choices; the weekend row has its own.
+      expect(chip('15 min'), findsOneWidget);
+      expect(chip('1 hr'), findsNWidgets(2));
+      await tap(tester, 'Save rule');
+      expect(saved!.dailyMinutes, 30);
+      expect(saved!.weekendMinutes, 120);
+      expect(saved!.toJson()['weekend_minutes'], 120);
+    });
+
+    testWidgets('a choice, then Custom, sets the weekend limit', (
+      tester,
+    ) async {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: limited(), timezone: 'Asia/Jakarta'),
+        (value) => saved = value,
+      );
+      await tap(tester, 'Different on weekends');
+      await tapFinder(tester, weekendChip('1 hr'));
+      expect(tester.widget<ChoiceChip>(weekendChip('1 hr')).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(chip('1 hr').first).selected, isFalse);
+      expect(summary(tester), contains('(1 hr on weekends)'));
+      await tapFinder(tester, weekendChip('Custom'));
+      final field = find.widgetWithText(
+        TextFormField,
+        'Minutes a day, Saturday and Sunday',
+      );
+      expect(field, findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Minutes a day'), findsNothing);
+      await tester.enterText(field, '90');
+      await tester.pumpAndSettle();
+      expect(
+        summary(tester),
+        contains('after 30 min a day (1 hr 30 min on weekends)'),
+      );
+      // Changing the weekday limit leaves the weekend one alone.
+      await tapFinder(tester, chip('15 min'));
+      await tap(tester, 'Save rule');
+      expect(saved!.dailyMinutes, 15);
+      expect(saved!.weekendMinutes, 90);
+    });
+
+    testWidgets('both Custom fields are told apart', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: limited(), timezone: 'Asia/Jakarta'),
+        (_) {},
+      );
+      await tap(tester, 'Different on weekends');
+      await tapFinder(tester, chip('Custom').first);
+      await tapFinder(tester, weekendChip('Custom'));
+      expect(
+        find.widgetWithText(TextFormField, 'Minutes a day, Monday to Friday'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(
+          TextFormField,
+          'Minutes a day, Saturday and Sunday',
+        ),
+        findsOneWidget,
+      );
+      for (final label in [
+        '15 min, Monday to Friday',
+        '30 min, Monday to Friday',
+        '1 hr, Monday to Friday',
+        'Custom, Monday to Friday',
+        '30 min, Saturday and Sunday',
+        '1 hr, Saturday and Sunday',
+        '2 hr, Saturday and Sunday',
+        'Custom, Saturday and Sunday',
+      ]) {
+        expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('the same limit on both days is saved as one daily limit', (
+      tester,
+    ) async {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: limited(), timezone: 'Asia/Jakarta'),
+        (value) => saved = value,
+      );
+      await tap(tester, 'Different on weekends');
+      await tapFinder(tester, weekendChip('30 min'));
+      expect(summary(tester), contains('after 30 min a day.'));
+      expect(summary(tester), isNot(contains('weekends')));
+      await tap(tester, 'Save rule');
+      expect(saved!.dailyMinutes, 30);
+      expect(saved!.weekendMinutes, isNull);
+      expect(saved!.toJson(), isNot(contains('weekend_minutes')));
+    });
+
+    testWidgets('unticking removes it, and unticking the daily limit removes '
+        'both', (tester) async {
+      ActivityRule? saved;
+      await open(
+        tester,
+        RuleEditor(
+          sources: {},
+          rule: limited(weekend: 120),
+          timezone: 'Asia/Jakarta',
+        ),
+        (value) => saved = value,
+      );
+      await tap(tester, 'Different on weekends');
+      expect(find.text('Saturday and Sunday'), findsNothing);
+      await tap(tester, 'Save rule');
+      expect(saved!.dailyMinutes, 30);
+      expect(saved!.weekendMinutes, isNull);
+
+      saved = null;
+      await open(
+        tester,
+        RuleEditor(
+          sources: {},
+          rule: limited(weekend: 120),
+          timezone: 'Asia/Jakarta',
+        ),
+        (value) => saved = value,
+      );
+      await tap(tester, 'After a daily limit');
+      expect(find.text('Different on weekends'), findsNothing);
+      await tap(tester, 'Save rule');
+      expect(saved!.dailyMinutes, isNull);
+      expect(saved!.weekendMinutes, isNull);
+      expect(saved!.toJson(), isNot(contains('weekend_minutes')));
+    });
+
+    testWidgets('reopening shows the weekend limit, in Custom when it is not '
+        'a choice', (tester) async {
+      ActivityRule? saved;
+      final chosen = limited(weekend: 60);
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: chosen, timezone: 'Asia/Jakarta'),
+        (value) => saved = value,
+      );
+      expect(
+        tester
+            .widget<CheckboxListTile>(
+              find.widgetWithText(CheckboxListTile, 'Different on weekends'),
+            )
+            .value,
+        isTrue,
+      );
+      expect(tester.widget<ChoiceChip>(weekendChip('1 hr')).selected, isTrue);
+      expect(
+        summary(tester),
+        contains('after 30 min a day (1 hr on weekends)'),
+      );
+      await tap(tester, 'Save rule');
+      expect(saved!.toJson(), chosen.toJson());
+
+      final custom = limited(weekend: 95);
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: custom, timezone: 'Asia/Jakarta'),
+        (value) => saved = value,
+      );
+      expect(tester.widget<ChoiceChip>(weekendChip('Custom')).selected, isTrue);
+      expect(tester.widget<ChoiceChip>(chip('Custom').first).selected, isFalse);
+      final field = find.widgetWithText(
+        TextFormField,
+        'Minutes a day, Saturday and Sunday',
+      );
+      expect(tester.widget<TextFormField>(field).controller!.text, '95');
+      await tap(tester, 'Save rule');
+      expect(saved!.toJson(), custom.toJson());
+    });
+
+    testWidgets('an invalid weekend limit stops the save', (tester) async {
+      ActivityRule? saved;
+      var closed = false;
+      await open(
+        tester,
+        RuleEditor(sources: {}, rule: limited(), timezone: 'Asia/Jakarta'),
+        (value) {
+          saved = value;
+          closed = true;
+        },
+      );
+      await tap(tester, 'Different on weekends');
+      await tapFinder(tester, weekendChip('Custom'));
+      final field = find.widgetWithText(
+        TextFormField,
+        'Minutes a day, Saturday and Sunday',
+      );
+      for (final value in ['0', '1441', '']) {
+        await tester.enterText(field, value);
+        await tester.pumpAndSettle();
+        await tap(tester, 'Save rule');
+        expect(closed, isFalse, reason: value);
+        expect(find.text('Choose 1 to 1440 minutes'), findsOneWidget);
+      }
+      await tester.enterText(field, '1440');
+      await tester.pumpAndSettle();
+      await tap(tester, 'Save rule');
+      expect(saved!.weekendMinutes, 1440);
+    });
+
+    for (final width in [320.0, 390.0]) {
+      testWidgets('fits at ${width.toInt()} px with 200% text', (tester) async {
+        tester.view.physicalSize = Size(width, 640);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: TextButton(
+                  onPressed: () => showDialog<ActivityRule>(
+                    context: context,
+                    builder: (_) => RuleEditor(
+                      sources: {},
+                      rule: limited(weekend: 95),
+                      timezone: 'Asia/Jakarta',
+                    ),
+                  ),
+                  child: const Text('Open editor'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open editor'));
+        await tester.pumpAndSettle();
+        await tapFinder(tester, chip('Custom').first);
+        for (final label in [
+          'Monday to Friday',
+          'Saturday and Sunday',
+          'Different on weekends',
+        ]) {
+          await tester.ensureVisible(find.text(label));
+          await tester.pumpAndSettle();
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }

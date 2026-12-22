@@ -97,6 +97,32 @@ begin
   -- Competing session with a different rootId cannot overwrite a paused focus.
   result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
   if result->0->'applied'<>'false'::jsonb then raise exception 'Competing session overwrote a paused focus'; end if;
+  -- An optional weekend_minutes next to daily_minutes, 1 to 1440 whole minutes.
+  for malformed in select value from jsonb_array_elements(jsonb_build_array(
+    '{"daily_minutes":30,"weekend_minutes":120}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":null}'::jsonb,
+    '{"daily_minutes":30}'::jsonb
+  )) loop
+    result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','weekend-ok','mutation_id',gen_random_uuid(),'base_revision',coalesce((select revision from public.shared_state where kind='rule' and id='weekend-ok'),0),'value','{"id":"weekend-ok","name":"Video","sources":["web:example.com"],"schedules":[]}'::jsonb || malformed)));
+    if result->0->'applied'<>'true'::jsonb or result->0->'record'->'value'<>'{"id":"weekend-ok","name":"Video","sources":["web:example.com"],"schedules":[]}'::jsonb || malformed then raise exception 'A valid weekend budget was rejected: %', malformed; end if;
+  end loop;
+  for malformed in select value from jsonb_array_elements(jsonb_build_array(
+    '{"daily_minutes":30,"weekend_minutes":"120"}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":0}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":1441}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":12.5}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":-5}'::jsonb,
+    '{"daily_minutes":30,"weekend_minutes":true}'::jsonb,
+    '{"weekend_minutes":120}'::jsonb,
+    '{"daily_minutes":null,"weekend_minutes":120}'::jsonb
+  )) loop
+    denied := false;
+    begin
+      perform public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','weekend-bad','mutation_id',gen_random_uuid(),'base_revision',0,'value','{"id":"weekend-bad","name":"Video","sources":["web:example.com"],"schedules":[]}'::jsonb || malformed)));
+    exception when raise_exception then denied := sqlerrm='Invalid weekend budget'; end;
+    if not denied then raise exception 'A bad weekend budget was not refused as one: %', malformed; end if;
+  end loop;
+  if exists(select 1 from public.shared_state where kind='rule' and id='weekend-bad') then raise exception 'A bad weekend budget was stored'; end if;
 end;
 $$;
 

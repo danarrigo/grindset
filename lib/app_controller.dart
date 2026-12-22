@@ -1917,7 +1917,7 @@ class AppController extends ChangeNotifier {
       }
     }
     for (final rule in covering) {
-      final minutes = rule.dailyMinutes;
+      final minutes = rule.minutesOn(now, location);
       final key = 'limit:${rule.id}:$day';
       if (minutes == null || !_blockWarned.containsKey(key)) continue;
       if (Duration(minutes: minutes) - _dailyUsedBy(rule) > blockWarningLead) {
@@ -2996,9 +2996,12 @@ class AppController extends ChangeNotifier {
     };
     if (host == null || !trackingEnabled) return status;
     final limits = siteLimits(rules, host);
+    final today = {
+      for (final rule in limits) rule: rule.minutesOn(now, location)!,
+    };
     final left = {
       for (final rule in limits)
-        rule: Duration(minutes: rule.dailyMinutes!) - ruleUsage(rule),
+        rule: Duration(minutes: today[rule]!) - ruleUsage(rule),
     };
     final shown = limits.isEmpty
         ? null
@@ -3009,10 +3012,12 @@ class AppController extends ChangeNotifier {
         'limit': {
           'rule': shown.id,
           'name': shown.name,
-          'minutes': shown.dailyMinutes!,
+          'minutes': today[shown]!,
           'left': left[shown]! <= Duration.zero
               ? 0
               : (left[shown]!.inSeconds + 59) ~/ 60,
+          if (shown.weekendMinutes != null)
+            'days': isWeekend(now, location) ? 'weekends' : 'weekdays',
           'own': limits.length == 1 && limitsOnlySite(shown, host),
         },
     };
@@ -3022,6 +3027,8 @@ class AppController extends ChangeNotifier {
   /// Sets a daily limit on [host] from the browser: a new rule as the
   /// Activity page makes it when [rule] is null, otherwise a new daily limit
   /// on that rule, which must still be the only one and cover only [host].
+  /// A rule with a weekend limit gets the limit that applies today changed;
+  /// the other stays.
   Future<Map<String, Object>> limitSite(
     String host,
     int minutes, {
@@ -3044,10 +3051,7 @@ class AppController extends ChangeNotifier {
       await saveRule(
         old == null
             ? siteLimitRule(_uuid.v4(), host, minutes)
-            : ActivityRule.fromJson({
-                ...old.toJson(),
-                'daily_minutes': minutes,
-              }),
+            : _withLimitToday(old, minutes),
         baseRevision: old == null ? 0 : ruleRevision(old.id),
       );
     } on StrictModeLocked catch (error) {
@@ -3059,6 +3063,22 @@ class AppController extends ChangeNotifier {
       );
     }
     return siteStatus(host);
+  }
+
+  ActivityRule _withLimitToday(ActivityRule old, int minutes) {
+    final weekend = old.weekendMinutes;
+    final json = {...old.toJson()}..remove('weekend_minutes');
+    if (weekend == null) {
+      return ActivityRule.fromJson({...json, 'daily_minutes': minutes});
+    }
+    final (daily, weekends) = isWeekend(now, location)
+        ? (old.dailyMinutes!, minutes)
+        : (minutes, weekend);
+    return ActivityRule.fromJson({
+      ...json,
+      'daily_minutes': daily,
+      if (weekends != daily) 'weekend_minutes': weekends,
+    });
   }
 
   /// Why [source] is blocked now, or null. [reasons] remembers each rule's

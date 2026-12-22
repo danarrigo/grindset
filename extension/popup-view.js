@@ -41,7 +41,8 @@ function siteView(site) {
   const limit = site.limit;
   if (!limit) return {name, state: "No limit", quiet: true, note: null, action: "limit", rule: null, minutes: null};
   const state = limit.left > 0 ? `${leftText(limit.left)} left today` : "Daily limit reached";
-  if (limit.own) return {name, state, quiet: false, note: null, action: "change", rule: limit.rule, minutes: limit.minutes};
+  const days = limit.days === "weekends" || limit.days === "weekdays" ? {days: limit.days} : {};
+  if (limit.own) return {name, state, quiet: false, note: null, action: "change", rule: limit.rule, minutes: limit.minutes, ...days};
   return {name, state, quiet: false, note: `Limited by ${limit.name}. Change it in Grindset.`, action: null, rule: null, minutes: null};
 }
 
@@ -69,15 +70,16 @@ export function popupView(result, domain) {
 /** The time picker for a new limit or for changing this site's own one. */
 export function pickerView(site) {
   return {
-    label: "How long a day?",
+    label: site.action === "change" && site.days ? `How long a day on ${site.days}?` : "How long a day?",
     choices: LIMIT_CHOICES.map(choice => ({...choice, current: site.action === "change" && choice.minutes === site.minutes})),
     note: site.action === "limit" ? NEW_LIMIT_NOTE : null,
   };
 }
 
-/** What a screen reader hears once a limit is saved. */
-export function savedMessage(name, minutes) {
-  return `${name} is limited to ${minutesText(minutes)} a day.`;
+/** What a screen reader hears once a limit is saved. [days] is "weekends" or "weekdays" when only those days changed. */
+export function savedMessage(name, minutes, days) {
+  const on = days === "weekends" || days === "weekdays" ? ` on ${days}` : "";
+  return `${name} is limited to ${minutesText(minutes)} a day${on}.`;
 }
 
 /** Why a limit was not saved, in the app's words where it gave some. */

@@ -88,8 +88,8 @@ UpcomingBlock? upcomingBlock({
     final locked = lockHours.any((w) => w.contains(at, location));
     for (final rule in covering) {
       if (rule.schedules.any((s) => s.contains(at, location))) return true;
-      if (rule.dailyMinutes != null &&
-          usedAt(rule, at) >= Duration(minutes: rule.dailyMinutes!)) {
+      final minutes = rule.minutesOn(at, location);
+      if (minutes != null && usedAt(rule, at) >= Duration(minutes: minutes)) {
         return true;
       }
       if (rule.focusBlock && locked) return true;
@@ -115,11 +115,13 @@ UpcomingBlock? upcomingBlock({
   }
   bool afterBreak(DateTime at) => rest == null || at.isAfter(rest);
   if (!studying) {
+    // The count starts again at midnight, so only today's limit can be met.
+    final (_, midnight) = accountDay(now, location);
     for (final rule in covering) {
-      final minutes = rule.dailyMinutes;
+      final minutes = rule.minutesOn(now, location);
       if (minutes == null) continue;
       final at = now.add(Duration(minutes: minutes) - used(rule));
-      if (afterBreak(at)) {
+      if (at.isBefore(midnight) && afterBreak(at)) {
         found.add(
           UpcomingBlock(cause: BlockCause.dailyLimit, at: at, ruleId: rule.id),
         );

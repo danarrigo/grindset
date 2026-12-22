@@ -80,6 +80,37 @@ test("pages that are not websites have no site part; the blocked page is its sit
   assert.equal(popupView(ok({enabled: true, earned: {left: 4, nextIn: 1}}), null).site, null);
 });
 
+test("a rule with a weekend limit asks and confirms for the days it changes", () => {
+  const limit = {rule: "r1", name: "YouTube", minutes: 120, left: 100, own: true, days: "weekends"};
+  const weekend = popupView(ok({enabled: true, site: {name: "YouTube", limit}}), "youtube.com").site;
+  assert.deepEqual(weekend, {name: "YouTube", state: "1 hr 40 min left today", quiet: false, note: null, action: "change", rule: "r1", minutes: 120, days: "weekends"});
+  const picker = pickerView(weekend);
+  assert.equal(picker.label, "How long a day on weekends?");
+  assert.deepEqual(picker.choices.map(c => c.current), [false, false, false]);
+  assert.equal(savedMessage("YouTube", 60, weekend.days), "YouTube is limited to 1 hr a day on weekends.");
+
+  const weekday = popupView(ok({enabled: true, site: {name: "YouTube", limit: {...limit, minutes: 30, left: 10, days: "weekdays"}}}), "youtube.com").site;
+  assert.equal(weekday.days, "weekdays");
+  assert.equal(weekday.state, "10 min left today");
+  assert.equal(pickerView(weekday).label, "How long a day on weekdays?");
+  assert.deepEqual(pickerView(weekday).choices.map(c => c.current), [false, true, false]);
+  assert.equal(savedMessage("YouTube", 15, weekday.days), "YouTube is limited to 15 min a day on weekdays.");
+});
+
+test("without a weekend limit, or with an unknown answer, the texts stay as they were", () => {
+  const limit = {rule: "r1", name: "YouTube", minutes: 30, left: 30, own: true};
+  for (const days of [undefined, null, "mondays", 7]) {
+    const site = popupView(ok({enabled: true, site: {name: "YouTube", limit: {...limit, ...(days === undefined ? {} : {days})}}}), "youtube.com").site;
+    assert.equal("days" in site, false, String(days));
+    assert.equal(pickerView(site).label, "How long a day?");
+    assert.equal(savedMessage("YouTube", 60, site.days), "YouTube is limited to 1 hr a day.");
+  }
+  // A limit shared with other apps keeps its note and offers no change.
+  const shared = popupView(ok({enabled: true, site: {name: "Instagram", limit: {rule: "s", name: "Social media", minutes: 120, left: 18, own: false, days: "weekends"}}}), "instagram.com").site;
+  assert.equal(shared.action, null);
+  assert.equal(shared.note, "Limited by Social media. Change it in Grindset.");
+});
+
 test("saving and refusals are put in words", () => {
   assert.equal(savedMessage("YouTube", 60), "YouTube is limited to 1 hr a day.");
   assert.equal(savedMessage("example.com", 15), "example.com is limited to 15 min a day.");

@@ -611,6 +611,116 @@ void main() {
       expect(controller.rules, isEmpty);
     });
 
+    group('a rule with a weekend limit', () {
+      // 19 December 2026 is a Saturday. Jakarta is UTC+7.
+      Future<void> weekendRule() async {
+        await controller.setTimezone('Asia/Jakarta');
+        await controller.saveRule(
+          ActivityRule(
+            id: 'yt',
+            name: 'YouTube',
+            sources: ['web:youtube.com'],
+            dailyMinutes: 30,
+            weekendMinutes: 120,
+          ),
+        );
+        controller.usage = [used('web:youtube.com', 20)];
+      }
+
+      test('on a Saturday shows and changes the weekend limit', () async {
+        now = DateTime.utc(2026, 12, 19, 10);
+        await pair();
+        await weekendRule();
+        expect((await site('youtube.com')).$2['site']['limit'], {
+          'rule': 'yt',
+          'name': 'YouTube',
+          'minutes': 120,
+          'left': 100,
+          'own': true,
+          'days': 'weekends',
+        });
+        final changed = await limit('youtube.com', 60, rule: 'yt');
+        expect(changed.$1, 200);
+        expect(changed.$2['site']['limit'], {
+          'rule': 'yt',
+          'name': 'YouTube',
+          'minutes': 60,
+          'left': 40,
+          'own': true,
+          'days': 'weekends',
+        });
+        final rule = controller.rules.single;
+        expect(rule.dailyMinutes, 30);
+        expect(rule.weekendMinutes, 60);
+      });
+
+      test('on a weekday shows and changes the weekday limit', () async {
+        now = DateTime.utc(2026, 12, 18, 10);
+        await pair();
+        await weekendRule();
+        expect((await site('youtube.com')).$2['site']['limit'], {
+          'rule': 'yt',
+          'name': 'YouTube',
+          'minutes': 30,
+          'left': 10,
+          'own': true,
+          'days': 'weekdays',
+        });
+        final changed = await limit('youtube.com', 45, rule: 'yt');
+        expect(changed.$1, 200);
+        expect(changed.$2['site']['limit']['minutes'], 45);
+        expect(changed.$2['site']['limit']['left'], 25);
+        expect(changed.$2['site']['limit']['days'], 'weekdays');
+        final rule = controller.rules.single;
+        expect(rule.dailyMinutes, 45);
+        expect(rule.weekendMinutes, 120);
+      });
+
+      test('Friday 23:30 UTC is already Saturday in Jakarta', () async {
+        now = DateTime.utc(2026, 12, 18, 23, 30);
+        await pair();
+        await weekendRule();
+        final shown = (await site('youtube.com')).$2['site']['limit'];
+        expect(shown['days'], 'weekends');
+        expect(shown['minutes'], 120);
+        // Friday's 20 minutes before Jakarta's midnight do not count.
+        controller.usage = [
+          UsageInterval(
+            id: 'friday',
+            deviceId: 'phone',
+            source: 'web:youtube.com',
+            start: DateTime.utc(2026, 12, 18, 16, 30),
+            end: DateTime.utc(2026, 12, 18, 16, 50),
+          ),
+        ];
+        expect((await site('youtube.com')).$2['site']['limit']['left'], 120);
+      });
+
+      test('the same limit on both is kept as one daily limit', () async {
+        now = DateTime.utc(2026, 12, 19, 10);
+        await pair();
+        await weekendRule();
+        final changed = await limit('youtube.com', 30, rule: 'yt');
+        expect(changed.$1, 200);
+        expect(changed.$2['site']['limit'], isNot(contains('days')));
+        final rule = controller.rules.single;
+        expect(rule.dailyMinutes, 30);
+        expect(rule.weekendMinutes, isNull);
+        expect(rule.toJson(), isNot(contains('weekend_minutes')));
+      });
+
+      test('without one, no days are named on any day', () async {
+        now = DateTime.utc(2026, 12, 19, 10);
+        await pair();
+        await controller.setTimezone('Asia/Jakarta');
+        expect((await limit('youtube.com', 30)).$1, 200);
+        final shown = (await site('youtube.com')).$2['site']['limit'];
+        expect(shown, isNot(contains('days')));
+        expect(shown['minutes'], 30);
+        expect(controller.rules.single.weekendMinutes, isNull);
+      });
+    });
+
     test('the earned minutes and when the next one comes', () async {
       await pair();
       await controller.saveRule(
