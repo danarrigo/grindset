@@ -22,6 +22,11 @@ function minutesText(minutes) {
   return minutes % 60 === 0 ? `${minutes / 60} hr` : `${minutes} min`;
 }
 
+function leftText(minutes) {
+  if (minutes < 60) return `${minutes} min`;
+  return minutes % 60 === 0 ? `${minutes / 60} hr` : `${Math.floor(minutes / 60)} hr ${minutes % 60} min`;
+}
+
 function earnedView(earned) {
   if (!earned || !Number.isInteger(earned.left)) return null;
   const left = Math.max(0, earned.left);
@@ -35,7 +40,7 @@ function siteView(site) {
   const name = typeof site.name === "string" && site.name ? site.name : "This site";
   const limit = site.limit;
   if (!limit) return {name, state: "No limit", quiet: true, note: null, action: "limit", rule: null, minutes: null};
-  const state = limit.left > 0 ? `${limit.left} min left today` : "Daily limit reached";
+  const state = limit.left > 0 ? `${leftText(limit.left)} left today` : "Daily limit reached";
   if (limit.own) return {name, state, quiet: false, note: null, action: "change", rule: limit.rule, minutes: limit.minutes};
   return {name, state, quiet: false, note: `Limited by ${limit.name}. Change it in Grindset.`, action: null, rule: null, minutes: null};
 }

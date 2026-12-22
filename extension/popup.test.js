@@ -44,6 +44,14 @@ test("this site's own limit shows the time left and can be changed", () => {
   assert.equal(popupView(ok({enabled: true, site: {name: "YouTube", limit: {...limit, left: 0}}}), "youtube.com").site.state, "Daily limit reached");
 });
 
+test("time left over an hour is written as hours and minutes", () => {
+  const state = left => popupView(ok({enabled: true, site: {name: "YouTube", limit: {rule: "r1", name: "YouTube", minutes: 120, left, own: true}}}), "youtube.com").site.state;
+  assert.equal(state(45), "45 min left today");
+  assert.equal(state(60), "1 hr left today");
+  assert.equal(state(90), "1 hr 30 min left today");
+  assert.deepEqual(popupView(ok({enabled: true, earned: {left: 90, nextIn: 3}}), null).earned, {text: "90 min left", hint: null});
+});
+
 test("a limit shared with other apps names its rule and has no button", () => {
   const view = popupView(ok({enabled: true, site: {name: "Instagram", limit: {rule: "s", name: "Social media", minutes: 60, left: 18, own: false}}}), "instagram.com");
   assert.equal(view.site.state, "18 min left today");
