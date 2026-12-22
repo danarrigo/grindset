@@ -454,6 +454,7 @@ jobs:
         run: |
           set -euo pipefail
           sed '/^## Publication/,$d' "docs/releases/v$VERSION.md" > "$RUNNER_TEMP/notes.md"
+          bash tool/release_install_notes.sh "$VERSION" "$RUNNER_TEMP/release" >> "$RUNNER_TEMP/notes.md"
           if ! gh release view "v$VERSION" --repo "$RELEASES_REPOSITORY" > /dev/null 2>&1; then
             gh release create "v$VERSION" --repo "$RELEASES_REPOSITORY" --target main \
               --title "Grindset v$VERSION" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/release/*
