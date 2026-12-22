@@ -103,7 +103,7 @@ void main() {
       expect(find.text('Social: 10 min left today'), findsOneWidget);
       expect(c.budgetWarnings.single.name, 'Social');
       expect(c.rules.single.dailyMinutes, 50);
-      expect(c.completionAlertsEnabled, isFalse);
+      expect(await c.store.setting('completion_alerts_enabled'), isNull);
     },
   );
 

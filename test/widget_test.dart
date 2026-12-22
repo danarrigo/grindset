@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show SemanticsProperties;
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app.dart';
 import 'package:grindset/app_controller.dart';
@@ -13,8 +15,10 @@ import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/cloud_sync.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/browser_bridge.dart';
+import 'package:grindset/platform/completion_alerts.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/ui/block_screen.dart';
+import 'package:grindset/ui/breathing_screen.dart';
 import 'package:grindset/ui/desktop_shell.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:grindset/ui/onboarding.dart';
@@ -2626,5 +2630,169 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('with breaks off, a finished focus offers more focus and the '
+      'menu no break; a running break still shows', (tester) async {
+    var now = DateTime.utc(2026, 11, 10, 10);
+    final (controller, store) = await open(clock: () => now);
+    viewport(tester, const Size(390, 844));
+    await controller.setBreaksBetweenSessions(false);
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    now = now.add(const Duration(minutes: 26));
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Focus done'), findsOneWidget);
+    expect(find.text('25:00'), findsOneWidget);
+    expect(find.text('Lock in'), findsOneWidget);
+    expect(find.text('Start break'), findsNothing);
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Switch to break'), findsNothing);
+    expect(find.textContaining('Duration ·'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    // A break started elsewhere shows and can be ended.
+    await controller.startSession(
+      const Duration(minutes: 5),
+      SessionPhase.rest,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('End break'), findsOneWidget);
+    now = now.add(const Duration(minutes: 1));
+    await tester.tap(find.text('End break'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('End session'));
+    await tester.pumpAndSettle();
+    expect(controller.session!.running(now), isFalse);
+    // Breaks back on: the menu offers one again.
+    await controller.setBreaksBetweenSessions(true);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('More options'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Switch to break'), findsOneWidget);
+    expect(await store.setting('session_breaks_enabled'), 'true');
+  });
+
+  testWidgets('Settings switches warnings before a block and breaks, on by '
+      'default, on this device', (tester) async {
+    final (controller, store) = await open();
+    viewport(tester, const Size(1280, 900));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await navigate(tester, 4);
+    expect(controller.blockWarningsEnabled, isTrue);
+    expect(controller.breaksBetweenSessions, isTrue);
+    for (final (title, key) in [
+      ('Before an app is blocked', 'block_warnings_enabled'),
+      ('Breaks between sessions', 'session_breaks_enabled'),
+    ]) {
+      await tester.ensureVisible(find.text(title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(title));
+      await tester.pumpAndSettle();
+      expect(await store.setting(key), 'false');
+    }
+    expect(controller.blockWarningsEnabled, isFalse);
+    expect(controller.breaksBetweenSessions, isFalse);
+    expect(
+      find.text(
+        "A notice 2 minutes before the app or site you're using gets blocked. On this device.",
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'After a focus session, offer a break. Turn it off to only focus.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the first Lock in asks once for what Android needs, then '
+      'starts as usual', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    const channel = MethodChannel('dexterous.com/flutter/local_notifications');
+    final asked = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      asked.add(call.method);
+      return switch (call.method) {
+        'initialize' => true,
+        'areNotificationsEnabled' || 'canScheduleExactNotifications' => false,
+        _ => null,
+      };
+    });
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      );
+    });
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => DateTime.utc(2026, 11, 10, 10),
+      completionAlerts: CompletionAlerts(android: true),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    expect(asked, isNot(contains('requestNotificationsPermission')));
+    Future<void> settle() async {
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lock in'));
+    await settle();
+    expect(find.text('Get told when the timer ends?'), findsOneWidget);
+    expect(
+      find.text(
+        'Android asks to allow notifications, and alarms so the notice comes on time.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Not now'));
+    await settle();
+    expect(asked, isNot(contains('requestNotificationsPermission')));
+    expect(find.byType(BreathingScreen), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lock in'));
+    await settle();
+    expect(find.text('Get told when the timer ends?'), findsNothing);
+    expect(find.byType(BreathingScreen), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(
+      () => store.saveSetting('timer_permission_asked', ''),
+    );
+    await tester.tap(find.text('Lock in'));
+    await settle();
+    await tester.tap(find.text('Continue'));
+    await settle();
+    expect(asked, contains('requestNotificationsPermission'));
+    expect(find.byType(BreathingScreen), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    debugDefaultTargetPlatformOverride = null;
   });
 }

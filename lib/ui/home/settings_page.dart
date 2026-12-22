@@ -209,6 +209,14 @@ extension _SettingsPage on _HomeState {
                     : (value) => _run(() => c.setBudgetWarningsEnabled(value)),
                 notice: c.budgetWarningsNotice,
               ),
+              _switchRow(
+                'Before an app is blocked',
+                "A notice 2 minutes before the app or site you're using gets blocked. On this device.",
+                value: c.blockWarningsEnabled,
+                onChanged: _busy
+                    ? null
+                    : (value) => _run(() => c.setBlockWarningsEnabled(value)),
+              ),
               if (c.completionAlerts != null)
                 _switchRow(
                   'Timer notifications',
@@ -284,6 +292,14 @@ extension _SettingsPage on _HomeState {
                     }
                   },
                 ),
+              ),
+              _switchRow(
+                'Breaks between sessions',
+                'After a focus session, offer a break. Turn it off to only focus.',
+                value: c.breaksBetweenSessions,
+                onChanged: _busy
+                    ? null
+                    : (value) => _run(() => c.setBreaksBetweenSessions(value)),
               ),
             ]),
             const SizedBox(height: 16),

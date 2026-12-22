@@ -1040,12 +1040,23 @@ class _HomeState extends State<_Home> {
             Duration(minutes: c.preferredMinutes(active.phase));
     if (completed && _offeredAfter != active.id) {
       _offeredAfter = active.id;
-      _phase = finished && active.phase == SessionPhase.focus
+      _phase =
+          finished &&
+              active.phase == SessionPhase.focus &&
+              c.breaksBetweenSessions
           ? SessionPhase.rest
           : SessionPhase.focus;
       _minutes = c.preferredMinutes(_phase);
     } else if (_offeredAfter != null && !running && !endedToday) {
       _offeredAfter = null;
+      _phase = SessionPhase.focus;
+      _minutes = c.preferredMinutes(_phase);
+    }
+    // Breaks turned off: the next session is focus.
+    if (!c.breaksBetweenSessions &&
+        _phase == SessionPhase.rest &&
+        !running &&
+        !paused) {
       _phase = SessionPhase.focus;
       _minutes = c.preferredMinutes(_phase);
     }
@@ -1233,9 +1244,39 @@ class _HomeState extends State<_Home> {
           : running || paused
           ? () => _endSession(context)
           : phase == SessionPhase.focus
-          ? _beginBreathing
+          ? _lockIn
           : _start,
     );
+  }
+
+  /// Lock in. The first time timer notifications need an Android
+  /// permission, asks once whether to allow it, then starts as usual.
+  Future<void> _lockIn() async {
+    if (await c.shouldAskTimerPermission() && mounted) {
+      final allow = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Get told when the timer ends?'),
+          content: const Text(
+            'Android asks to allow notifications, and alarms so the notice comes on time.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Not now'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Continue'),
+            ),
+          ],
+        ),
+      );
+      try {
+        await c.answerTimerPermission(allow: allow == true);
+      } catch (_) {}
+    }
+    if (mounted) _beginBreathing();
   }
 
   /// Not run through [_run]: a busy flag would hide the chips mid-save and
@@ -1334,6 +1375,7 @@ class _HomeState extends State<_Home> {
     final canBreak = c.breaksOffered && c.blockingNow != null && !c.onBreak;
     final breakLabel =
         'Take a ${AppController.breakLength.inMinutes}-minute break';
+    final canSwitch = c.breaksBetweenSessions || _phase == SessionPhase.rest;
     final choice = _desktopLayout
         ? await showMenu<int>(
             context: context,
@@ -1352,15 +1394,16 @@ class _HomeState extends State<_Home> {
                 enabled: !running,
                 child: Text('Duration · $_minutes min'),
               ),
-              PopupMenuItem(
-                value: phase,
-                enabled: !running,
-                child: Text(
-                  _phase == SessionPhase.focus
-                      ? 'Switch to break · ${c.preferredMinutes(SessionPhase.rest)} min'
-                      : 'Switch to focus',
+              if (canSwitch)
+                PopupMenuItem(
+                  value: phase,
+                  enabled: !running,
+                  child: Text(
+                    _phase == SessionPhase.focus
+                        ? 'Switch to break · ${c.preferredMinutes(SessionPhase.rest)} min'
+                        : 'Switch to focus',
+                  ),
                 ),
-              ),
             ],
           )
         : await showCupertinoModalPopup<int>(
@@ -1383,15 +1426,16 @@ class _HomeState extends State<_Home> {
                       onPressed: () => Navigator.pop(sheetContext, duration),
                       child: Text('Duration · $_minutes min', style: textStyle),
                     ),
-                    CupertinoActionSheetAction(
-                      onPressed: () => Navigator.pop(sheetContext, phase),
-                      child: Text(
-                        _phase == SessionPhase.focus
-                            ? 'Switch to break · ${c.preferredMinutes(SessionPhase.rest)} min'
-                            : 'Switch to focus',
-                        style: textStyle,
+                    if (canSwitch)
+                      CupertinoActionSheetAction(
+                        onPressed: () => Navigator.pop(sheetContext, phase),
+                        child: Text(
+                          _phase == SessionPhase.focus
+                              ? 'Switch to break · ${c.preferredMinutes(SessionPhase.rest)} min'
+                              : 'Switch to focus',
+                          style: textStyle,
+                        ),
                       ),
-                    ),
                   ],
                 ],
                 cancelButton: CupertinoActionSheetAction(

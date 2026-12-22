@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/core/budget_warning.dart';
 import 'package:grindset/data/local_store.dart';
@@ -27,6 +28,7 @@ void main() {
   Map<dynamic, dynamic>? scheduled;
   Completer<void>? scheduleGate;
   Completer<void>? scheduleArrived;
+  Map<String, Object?>? launch;
 
   setUp(() async {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
@@ -51,6 +53,7 @@ void main() {
     scheduled = null;
     scheduleGate = null;
     scheduleArrived = null;
+    launch = null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           calls.add(call);
@@ -68,7 +71,7 @@ void main() {
               scheduled = null;
               return null;
             case 'getNotificationAppLaunchDetails':
-              return null;
+              return launch;
             case 'show':
               return null;
             case 'zonedSchedule':
@@ -103,6 +106,8 @@ void main() {
   });
 
   test('budget opt-in never requests exact-alarm permission or enables completion alerts', () async {
+    await controller.setCompletionAlertsEnabled(false);
+    calls.clear();
     await controller.setBudgetWarningsEnabled(true);
     expect(
       calls.any((c) => c.method == 'requestNotificationsPermission'),
@@ -215,28 +220,32 @@ void main() {
     expect(calls.any((c) => c.method == 'show'), isFalse);
   });
 
-  test(
-    'completion alerts require opt-in and schedule the actual UTC deadline',
-    () async {
-      await controller.startSession(
-        const Duration(minutes: 25),
-        SessionPhase.focus,
-      );
-      expect(scheduled, isNull);
-      await controller.setCompletionAlertsEnabled(true);
-      expect(controller.completionAlertsNotice, isNull);
-      final alarm = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
-      expect(alarm.isBefore(controller.session!.end), isFalse);
-      expect(
-        alarm.difference(controller.session!.end),
-        lessThan(const Duration(seconds: 1)),
-      );
-      expect(scheduled!['timeZoneName'], anyOf('UTC', 'Etc/UTC'));
-      expect(scheduled!['title'], 'Focus complete');
-      expect(await store.setting('completion_alerts_enabled'), 'true');
-      expect(controller.completionAlertsNotice, isNull);
-    },
-  );
+  test('completion alerts are on until turned off and schedule the actual UTC deadline', () async {
+    expect(controller.completionAlertsEnabled, isTrue);
+    expect(await store.setting('completion_alerts_enabled'), isNull);
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    expect(controller.completionAlertsNotice, isNull);
+    final alarm = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
+    expect(alarm.isBefore(controller.session!.end), isFalse);
+    expect(
+      alarm.difference(controller.session!.end),
+      lessThan(const Duration(seconds: 1)),
+    );
+    expect(scheduled!['timeZoneName'], anyOf('UTC', 'Etc/UTC'));
+    expect(scheduled!['title'], 'Focus done');
+    expect(controller.completionAlertsNotice, isNull);
+    expect(
+      calls.any(
+        (c) =>
+            c.method == 'requestNotificationsPermission' ||
+            c.method == 'requestExactAlarmsPermission',
+      ),
+      isFalse,
+    );
+  });
 
   test(
     'ending early cancels the pending deadline without a false completion',
@@ -263,7 +272,7 @@ void main() {
         const Duration(minutes: 5),
         SessionPhase.rest,
       );
-      expect(scheduled!['title'], 'Break complete');
+      expect(scheduled!['title'], 'Break over');
       await controller.setCompletionAlertsEnabled(false);
       expect(scheduled, isNull);
       expect(controller.session!.running(now), isTrue);
@@ -286,7 +295,7 @@ void main() {
     expect(scheduled!['title'], 'Focus is still paused');
 
     await controller.resumeSession();
-    expect(scheduled!['title'], 'Focus complete');
+    expect(scheduled!['title'], 'Focus done');
     final end = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
     expect(
       end.difference(controller.session!.end),
@@ -364,7 +373,7 @@ void main() {
         'value': other.toJson(),
       });
       await controller.reloadSharedState();
-      expect(scheduled!['title'], 'Break complete');
+      expect(scheduled!['title'], 'Break over');
       final alarm = DateTime.parse('${scheduled!['scheduledDateTime']}Z');
       expect(alarm.isBefore(other.end), isFalse);
       expect(alarm.difference(other.end), lessThan(const Duration(seconds: 1)));
@@ -454,4 +463,243 @@ void main() {
       expect(calls.last.method, 'cancel');
     },
   );
+
+  Map<dynamic, dynamic> specifics() =>
+      scheduled!['platformSpecifics'] as Map<dynamic, dynamic>;
+  List<String?> buttons() => [
+    for (final action in (specifics()['actions'] as List? ?? const []))
+      (action as Map)['title'] as String?,
+  ];
+
+  Future<void> press(String? actionId, {String payload = 'timer'}) async {
+    await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('didReceiveNotificationResponse', {
+              'notificationId': 4302,
+              'actionId': actionId,
+              'payload': payload,
+              'notificationResponseType': actionId == null ? 0 : 1,
+            }),
+          ),
+          (_) {},
+        );
+  }
+
+  test('a saved off stays off', () async {
+    await store.saveSetting('completion_alerts_enabled', 'false');
+    controller.dispose();
+    controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+      completionAlerts: CompletionAlerts(android: true, clock: () => now),
+    );
+    await controller.initialize(poll: false);
+    expect(controller.completionAlertsEnabled, isFalse);
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    expect(scheduled, isNull);
+  });
+
+  test('focus done says the whole session, with the part before a pause, '
+      'and offers a break or more focus', () async {
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    expect(scheduled!['title'], 'Focus done');
+    expect(scheduled!['body'], '25 min focused.');
+    expect(scheduled!['payload'], 'timer');
+    expect(buttons(), ['Start break', 'Focus again']);
+    expect(
+      [
+        for (final a in specifics()['actions'] as List)
+          (a as Map)['showsUserInterface'],
+      ],
+      [true, true],
+    );
+    now = now.add(const Duration(minutes: 10));
+    await controller.pauseSession();
+    expect(scheduled!['title'], 'Focus is still paused');
+    expect(scheduled!['payload'], 'timer');
+    expect(buttons(), isEmpty);
+    now = now.add(const Duration(minutes: 3));
+    await controller.resumeSession();
+    expect(
+      controller.session!.end.difference(controller.session!.start),
+      const Duration(minutes: 15),
+    );
+    expect(scheduled!['body'], '25 min focused.');
+    expect(
+      calls.where((c) => c.method == 'zonedSchedule'),
+      hasLength(greaterThanOrEqualTo(3)),
+    );
+  });
+
+  test('focus done names the earned minutes only when they count', () async {
+    await controller.saveRule(
+      ActivityRule(id: 'video', name: 'Video', sources: ['web:youtube.com']),
+    );
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    expect(scheduled!['body'], '25 min focused. You earned 5 min.');
+    await controller.setEarnedTime(enabled: true, focusMinutes: 30);
+    expect(scheduled!['body'], '25 min focused.');
+    await controller.setEarnedTime(enabled: false, focusMinutes: 5);
+    expect(scheduled!['body'], '25 min focused.');
+  });
+
+  test('a break offers Lock in, and with breaks off focus offers only more '
+      'focus, updated while the timer runs', () async {
+    await controller.startSession(
+      const Duration(minutes: 5),
+      SessionPhase.rest,
+    );
+    expect(scheduled!['title'], 'Break over');
+    expect(scheduled!['body'], 'Ready to focus again?');
+    expect(buttons(), ['Lock in']);
+    now = now.add(const Duration(seconds: 1));
+    await controller.endSession();
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    expect(buttons(), ['Start break', 'Focus again']);
+    await controller.setBreaksBetweenSessions(false);
+    expect(await store.setting('session_breaks_enabled'), 'false');
+    expect(buttons(), ['Focus again']);
+    final cancels = calls.where((c) => c.method == 'cancel').length;
+    await controller.setBreaksBetweenSessions(true);
+    expect(buttons(), ['Start break', 'Focus again']);
+    expect(calls.where((c) => c.method == 'cancel').length, cancels + 1);
+  });
+
+  test('a button starts its timer at once with the usual length; the notice '
+      'itself, or a button during a session, only opens Grindset', () async {
+    final heard = <SessionPhase?>[];
+    await controller.completionAlerts!.bindTimerActions(heard.add);
+    await press('timer_break');
+    await press('timer_focus');
+    await press(null);
+    expect(heard, [SessionPhase.rest, SessionPhase.focus, null]);
+    // Windows gives a button's arguments, or the notice's, as both.
+    heard.clear();
+    await press('timer_break', payload: 'timer_break');
+    await press('timer_focus', payload: 'timer_focus');
+    await press('timer', payload: 'timer');
+    expect(heard, [SessionPhase.rest, SessionPhase.focus, null]);
+
+    await controller.setPreferredMinutes(SessionPhase.rest, 7);
+    expect(await controller.startFromNotice(SessionPhase.rest), isTrue);
+    expect(controller.session!.phase, SessionPhase.rest);
+    expect(controller.session!.start, now);
+    expect(
+      controller.session!.end.difference(controller.session!.start),
+      const Duration(minutes: 7),
+    );
+    // An old notice pressed while a session runs starts nothing.
+    final running = controller.session;
+    expect(await controller.startFromNotice(SessionPhase.focus), isFalse);
+    expect(controller.session, same(running));
+    now = now.add(const Duration(seconds: 1));
+    await controller.endSession();
+    expect(await controller.startFromNotice(SessionPhase.focus), isTrue);
+    expect(
+      controller.session!.end.difference(controller.session!.start),
+      const Duration(minutes: 25),
+    );
+    now = now.add(const Duration(minutes: 1));
+    await controller.pauseSession();
+    expect(await controller.startFromNotice(SessionPhase.focus), isFalse);
+    expect(controller.pausedFocus, isNotNull);
+  });
+
+  test(
+    'a button press that started the app is heard once, by the timer',
+    () async {
+      launch = {
+        'notificationLaunchedApp': true,
+        'notificationResponse': {
+          'notificationId': 4302,
+          'actionId': 'timer_focus',
+          'payload': 'timer',
+          'notificationResponseType': 1,
+        },
+      };
+      final alerts = controller.completionAlerts!;
+      final updates = <String>[];
+      await alerts.bindUpdateActions(
+        (version, {required download}) => updates.add(version),
+      );
+      final heard = <SessionPhase?>[];
+      await alerts.bindTimerActions(heard.add);
+      await alerts.bindTimerActions(heard.add);
+      expect(heard, [SessionPhase.focus]);
+      expect(updates, isEmpty);
+    },
+  );
+
+  test('Lock in asks once, before the first session, when Android has not '
+      'allowed what the notice needs', () async {
+    permission = false;
+    expect(await controller.shouldAskTimerPermission(), isTrue);
+    calls.clear();
+    await controller.answerTimerPermission(allow: false);
+    expect(
+      calls.any((c) => c.method == 'requestNotificationsPermission'),
+      isFalse,
+    );
+    expect(await controller.shouldAskTimerPermission(), isFalse);
+    await store.saveSetting('timer_permission_asked', '');
+    permission = true;
+    exact = false;
+    expect(await controller.shouldAskTimerPermission(), isTrue);
+    await controller.answerTimerPermission(allow: true);
+    expect(
+      calls.any((c) => c.method == 'requestNotificationsPermission'),
+      isTrue,
+    );
+    expect(
+      calls.any((c) => c.method == 'requestExactAlarmsPermission'),
+      isTrue,
+    );
+    expect(await controller.shouldAskTimerPermission(), isFalse);
+    // Not when timer notifications are off, or allowed.
+    await store.saveSetting('timer_permission_asked', '');
+    exact = true;
+    expect(await controller.shouldAskTimerPermission(), isFalse);
+    exact = false;
+    await controller.setCompletionAlertsEnabled(false);
+    expect(await controller.shouldAskTimerPermission(), isFalse);
+  });
+
+  test('the block warning is its own high-importance notice', () async {
+    final alerts = controller.completionAlerts!;
+    expect(
+      await alerts.showBlockWarning(
+        'YouTube closes in 2 min',
+        'Your earned time is almost gone.',
+      ),
+      isTrue,
+    );
+    final shown = calls.singleWhere((c) => c.method == 'show').arguments as Map;
+    expect(shown['id'], 4309);
+    expect(shown['title'], 'YouTube closes in 2 min');
+    final android = shown['platformSpecifics'] as Map;
+    expect(android['channelId'], 'grindset_block_warning');
+    expect(android['importance'], Importance.high.value);
+    calls.clear();
+    permission = false;
+    expect(
+      await alerts.showBlockWarning('YouTube closes in 2 min', 'x'),
+      isFalse,
+    );
+    expect(calls.any((c) => c.method == 'show'), isFalse);
+  });
 }

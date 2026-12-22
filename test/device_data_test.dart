@@ -80,7 +80,7 @@ void main() {
     await next.initialize(poll: false);
     expect(next.deviceId, isNot(oldDevice));
     expect(next.trackingEnabled, isFalse);
-    expect(next.completionAlertsEnabled, isFalse);
+    expect(await store.setting('completion_alerts_enabled'), isNull);
     expect(next.session, isNull);
     expect(next.history, isEmpty);
     expect(next.rules, isEmpty);

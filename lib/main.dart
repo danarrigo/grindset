@@ -328,6 +328,27 @@ Future<void> main(List<String> args) async {
         },
       ),
     );
+    if (alerts != null) {
+      // A button starts its timer without opening the window; the notice
+      // itself, or a button while a session runs, opens Grindset.
+      try {
+        await alerts.bindTimerActions(
+          (start) => unawaited(() async {
+            var started = false;
+            if (start != null) {
+              try {
+                started = await controller.startFromNotice(start);
+              } catch (_) {}
+            }
+            if (!started) await desktop?.show();
+          }()),
+        );
+      } catch (error, stack) {
+        FlutterError.reportError(
+          FlutterErrorDetails(exception: error, stack: stack),
+        );
+      }
+    }
     if (alerts != null && controller.updates != null) {
       // After runApp: opening the browser needs the window or activity.
       try {

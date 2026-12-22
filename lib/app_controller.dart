@@ -10,6 +10,7 @@ import 'core/activity.dart';
 import 'core/earned_balance.dart';
 import 'core/focus_session.dart';
 import 'core/focus_profile.dart';
+import 'core/block_warning.dart';
 import 'core/budget_warning.dart';
 import 'core/service_catalog.dart';
 import 'data/local_store.dart';
@@ -82,8 +83,14 @@ class AppController extends ChangeNotifier {
   int ruleRevision(String id) => _ruleRevisions[id] ?? 0;
   final NativeTracker tracker;
   final CompletionAlerts? completionAlerts;
-  bool completionAlertsEnabled = false;
+  bool completionAlertsEnabled = true;
   bool budgetWarningsEnabled = false;
+
+  /// A notice before the app or site in front gets blocked. This device only.
+  bool blockWarningsEnabled = true;
+
+  /// After a focus session, offer a break. This device only.
+  bool breaksBetweenSessions = true;
 
   /// When every "while I'm focusing" rule blocks without a timer. Shared by
   /// all of the account's devices; empty when Focus hours are off.
@@ -481,7 +488,8 @@ class AppController extends ChangeNotifier {
     Object study,
     DateTime? enabledAt,
     int usageCount,
-    int usedMinutes,
+    int earned,
+    Duration used,
     int left,
   })?
   _earnedLeftCache;
@@ -495,7 +503,7 @@ class AppController extends ChangeNotifier {
   /// it, so nothing is owed for it. Nor is time marked as study.
   int get earnedLeft => _earnedStatus().left;
 
-  ({int left, int usedMinutes}) _earnedStatus() {
+  ({int left, int usedMinutes, int earned, Duration used}) _earnedStatus() {
     final cached = _earnedLeftCache;
     final at = now;
     final study = _studyTime;
@@ -508,7 +516,12 @@ class AppController extends ChangeNotifier {
         identical(cached.study, study) &&
         cached.enabledAt == earnedTimeEnabledAt &&
         cached.usageCount == usage.length) {
-      return (left: cached.left, usedMinutes: cached.usedMinutes);
+      return (
+        left: cached.left,
+        usedMinutes: cached.used.inMinutes,
+        earned: cached.earned,
+        used: cached.used,
+      );
     }
     final gating = _gatingRules.toList();
     var used = Duration.zero;
@@ -533,7 +546,8 @@ class AppController extends ChangeNotifier {
       );
     }
     final usedMinutes = used.inMinutes;
-    final left = (earnedToday - usedMinutes).clamp(0, 24 * 60);
+    final earned = earnedToday;
+    final left = (earned - usedMinutes).clamp(0, 24 * 60);
     _earnedLeftCache = (
       at: at,
       rules: rules,
@@ -543,10 +557,11 @@ class AppController extends ChangeNotifier {
       study: study,
       enabledAt: earnedTimeEnabledAt,
       usageCount: usage.length,
-      usedMinutes: usedMinutes,
+      earned: earned,
+      used: used,
       left: left,
     );
-    return (left: left, usedMinutes: usedMinutes);
+    return (left: left, usedMinutes: usedMinutes, earned: earned, used: used);
   }
 
   /// Recent ended study periods across the account. Their time counts
@@ -1318,6 +1333,7 @@ class AppController extends ChangeNotifier {
       return null;
     }
   }
+
   static bool _sameSecond(DateTime a, DateTime b) =>
       a.millisecondsSinceEpoch ~/ 1000 == b.millisecondsSinceEpoch ~/ 1000;
   String deviceId = '';
@@ -1582,7 +1598,11 @@ class AppController extends ChangeNotifier {
       }
     }
     completionAlertsEnabled =
-        await store.setting('completion_alerts_enabled') == 'true';
+        await store.setting('completion_alerts_enabled') != 'false';
+    blockWarningsEnabled =
+        await store.setting('block_warnings_enabled') != 'false';
+    breaksBetweenSessions =
+        await store.setting('session_breaks_enabled') != 'false';
     await _updateCompletionAlerts();
     await _loadSharedRevisions();
     await reloadUsage();
@@ -1753,6 +1773,156 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> setBlockWarningsEnabled(bool enabled) async {
+    await store.saveSetting('block_warnings_enabled', '$enabled');
+    blockWarningsEnabled = enabled;
+    _changed();
+  }
+
+  /// How soon before a block the notice comes.
+  static const blockWarningLead = Duration(minutes: 2);
+
+  /// Approaches already told about, until they no longer matter.
+  final Map<String, DateTime> _blockWarned = {};
+
+  ({Object usage, int count, Object study, String? studying, Object rules})?
+  _dailyUsedKey;
+  final Map<String, Duration> _dailyUsed = {};
+
+  /// [rule]'s time toward its daily limit, worked out again only when usage
+  /// is reloaded, not every second.
+  Duration _dailyUsedBy(ActivityRule rule) {
+    final key = (
+      usage: usage,
+      count: usage.length,
+      study: studyPeriods,
+      studying: studying?.id,
+      rules: rules,
+    );
+    if (key != _dailyUsedKey) {
+      _dailyUsedKey = key;
+      _dailyUsed.clear();
+    }
+    return _dailyUsed[rule.id] ??= ruleUsage(rule);
+  }
+
+  /// When [source], open now, gets blocked within [blockWarningLead] if it
+  /// stays in use, and why. Null when it does not, or is blocked already.
+  UpcomingBlock? upcomingBlockFor(String source) {
+    final covering = [
+      for (final rule in rules)
+        if (rule.sources.any((s) => matchesSource(s, source))) rule,
+    ];
+    if (covering.isEmpty || restrictionForSource(source) != null) return null;
+    final gated = earnedTimeEnabled && covering.any((r) => r.gatesEarnedTime);
+    final current = session;
+    DateTime? focusUntil;
+    if (covering.any(
+      (r) => r.focusBlock || (gated && r.gatesEarnedTime && r.blocks),
+    )) {
+      if (current != null && current.focusing(now)) {
+        focusUntil = current.end;
+      } else if (pausedFocus != null) {
+        focusUntil = now.add(const Duration(days: 1));
+      }
+    }
+    final active = studying;
+    final earned = gated ? _earnedStatus() : null;
+    return upcomingBlock(
+      now: now,
+      location: location,
+      rules: covering,
+      used: _dailyUsedBy,
+      lockHours: focusHours,
+      earnedLeft: earned == null
+          ? null
+          : Duration(minutes: earned.earned) - earned.used,
+      passUntil: passUntil(source),
+      breakUntil: onBreak && !strictMode ? breakUntil : null,
+      focusUntil: focusUntil,
+      studying: active != null && matchesSource(active.source, source),
+      horizon: blockWarningLead,
+    );
+  }
+
+  /// Tells once per approach when an app or site in [front] is about to be
+  /// blocked. Earned minutes and daily limits count as told until their time
+  /// left is above [blockWarningLead] again.
+  void _checkBlockWarnings(List<String>? front) {
+    final alerts = completionAlerts;
+    if (alerts == null ||
+        front == null ||
+        !blockWarningsEnabled ||
+        !trackingEnabled ||
+        _disposed ||
+        _resetting) {
+      return;
+    }
+    final at = now;
+    _blockWarned.removeWhere((_, until) => !until.isAfter(at));
+    final dayEnd = accountDay(at, location).$2;
+    final day = accountDay(at, location).$1.toIso8601String();
+    ({UpcomingBlock block, String source, String key})? first;
+    for (final source in front.toSet()) {
+      if (_studyIgnored.contains(source)) continue;
+      final block = upcomingBlockFor(source);
+      _rearmBlockWarnings(source, day);
+      if (block == null) continue;
+      final key = switch (block.cause) {
+        BlockCause.earned => 'earned:$day',
+        BlockCause.dailyLimit => 'limit:${block.ruleId}:$day',
+        BlockCause.pass => 'pass:$source:${block.at.toIso8601String()}',
+        _ =>
+          '${block.cause.name}:${block.ruleId ?? ''}:'
+              '${block.at.toIso8601String()}',
+      };
+      if (first == null || block.at.isBefore(first.block.at)) {
+        first = (block: block, source: source, key: key);
+      }
+    }
+    if (first == null || _blockWarned.containsKey(first.key)) return;
+    final block = first.block;
+    _blockWarned[first.key] = switch (block.cause) {
+      BlockCause.earned || BlockCause.dailyLimit => dayEnd,
+      _ => block.at,
+    };
+    unawaited(
+      alerts
+          .showBlockWarning(
+            block.title(_studyName(first.source), at),
+            block.body(location),
+          )
+          .catchError((Object _) => false),
+    );
+  }
+
+  /// Forgets a told approach once the time left for it is above
+  /// [blockWarningLead] again: more focus, or a higher limit.
+  void _rearmBlockWarnings(String source, String day) {
+    if (_blockWarned.isEmpty) return;
+    final covering = [
+      for (final rule in rules)
+        if (rule.sources.any((s) => matchesSource(s, source))) rule,
+    ];
+    if (covering.isEmpty) return;
+    if (_blockWarned.containsKey('earned:$day') &&
+        earnedTimeEnabled &&
+        covering.any((r) => r.gatesEarnedTime)) {
+      final earned = _earnedStatus();
+      if (Duration(minutes: earned.earned) - earned.used > blockWarningLead) {
+        _blockWarned.remove('earned:$day');
+      }
+    }
+    for (final rule in covering) {
+      final minutes = rule.dailyMinutes;
+      final key = 'limit:${rule.id}:$day';
+      if (minutes == null || !_blockWarned.containsKey(key)) continue;
+      if (Duration(minutes: minutes) - _dailyUsedBy(rule) > blockWarningLead) {
+        _blockWarned.remove(key);
+      }
+    }
+  }
+
   Future<void> setCompletionAlertsEnabled(bool enabled) async {
     final alerts = completionAlerts;
     if (alerts == null) {
@@ -1776,8 +1946,12 @@ class AppController extends ChangeNotifier {
   Future<void> _updateCompletionAlerts({bool force = false}) async {
     final alerts = completionAlerts;
     if (alerts == null) return;
+    final active = session;
+    final focused = active != null && active.phase == SessionPhase.focus
+        ? _focusDoneText(active)
+        : null;
     final key =
-        '$completionAlertsEnabled:${session?.id}:${session?.end.microsecondsSinceEpoch}:${pausedFocus != null}';
+        '$completionAlertsEnabled:${active?.id}:${active?.end.microsecondsSinceEpoch}:${pausedFocus != null}:$breaksBetweenSessions:$focused';
     if (!force && key == _alertKey) return;
     _alertKey = key;
     final generation = ++_alertGeneration;
@@ -1785,8 +1959,10 @@ class AppController extends ChangeNotifier {
     try {
       notice = await alerts.synchronize(
         enabled: completionAlertsEnabled,
-        session: session,
-        paused: pausedFocus != null && !(session?.running(now) ?? false),
+        session: active,
+        paused: pausedFocus != null && !(active?.running(now) ?? false),
+        focused: focused,
+        offerBreak: breaksBetweenSessions,
       );
     } catch (error) {
       notice = 'Completion alerts are unavailable: $error';
@@ -1817,34 +1993,86 @@ class AppController extends ChangeNotifier {
     from: accountDay(now, location).$1,
     until: now,
   );
+
   /// Today's time toward [rule]'s daily limit: study time is left out.
   Duration ruleUsage(ActivityRule rule) => combinedUsage(
     outsidePasses(usageOf(rule, usage), _studyTime),
     from: accountDay(now, location).$1,
     until: now,
   );
-  Duration get focusedToday {
-    final start = accountDay(now, location).$1;
-    return combinedUsage(
-      history
-          .where(
-            (s) =>
-                s.phase == SessionPhase.focus &&
-                s.start.isBefore(now) &&
-                s.end.isAfter(start),
-          )
-          .map(
-            (s) => UsageInterval(
-              id: s.id,
-              deviceId: deviceId,
-              source: 'focus',
-              start: s.start,
-              end: s.end.isAfter(now) ? now : s.end,
-            ),
-          ),
-      from: start,
-      until: now,
-    );
+  Duration get focusedToday =>
+      focusedBetween(history, accountDay(now, location).$1, now);
+
+  /// What the alert at [active]'s end says: the whole session's focus, with
+  /// the parts before a pause, and the earned minutes it brings.
+  String _focusDoneText(FocusSession active) {
+    final parts = history.where((s) => s.rootId == active.rootId);
+    final total = [
+      active,
+      ...parts.where((s) => s.id != active.id),
+    ].fold(Duration.zero, (sum, s) => sum + s.end.difference(s.start));
+    final text = '${(total.inSeconds / 60).round()} min focused.';
+    if (!earnedTimeEnabled || _gatingRules.isEmpty) return text;
+    final dayStart = accountDay(active.end, location).$1;
+    final others = history.where((s) => s.rootId != active.rootId);
+    final per = focusPerEarnedMinute;
+    final earned =
+        focusedBetween(
+              [...others, ...parts, active],
+              dayStart,
+              active.end,
+            ).inMinutes ~/
+            per -
+        focusedBetween(others, dayStart, active.end).inMinutes ~/ per;
+    return earned < 1 ? text : '$text You earned $earned min.';
+  }
+
+  Future<void> setBreaksBetweenSessions(bool enabled) async {
+    await store.saveSetting('session_breaks_enabled', '$enabled');
+    breaksBetweenSessions = enabled;
+    _changed();
+    await _updateCompletionAlerts();
+  }
+
+  /// A button on the timer's notice asked for [phase]: starts it at once
+  /// with the usual length. Returns false, starting nothing, while a session
+  /// runs or is paused.
+  Future<bool> startFromNotice(SessionPhase phase) async {
+    if (_disposed || (session?.running(now) ?? false) || pausedFocus != null) {
+      return false;
+    }
+    await startSession(Duration(minutes: preferredMinutes(phase)), phase);
+    return true;
+  }
+
+  /// Whether to ask, once, for what Android needs to tell when the timer
+  /// ends, before the first focus session that needs it.
+  Future<bool> shouldAskTimerPermission() async {
+    final alerts = completionAlerts;
+    if (alerts == null || !alerts.android || !completionAlertsEnabled) {
+      return false;
+    }
+    if (await store.setting('timer_permission_asked') == 'true') return false;
+    try {
+      return await alerts.permissionMissing();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Remembers the answer; with [allow], asks Android for the permissions.
+  Future<void> answerTimerPermission({required bool allow}) async {
+    await store.saveSetting('timer_permission_asked', 'true');
+    if (!allow) return;
+    try {
+      await completionAlerts?.requestPermission();
+    } catch (error) {
+      completionAlertsNotice =
+          'Could not request notification permission: $error';
+      _changed();
+      return;
+    }
+    await _updateCompletionAlerts(force: true);
   }
 
   Future<void> setPreferredMinutes(SessionPhase phase, int minutes) async {
@@ -2168,6 +2396,7 @@ class AppController extends ChangeNotifier {
     rules = await store.rules();
     _changed();
     onSharedChange?.call();
+    await _updateCompletionAlerts();
   }
 
   Future<void> deleteRule(String id) async {
@@ -2182,6 +2411,7 @@ class AppController extends ChangeNotifier {
     rules = await store.rules();
     _changed();
     onSharedChange?.call();
+    await _updateCompletionAlerts();
   }
 
   Future<List<ScheduleWindow>> _loadFocusHours() async {
@@ -2291,6 +2521,7 @@ class AppController extends ChangeNotifier {
     _changed();
     onSharedChange?.call();
     requestForegroundCheck();
+    await _updateCompletionAlerts();
   }
 
   Future<void> setTimezone(String value) async {
@@ -2529,6 +2760,7 @@ class AppController extends ChangeNotifier {
                     ? 'web:${_addressBar!.host}'
                     : null);
             await _observeStudy([?site, front.source]);
+            _checkBlockWarnings([?site, front.source]);
           } else {
             await _observeStudy(null);
           }
@@ -2586,6 +2818,9 @@ class AppController extends ChangeNotifier {
             }
           }
           await _observeStudy(sources.isEmpty ? null : sources);
+          if (androidBlockingEnabled && sources.isNotEmpty) {
+            _checkBlockWarnings(sources);
+          }
           await _showAndroidStudy();
           if (_disposed || _resetting) return;
           if (tick % 15 == 0) {
