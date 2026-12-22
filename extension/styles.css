@@ -44,3 +44,27 @@ body.wall { padding: 0; }
 .wall label { font-size: 14px; color: var(--secondary); }
 .wall #send { margin-top: 10px; background: #1c1c1e; color: var(--ink); }
 .wall .setup { align-self: center; margin-top: 18px; font-size: 13px; color: var(--secondary); text-underline-offset: 3px; }
+
+/* The toolbar popup: earned time, this site's limit, the way to change it. */
+body.popup { width: 300px; padding: 0; }
+.popup main { max-width: none; margin: 0; padding: 18px 18px 14px; display: flex; flex-direction: column; }
+.popup .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0; font-size: 15px; }
+.popup .row span { color: var(--ink); font-weight: 500; overflow-wrap: anywhere; }
+.popup .row strong { flex: none; font-weight: 600; color: var(--ink); }
+.popup .row strong.quiet { font-weight: 400; color: var(--secondary); }
+.popup .hint { margin: 6px 0 0; font-size: 13px; color: var(--secondary); }
+.popup .hint:empty { display: none; }
+.popup hr { width: 100%; margin: 14px 0; border: none; border-top: 1px solid var(--line); }
+.popup h1 { margin: 0 0 4px; font-size: 18px; letter-spacing: -.3px; color: var(--ink); }
+.popup #message p { margin: 0; font-size: 14px; color: var(--secondary); }
+.popup button { min-height: 40px; padding: 8px 12px; font-size: 14px; border-radius: 10px; }
+.popup button.main { margin-top: 14px; background: var(--ink); color: #1d1d1f; font-weight: 600; }
+.popup button.main:hover { background: #fff; }
+.popup #picker > p:first-child { margin: 14px 0 8px; font-size: 14px; color: var(--ink); }
+.popup .choices { display: flex; gap: 8px; }
+.popup .choices button { margin: 0; background: #1c1c1e; color: var(--ink); border: 1px solid #48484a; }
+.popup .choices button:hover, .popup .choices button[aria-pressed="true"] { border-color: var(--green); color: var(--green); }
+.popup .choices button:disabled { cursor: wait; }
+.popup #status { margin: 10px 0 0; color: var(--green); }
+.popup .setup { align-self: center; margin-top: 14px; font-size: 13px; color: var(--secondary); text-underline-offset: 3px; }
+.popup #status.error { color: #ff9f0a; }

@@ -18,6 +18,17 @@ class BrowserObservation {
   final bool mediaPlaying;
 }
 
+/// Why a limit set from the browser was not saved. Its message is for people.
+class SiteLimitRefused implements Exception {
+  const SiteLimitRefused(this.message, {this.unlockPause = false});
+  final String message;
+
+  /// The app asks for a reason first, which only the app itself can do.
+  final bool unlockPause;
+  @override
+  String toString() => message;
+}
+
 /// A paired, loopback-only bridge. Its wire format has hosts, never URLs/titles.
 class BrowserBridge {
   BrowserBridge({
@@ -26,6 +37,8 @@ class BrowserBridge {
     required this.trackingEnabled,
     required this.restrictions,
     this.askForPass,
+    this.siteStatus,
+    this.limitSite,
   });
   final LocalStore store;
   final DateTime Function() now;
@@ -38,6 +51,18 @@ class BrowserBridge {
     String reason,
   )?
   askForPass;
+
+  /// The earned minutes, and the daily limit on a site when one is given.
+  final Map<String, Object> Function(String? host)? siteStatus;
+
+  /// Sets a daily limit on a site: a new rule when [rule] is null, otherwise
+  /// that rule's limit. Throws [SiteLimitRefused].
+  final Future<Map<String, Object>> Function(
+    String host,
+    int minutes, {
+    String? rule,
+  })?
+  limitSite;
 
   HttpServer? _server;
   final _requests = <Future<void>>{};
@@ -383,6 +408,56 @@ class BrowserBridge {
         } on Exception catch (error) {
           // The AI check's own errors are written for people.
           _reply(request, 200, {'allow': false, 'message': '$error'});
+        }
+      } else if (request.uri.path == '/v1/site' &&
+          request.method == 'POST' &&
+          siteStatus != null) {
+        final body = await _body(request);
+        final domain = body['domain'];
+        if (body.keys.any((key) => key != 'domain') ||
+            (domain != null &&
+                (domain is! String || websiteHost(domain) == null))) {
+          throw const FormatException('Invalid request.');
+        }
+        _reply(
+          request,
+          200,
+          siteStatus!(domain == null ? null : websiteHost(domain as String)),
+        );
+      } else if (request.uri.path == '/v1/limit' &&
+          request.method == 'POST' &&
+          limitSite != null) {
+        final body = await _body(request);
+        final domain = body['domain'];
+        final minutes = body['minutes'];
+        final rule = body['rule'];
+        if (body.keys.any(
+              (key) => !{'domain', 'minutes', 'rule'}.contains(key),
+            ) ||
+            domain is! String ||
+            websiteHost(domain) == null ||
+            minutes is! int ||
+            minutes < 1 ||
+            minutes > 1440 ||
+            (rule != null &&
+                (rule is! String || rule.isEmpty || rule.length > 128))) {
+          throw const FormatException('Invalid request.');
+        }
+        try {
+          _reply(
+            request,
+            200,
+            await limitSite!(
+              websiteHost(domain)!,
+              minutes,
+              rule: rule as String?,
+            ),
+          );
+        } on SiteLimitRefused catch (refused) {
+          _reply(request, 409, {
+            'error': refused.message,
+            if (refused.unlockPause) 'unlockPause': true,
+          });
         }
       } else {
         _reply(request, 404, {'error': 'Unknown browser request.'});

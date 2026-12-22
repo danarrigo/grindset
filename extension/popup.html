@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Grindset</title><link rel="stylesheet" href="styles.css"></head>
+<body class="popup"><main aria-busy="true">
+<section id="earned" hidden><p class="row"><span>Earned time</span><strong id="earnedLeft"></strong></p><p id="earnedHint" class="hint" hidden></p></section>
+<hr id="divider" hidden>
+<section id="site" hidden>
+<p class="row"><span id="siteName"></span><strong id="siteState"></strong></p>
+<p id="siteNote" class="hint" hidden></p>
+<button id="limit" class="main" type="button" hidden>Limit this site</button>
+<button id="change" class="main" type="button" hidden>Change</button>
+<div id="picker" role="group" aria-labelledby="pickerLabel" hidden><p id="pickerLabel">How long a day?</p><div class="choices" id="choices"></div><p id="pickerNote" class="hint"></p></div>
+</section>
+<section id="message" hidden><h1 id="messageTitle" hidden></h1><p id="messageText"></p><button id="pair" class="main" type="button" hidden>Pair this browser</button></section>
+<p id="status" role="status" class="hint"></p>
+<a id="settings" class="setup" href="setup.html">Connection settings</a>
+</main><script type="module" src="popup.js"></script></body></html>
