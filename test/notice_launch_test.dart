@@ -258,7 +258,55 @@ void main() {
       await reopenLater();
       expectHeard(press);
     });
+
+    test('(d) $name after Android stopped Grindset in the background is '
+        'acted on once', () async {
+      final app = controller = AppController(
+        store: store,
+        tracker: _Android(),
+        completionAlerts: CompletionAlerts(android: true),
+      );
+      await app.initialize(poll: false);
+      intent = press;
+      await send(plugin, MethodCall('didReceiveNotificationResponse', press));
+      await pumpEventQueue();
+      final alerts = app.completionAlerts!;
+      await alerts.bindTimerActions(timer.add);
+      await alerts.bindUpdateActions(
+        (version, {required download}) => updates.add((version, download)),
+      );
+      await pumpEventQueue();
+      expectHeard(press);
+      await reopenLater();
+      expectHeard(press);
+    });
   }
+
+  test('(d) an update press that arrives when only the timer is bound is '
+      'acted on once, when the update is bound', () async {
+    final app = controller = AppController(
+      store: store,
+      tracker: _Android(),
+      completionAlerts: CompletionAlerts(android: true),
+    );
+    await app.initialize(poll: false);
+    final alerts = app.completionAlerts!;
+    await alerts.bindTimerActions(timer.add);
+    intent = _downloadPress;
+    await send(
+      plugin,
+      MethodCall('didReceiveNotificationResponse', _downloadPress),
+    );
+    await pumpEventQueue();
+    expect(updates, isEmpty);
+    await alerts.bindUpdateActions(
+      (version, {required download}) => updates.add((version, download)),
+    );
+    await pumpEventQueue();
+    expectHeard(_downloadPress);
+    await reopenLater();
+    expectHeard(_downloadPress);
+  });
 
   test('(c) a second press after the first, each on a new screen, is acted '
       'on too', () async {

@@ -94,10 +94,7 @@ class CompletionAlerts {
         return;
       }
       final payload = response.payload ?? '';
-      final bound = payload.startsWith(_timerPayload)
-          ? _onTimer != null
-          : payload.startsWith(_updatePayload) && _onUpdate != null;
-      if (!bound) return;
+      if (!_isBound(payload)) return;
       await _usage.invokeMethod<void>('launchHandled');
       _respond(response);
     });
@@ -108,8 +105,13 @@ class CompletionAlerts {
     return check;
   }
 
+  bool _isBound(String payload) => payload.startsWith(_timerPayload)
+      ? _onTimer != null
+      : payload.startsWith(_updatePayload) && _onUpdate != null;
+
   void _pressed(NotificationResponse response) {
     if (android) {
+      if (!_isBound(response.payload ?? '')) return;
       _presses++;
       unawaited(
         _usage.invokeMethod<void>('launchHandled').catchError((Object _) {}),
