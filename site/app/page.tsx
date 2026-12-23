@@ -127,7 +127,9 @@ export default function Home() {
             <div className="wrap">
               <div className="split">
                 <h2 className="display max-w-[9ch]">This is the actual app.</h2>
-                <p className="lede">Recorded in Grindset, not drawn. The AI’s replies are examples.</p>
+                <p className="lede">
+                  Real recordings of Grindset. Only the desktop around them is drawn, and the AI’s replies are examples.
+                </p>
               </div>
               <AppRecordings />
             </div>
