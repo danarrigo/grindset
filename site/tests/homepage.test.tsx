@@ -153,6 +153,22 @@ test("the block covers the desktop until the AI agrees, then becomes a small win
   expect(shape()).toBe("small");
 });
 
+test("picking Ask the AI again keeps the recording's own edge colour around it", () => {
+  const { root, videos, shape } = recordingsAt();
+  const view = root.querySelector<HTMLElement>(".recordings-view")!;
+  scrollTo(root, true);
+  fireEvent.click(screen.getByRole("button", { name: /Ask the AI/ }));
+  wait(1720);
+  seek(videos[2], 3);
+  expect(view.style.backgroundColor).toBe("rgb(8, 8, 8)");
+  fireEvent.click(screen.getByRole("button", { name: /Ask the AI/ }));
+  expect(shape()).toBe("away");
+  expect(videos[2].dataset.shown).toBe("true");
+  expect(view.style.backgroundColor).toBe("rgb(17, 17, 19)");
+  wait(1000);
+  expect(view.style.backgroundColor).toBe("rgb(17, 17, 19)");
+});
+
 test("pausing or scrolling away during the intro runs it again from its start", () => {
   const { root, videos, shape, played } = recordingsAt();
   scrollTo(root, true);

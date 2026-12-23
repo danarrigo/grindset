@@ -127,7 +127,7 @@ export function Taskbar({
         </span>
       </div>
       <div className="recordings-tray">
-        <svg className="recordings-extra" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d="m4 10 4-4 4 4" />
         </svg>
         <GMark className="recordings-extra" />
@@ -135,7 +135,7 @@ export function Taskbar({
           <path d="M1.6 6.4a9.2 9.2 0 0 1 12.8 0M3.9 8.8a6 6 0 0 1 8.2 0M6.1 11.1a2.8 2.8 0 0 1 3.8 0" />
           <circle cx="8" cy="13" r=".7" fill="currentColor" stroke="none" />
         </svg>
-        <svg className="recordings-extra" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
           <path d="M2 6.2h2.2L7.6 3.4v9.2L4.2 9.8H2zM10 6.2a2.6 2.6 0 0 1 0 3.6M12 4.4a5.2 5.2 0 0 1 0 7.2" />
         </svg>
         <svg viewBox="0 0 16 16">

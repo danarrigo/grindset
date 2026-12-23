@@ -1795,7 +1795,7 @@ html:has(.home) {
   .recordings-tray {
     grid-column: 2;
   }
-  .recordings-extra {
+  .recordings-taskbar .recordings-extra {
     display: none;
   }
   .recordings-pointer[data-at="start"] {

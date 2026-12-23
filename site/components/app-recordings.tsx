@@ -159,9 +159,8 @@ export function AppRecordings() {
 
   useLayoutEffect(() => {
     if (!view.current) return;
-    const revealed = !blocks(current) || step >= COVER;
-    view.current.style.backgroundColor = revealed ? edgeAt(current, videos.current[current]?.currentTime ?? 0) : "";
-  }, [current, step]);
+    view.current.style.backgroundColor = edgeAt(scene.shown, videos.current[scene.shown]?.currentTime ?? 0);
+  }, [scene.shown, run]);
 
   function show(index: number) {
     buttons.current.forEach((button) => button?.style.removeProperty("--played"));
