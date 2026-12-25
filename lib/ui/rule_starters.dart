@@ -23,7 +23,10 @@ class RuleStarters extends StatelessWidget {
     final categories = categoryPresets
         .where(
           (preset) =>
-              !rules.any((rule) => preset.sources.every(rule.sources.contains)),
+              !rules.any(
+                (rule) =>
+                    preset.sources.every((s) => namesSource(rule.sources, s)),
+              ),
         )
         .toList();
     final presets = individualRulePresets

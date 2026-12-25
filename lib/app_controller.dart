@@ -272,8 +272,11 @@ class AppController extends ChangeNotifier {
 
   /// When [source]'s pass ends, or null without one.
   DateTime? passUntil(String source) {
+    final target = passTarget(source);
     for (final pass in passes.entries) {
-      if (now.isBefore(pass.value) && matchesSource(pass.key, source)) {
+      if (now.isBefore(pass.value) &&
+          (matchesSource(pass.key, source) ||
+              matchesSource(pass.key, target))) {
         return pass.value;
       }
     }
@@ -384,7 +387,12 @@ class AppController extends ChangeNotifier {
     }
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
     await _logUnlock(now, 'open $name for $minutes min', trimmed);
-    await _grantPass(source, name, minutes, dialogOpen: dialogOpen);
+    await _grantPass(
+      passTarget(source),
+      name,
+      minutes,
+      dialogOpen: dialogOpen,
+    );
     return (allow: true, message: verdict.message, minutes: minutes);
   }
 
@@ -1445,7 +1453,10 @@ class AppController extends ChangeNotifier {
               : tracker.windowsAppDetails(ids))
           .then((details) {
             for (final MapEntry(:key, :value) in details.entries) {
-              appDetails['$prefix$key'] = value;
+              final source = '$prefix$key';
+              appDetails[source] = primarySource(source) == source
+                  ? value
+                  : (label: sourceName(source), icon: value.icon);
             }
             if (details.isNotEmpty) _changed();
           })

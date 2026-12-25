@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/core/activity.dart';
+import 'package:grindset/core/service_catalog.dart';
 import 'package:grindset/platform/windows_apps.dart';
 import 'package:grindset/ui/rule_editor.dart';
 
@@ -757,5 +758,76 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  });
+
+  const note =
+      'Google Search also blocks every other Google site, such as Docs, Gmail and Drive.';
+
+  testWidgets('a rule with google.com says it blocks every Google site', (
+    tester,
+  ) async {
+    await open(tester, RuleEditor(sources: {}), (_) {});
+    expect(find.text(note), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search apps and websites'),
+      'Google Search',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ListTile, 'Google Search'));
+    await tester.pumpAndSettle();
+    expect(find.text(note), findsOneWidget);
+    await tester.ensureVisible(find.byTooltip('Remove Google Search'));
+    await tester.tap(find.byTooltip('Remove Google Search'));
+    await tester.pumpAndSettle();
+    expect(find.text(note), findsNothing);
+  });
+
+  testWidgets('the Google note fits a phone with 200% text', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RuleEditor(
+            sources: {},
+            rule: ActivityRule(
+              id: 'g',
+              name: 'Google Search',
+              sources: ['web:google.com'],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text(note));
+    await tester.pumpAndSettle();
+    expect(find.text(note), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a company saved before a helper process stays one row', (
+    tester,
+  ) async {
+    final family = catalogFamilies.firstWhere((f) => f.name == 'Microsoft');
+    await open(
+      tester,
+      RuleEditor(
+        sources: {},
+        rule: ActivityRule(
+          id: 'ms',
+          name: 'Microsoft',
+          sources: family.sources.difference({'windows:xboxpcappce.exe'}),
+        ),
+      ),
+      (_) {},
+    );
+    expect(
+      find.text('All ${family.members.length} Microsoft services'),
+      findsOneWidget,
+    );
   });
 }

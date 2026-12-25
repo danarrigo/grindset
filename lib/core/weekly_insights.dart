@@ -86,12 +86,16 @@ class WeeklyInsights {
       from: start,
       until: now,
     );
+    final apps = <String, Set<String>>{};
+    for (final i in recorded) {
+      (apps[primarySource(i.source)] ??= {}).add(i.source);
+    }
     topSources = [
-      for (final source in recorded.map((i) => i.source).toSet())
+      for (final MapEntry(:key, value: sources) in apps.entries)
         (
-          source: source,
+          source: sources.contains(key) ? key : sources.first,
           duration: combinedUsage(
-            recorded.where((i) => i.source == source),
+            recorded.where((i) => sources.contains(i.source)),
             from: start,
             until: now,
           ),
