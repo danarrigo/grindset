@@ -29,6 +29,7 @@ class _CloudServer {
   final sharedRows = <Map<String, dynamic>>[];
   final sharedUploads = <Map<String, dynamic>>[];
   final receipts = <String, Map<String, dynamic>>{};
+  final receiptRequests = <String, String>{};
   int sharedRevision = 0;
   int sharedDownloads = 0;
   int uploads = 0;
@@ -99,9 +100,18 @@ class _CloudServer {
         );
         final changes = payload['p_changes'] as List;
         final results = <Map<String, dynamic>>[];
+        var reusedId = false;
         for (final item in changes) {
           final change = Map<String, dynamic>.from(item as Map);
           final nonce = change['mutation_id'] as String;
+          final sent = receiptRequests.putIfAbsent(
+            nonce,
+            () => jsonEncode(change),
+          );
+          if (sent != jsonEncode(change)) {
+            reusedId = true;
+            break;
+          }
           if (receipts.containsKey(nonce)) {
             results.add(receipts[nonce]!);
             continue;
@@ -155,7 +165,13 @@ class _CloudServer {
           results.add(result);
         }
         response = results;
-        if (loseSharedAcks > 0) {
+        if (reusedId) {
+          request.response.statusCode = 400;
+          response = {
+            'code': 'P0001',
+            'message': 'Mutation identifiers are immutable',
+          };
+        } else if (loseSharedAcks > 0) {
           // Applied on the server, but the answer never arrives.
           loseSharedAcks--;
           request.response.statusCode = 503;
@@ -1740,6 +1756,67 @@ void main() {
         );
       },
     );
+
+    test('two devices that end the same session offline at different times '
+        'both sync', () async {
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+      );
+      final phoneStore = LocalStore.memory();
+      final phone = AppController(
+        store: phoneStore,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      final phoneSync = CloudSync(client: client, store: phoneStore);
+      addTearDown(() async {
+        phone.dispose();
+        await phoneSync.close();
+        await phoneStore.close();
+      });
+      await phone.initialize(poll: false);
+      Future<void> syncPhone() => phoneSync.synchronize(
+        deviceId: phone.deviceId,
+        platform: 'Android',
+        since: since,
+      );
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final shared = desktop.session!;
+      await syncDesktop();
+      await syncPhone();
+      await phone.reloadSharedState();
+      expect(phone.session!.id, shared.id);
+
+      for (final device in [desktop, phone]) {
+        clock = clock.add(const Duration(seconds: 5));
+        await device.endSession();
+        clock = clock.add(const Duration(seconds: 5));
+        await device.startSession(
+          const Duration(minutes: 25),
+          SessionPhase.focus,
+        );
+      }
+      final next = desktop.session!;
+      await syncDesktop();
+      await syncPhone();
+      await phone.reloadSharedState();
+
+      expect(sharedFocus()['id'], next.id);
+      expect(phone.session!.id, next.id);
+      expect(await phone.sharedState.pending(focusOnly: true), isEmpty);
+      final ends = server.sharedUploads.where(
+        (c) =>
+            c['kind'] == 'focus' &&
+            c['base_revision'] != 0 &&
+            (c['value'] as Map)['id'] == shared.id,
+      );
+      expect(ends.map((c) => c['mutation_id']).toSet(), hasLength(2));
+    });
 
     test('when the end is refused, the new session loses as before', () async {
       await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
