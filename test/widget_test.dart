@@ -2440,6 +2440,145 @@ void main() {
     },
   );
 
+  group('the open timezone list', () {
+    late AppController controller;
+    final changes = ValueNotifier(0);
+    final menu = find.byType(DropdownMenu<String>);
+    final field = find.descendant(of: menu, matching: find.byType(TextField));
+
+    Future<void> openList(WidgetTester tester) async {
+      (controller, _) = await open();
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, changes: changes),
+      );
+      await navigate(tester, 4);
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> rebuild(WidgetTester tester) async {
+      for (var i = 0; i < 3; i++) {
+        changes.value++;
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      }
+    }
+
+    String shown(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.text;
+
+    testWidgets('keeps its scroll position while the app rebuilds', (
+      tester,
+    ) async {
+      await openList(tester);
+      final list = tester
+          .state<ScrollableState>(
+            find
+                .ancestor(
+                  of: find.text('America/New_York').last,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      list.jumpTo(1200);
+      await tester.pumpAndSettle();
+      await rebuild(tester);
+      expect(list.pixels, 1200);
+    });
+
+    testWidgets('keeps its arrow-key position and typed filter', (
+      tester,
+    ) async {
+      await openList(tester);
+      await tester.enterText(field, 'Asia/J');
+      await tester.pumpAndSettle();
+      final matches = find.descendant(
+        of: find.byType(MenuItemButton),
+        matching: find.textContaining('Asia/J', findRichText: true),
+      );
+      expect(matches.hitTestable(), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final first = shown(tester);
+      await rebuild(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final second = shown(tester);
+      expect(first, startsWith('Asia/J'));
+      expect(second, startsWith('Asia/J'));
+      expect(second.compareTo(first), greaterThan(0));
+      expect(
+        find.text('America/New_York').hitTestable(),
+        findsNothing,
+        reason: 'The filter still applies',
+      );
+    });
+
+    testWidgets('changes the timezone, and follows another device', (
+      tester,
+    ) async {
+      await openList(tester);
+      final choice = find.text('America/New_York').last;
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(controller.timezone, 'America/New_York');
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(shown(tester), 'America/New_York');
+
+      await controller.sharedState.receive({
+        'kind': 'setting',
+        'id': 'timezone',
+        'revision': 9,
+        'value': {'timezone': 'Asia/Tokyo'},
+      });
+      // Changed here just now, so the other device's value waits its turn.
+      final own = (await controller.sharedState.pending()).singleWhere(
+        (c) => c.id == 'timezone',
+      );
+      await controller.sharedState.accept(
+        own,
+        applied: false,
+        record: {
+          'kind': 'setting',
+          'id': 'timezone',
+          'revision': 9,
+          'value': {'timezone': 'Asia/Tokyo'},
+        },
+      );
+      await controller.reloadSharedState();
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(shown(tester), 'Asia/Tokyo');
+    });
+
+    testWidgets('shows no message when the same timezone is chosen', (
+      tester,
+    ) async {
+      await openList(tester);
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.setStrictMode(true);
+      await tester.enterText(field, 'UTC');
+      await tester.pumpAndSettle();
+      final choice = find.text('UTC').hitTestable().last;
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(shown(tester), 'UTC');
+      expect(
+        (await controller.sharedState.pending()).where(
+          (c) => c.id == 'timezone',
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   testWidgets('sub-second usage on Activity page renders without NaN errors', (
     tester,
   ) async {
