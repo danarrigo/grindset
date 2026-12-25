@@ -2140,6 +2140,7 @@ class AppController extends ChangeNotifier {
       await store.customStatement(
         "DELETE FROM settings WHERE key='paused_focus'",
       );
+      if (active != null) await sharedState.rememberSettledPause(active.id);
       await sharedState.queue('focus', 'active', active?.toJson());
     });
     pausedFocus = null;
@@ -2205,6 +2206,7 @@ class AppController extends ChangeNotifier {
     int? presetMinutes,
     PausedFocus? paused,
   }) async {
+    final settled = pausedFocus == null ? null : session;
     await store.transaction(() async {
       if (presetMinutes != null) {
         await store.saveSetting('preset_${next.phase.name}', '$presetMinutes');
@@ -2215,6 +2217,7 @@ class AppController extends ChangeNotifier {
         await store.customStatement(
           "DELETE FROM settings WHERE key='paused_focus'",
         );
+        if (settled != null) await sharedState.rememberSettledPause(settled.id);
       }
       await store.saveSetting('active_session', jsonEncode(next.toJson()));
       await sharedState.queue('focus', 'active', {

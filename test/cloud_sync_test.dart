@@ -1765,4 +1765,186 @@ void main() {
       );
     });
   });
+  group('a session started after ending a synced pause', () {
+    late DateTime clock;
+    late AppController desktop;
+    late String paused;
+    setUp(() async {
+      server.focusRules = true;
+      // Far enough behind the server's clock for a pause to run out.
+      clock = DateTime.now().toUtc().subtract(const Duration(minutes: 40));
+      desktop = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      await desktop.initialize(poll: false);
+      addTearDown(desktop.dispose);
+    });
+    Future<void> syncDesktop() => sync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    Future<void> startFocus([Duration length = const Duration(hours: 2)]) =>
+        desktop.startSession(length, SessionPhase.focus);
+    void wait([Duration time = const Duration(seconds: 4)]) =>
+        clock = clock.add(time);
+    Map<String, dynamic> sharedFocus() => Map<String, dynamic>.from(
+      server.sharedRows.singleWhere((r) => r['kind'] == 'focus')['value']
+          as Map,
+    );
+    Future<void> pauseAndSync() async {
+      await startFocus();
+      wait();
+      await desktop.pauseSession();
+      paused = desktop.session!.id;
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['paused_left_ms'], isNotNull);
+      wait();
+    }
+
+    Future<void> expectShared(FocusSession next) async {
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], next.id);
+      expect(sharedFocus()['paused_left_ms'], isNull);
+      expect(desktop.session!.id, next.id);
+      expect(desktop.session!.end, next.end);
+      expect(desktop.session!.running(clock), isTrue);
+      expect(desktop.pausedFocus, isNull);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await desktop.sharedState.pending(focusOnly: true), isEmpty);
+    }
+
+    test('keeps running when the pause was ended by hand', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the pause ended by itself', () async {
+      await pauseAndSync();
+      wait(AppController.pauseLimit);
+      await desktop.refresh();
+      expect(desktop.pausedFocus, isNull);
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the pause was resumed and ended', () async {
+      await pauseAndSync();
+      await desktop.resumeSession();
+      final resumed = desktop.session!.id;
+      wait();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+      expect(
+        server.sharedRows
+            .where((r) => r['kind'] == 'session')
+            .map((r) => r['id']),
+        containsAll([paused, resumed, next.id]),
+      );
+    });
+
+    test('keeps running after more pauses before the next sync', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      wait();
+      await desktop.pauseSession();
+      wait();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the answer to the end is lost', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      server.loseSharedAcks = 1;
+      await expectLater(syncDesktop(), throwsA(anything));
+      expect(server.loseSharedAcks, 0);
+      expect(sharedFocus()['id'], paused);
+      expect(sharedFocus()['paused_left_ms'], isNull);
+      await syncDesktop();
+      await expectShared(next);
+      expect(
+        server.sharedUploads.where(
+          (c) =>
+              c['kind'] == 'focus' &&
+              (c['value'] as Map)['id'] == paused &&
+              !(c['value'] as Map).containsKey('paused_left_ms'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('loses when another device changed the shared session', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      // Resumed elsewhere since this device last synced.
+      final row = server.sharedRows.singleWhere((r) => r['kind'] == 'focus');
+      row['revision'] = ++server.sharedRevision;
+      row['value'] = FocusSession(
+        id: '$paused+phone',
+        phase: SessionPhase.focus,
+        start: clock,
+        end: clock.add(const Duration(hours: 2)),
+      ).toJson();
+      wait();
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], '$paused+phone');
+      expect(desktop.session!.id, '$paused+phone');
+      expect(sync.notice, contains('another device'));
+      expect(await desktop.sharedState.pending(focusOnly: true), isEmpty);
+    });
+
+    test('cannot replace a pause this device never settled', () async {
+      final elsewhere = FocusSession(
+        id: 'phone',
+        phase: SessionPhase.focus,
+        start: clock.subtract(const Duration(minutes: 5)),
+        end: clock.subtract(const Duration(minutes: 1)),
+      );
+      server.sharedRows.add({
+        'kind': 'focus',
+        'id': 'active',
+        'revision': ++server.sharedRevision,
+        'value': {...elsewhere.toJson(), 'paused_left_ms': 60000},
+      });
+      await syncDesktop();
+      // Started before the app took over what the sync brought.
+      expect(desktop.pausedFocus, isNull);
+      await startFocus();
+      expect(await desktop.sharedState.unsentFocusEnd(), isNull);
+      wait();
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], 'phone');
+      expect(sharedFocus()['paused_left_ms'], 60000);
+      expect(desktop.pausedFocus?.id, 'phone');
+      expect(sync.notice, contains('another device'));
+    });
+  });
 }

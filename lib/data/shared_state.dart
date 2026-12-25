@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:timezone/timezone.dart' as tz;
@@ -128,6 +129,25 @@ class SharedState {
     return rows.map(SharedChange.fromRow).toList();
   }
 
+  static const _maxSettledPauses = 50;
+
+  Future<List<String>> _settledPauses() async =>
+      [...jsonDecode(await store.setting('settled_pauses') ?? '[]') as List]
+          .whereType<String>()
+          .toList();
+
+  /// Remembers that this device ended or resumed the pause after the part
+  /// [sessionId], so [unsentFocusEnd] may send that end.
+  Future<void> rememberSettledPause(String sessionId) async {
+    final settled = [...await _settledPauses(), sessionId];
+    await store.saveSetting(
+      'settled_pauses',
+      jsonEncode(
+        settled.skip(math.max(0, settled.length - _maxSettledPauses)).toList(),
+      ),
+    );
+  }
+
   /// The end of the confirmed session this device stopped before starting
   /// its pending one, when that end never reached the server: the pending
   /// start replaced it in the outbox.
@@ -145,9 +165,26 @@ class SharedState {
     final FocusSession current;
     final FocusSession started;
     final FocusSession ended;
+    SharedChange end(Map<String, dynamic> value) => SharedChange(
+      kind: 'focus',
+      id: 'active',
+      mutationId: _uuid.v5(
+        Namespace.url.value,
+        'grindset:focus-end:${value['id']}:$revision',
+      ),
+      baseRevision: revision,
+      value: value,
+    );
     try {
       current = FocusSession.fromJson(currentValue);
       started = FocusSession.fromJson(next.value!);
+      if (currentValue['paused_left_ms'] != null) {
+        // The server takes a resumed part of the same session as it is.
+        return started.rootId != current.rootId &&
+                (await _settledPauses()).contains(current.id)
+            ? end({...currentValue}..remove('paused_left_ms'))
+            : null;
+      }
       final row = await store
           .customSelect(
             'SELECT value FROM sessions WHERE id=?',
@@ -169,16 +206,7 @@ class SharedState {
         started.start.isBefore(ended.end)) {
       return null;
     }
-    return SharedChange(
-      kind: 'focus',
-      id: 'active',
-      mutationId: _uuid.v5(
-        Namespace.url.value,
-        'grindset:focus-end:${current.id}:$revision',
-      ),
-      baseRevision: revision,
-      value: ended.toJson(),
-    );
+    return end(ended.toJson());
   }
 
   Future<List<SharedConflict>> conflicts() async {
