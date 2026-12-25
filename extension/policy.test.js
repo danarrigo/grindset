@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget, badge, MAX_DYNAMIC_RULES} from "./policy.js";
+import {websiteHost, hostFromUrl, buildRules, restrictionForHost, blockedTarget, badge, MAX_DYNAMIC_RULES, sameRules, rulesCover} from "./policy.js";
 
 test("only host identifiers leave URL parsing", () => {
   assert.equal(hostFromUrl("https://www.Example.com/private/path?secret=value#fragment"), "example.com");
@@ -97,4 +97,16 @@ test("buildRules caps dynamic rules at the configured browser limit", () => {
   assert.equal(defaultCapped.length, MAX_DYNAMIC_RULES);
   const customCapped = buildRules({enabled: true, blocked}, "chrome-extension://fixture/blocked.html", Date.now(), 5);
   assert.equal(customCapped.length, 5);
+});
+
+test("rules compare by content, and cover a host unless a pass excludes it", () => {
+  const rules = buildRules({enabled: true, blocked: [{domain: "youtube.com"}], passes: [{domain: "music.youtube.com"}]}, "chrome-extension://fixture/blocked.html");
+  assert.ok(sameRules(rules.map(rule => ({...rule, extra: null})), rules));
+  assert.ok(!sameRules([{...rules[0], condition: {...rules[0].condition, urlFilter: "a"}}], rules));
+  assert.ok(!sameRules([{...rules[0], id: 2}], rules));
+  assert.ok(rulesCover(rules, "youtube.com"));
+  assert.ok(rulesCover(rules, "m.youtube.com"));
+  assert.ok(!rulesCover(rules, "music.youtube.com"));
+  assert.ok(!rulesCover(rules, "notyoutube.com"));
+  assert.ok(!rulesCover(rules, null));
 });

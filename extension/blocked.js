@@ -1,4 +1,4 @@
-import {blockedTarget, restrictionForHost} from "./policy.js";
+import {blockedTarget, hostFromUrl, restrictionForHost} from "./policy.js";
 const {domain, back} = blockedTarget(location.hash.slice(1));
 const $ = id => document.querySelector(`#${id}`);
 let entry;
@@ -21,10 +21,10 @@ $("ask").addEventListener("submit", async event => {
   asking = true; $("verdict").textContent = ""; update();
   try {
     const result = await chrome.runtime.sendMessage({type: "pass", domain: entry.domain, reason: $("why").value.trim()});
-    if (!result.ok) throw new Error(result.error);
+    if (!result.ok) { $("verdict").textContent = result.error; return; }
     if (result.verdict.allow) return opened(result.verdict.minutes, result.verdict.message);
     $("verdict").textContent = result.verdict.message || "Not this time.";
-  } catch (error) { $("verdict").textContent = error.message; }
+  } catch { $("verdict").textContent = "Could not ask. Try again."; }
   finally { asking = false; update(); }
 });
 
@@ -73,13 +73,15 @@ function draw() {
 
 async function refresh() {
   if (passed) return;
-  const result = await chrome.runtime.sendMessage({type: "refresh"});
+  const result = await chrome.runtime.sendMessage({type: "refresh", domain: hostFromUrl(back)});
   if (passed) return;
   if (!result.ok) {
-    // Grindset can't be reached, so nothing blocks the site from here.
-    $("status").textContent = result.error;
-    ended = Boolean(back);
-    if (ended) $("back").textContent = "Open the site";
+    // The button opens the site only once the browser's rules let it through.
+    ended = Boolean(back && result.open);
+    $("status").textContent = !result.offline ? result.error : result.open
+      ? "Grindset isn't running on this PC, so nothing is blocked. Open it to turn your rules back on."
+      : "Grindset isn't running on this PC. This site opens again shortly. Open Grindset to keep your rules on.";
+    $("back").textContent = ended ? "Open the site" : "Back to work";
     return;
   }
   $("status").textContent = "";

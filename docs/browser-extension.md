@@ -29,7 +29,7 @@ Policy refreshes use the real Dart evaluator for focus, budgets and schedules. D
 
 While a rule blocks something, the app sends the earned minutes left with the policy, and the toolbar badge shows them in grey. During an AI pass, the badge shows the pass's minutes in green instead. The badge changes when the policy refreshes.
 
-If the native app disconnects, the extension clears its last policy when the next request fails. The foreground page polls every five seconds, and the fallback alarm in the service worker fires every 30 seconds. Do not promise that blocking lifts instantly, that it resists tampering, or that it works after the browser or extension is closed. Turning off the extension bypasses it. Incognito access stays off unless the user turns it on. This protocol cannot tell several profiles of the same browser apart.
+If the native app disconnects, the extension keeps its last policy while the app may only be restarting, and clears it once at least three requests in a row have failed over 30 seconds or more. Until then the interruption page says that the site opens again shortly and does not offer to open it. The foreground page polls every five seconds, and the fallback alarm in the service worker fires every 30 seconds. Do not promise that blocking lifts instantly, that it resists tampering, or that it works after the browser or extension is closed. Turning off the extension bypasses it. Incognito access stays off unless the user turns it on. This protocol cannot tell several profiles of the same browser apart.
 
 ## Verification
 

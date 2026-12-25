@@ -27,6 +27,8 @@ export function restrictionForHost(config, value, now = Date.now()) {
   return (config.blocked ?? []).find(entry => matches(entry.domain)) ?? null;
 }
 
+export const NOT_RUNNING = "Grindset isn't running on this PC. Open it and try again.";
+
 export const MAX_DYNAMIC_RULES = 1000;
 
 export function buildRules(config, blockedPage, now = Date.now(), maxRules = MAX_DYNAMIC_RULES) {
@@ -49,6 +51,26 @@ export function buildRules(config, blockedPage, now = Date.now(), maxRules = MAX
     rules.push({id: id++, priority: 1, action: {type: "redirect", redirect: {regexSubstitution: `${blockedPage}#${encodeURIComponent(domain)}|\\0`}}, condition});
   }
   return rules;
+}
+
+// A browser may hand a rule back with its keys reordered and unset fields added.
+function canonical(value) {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (!value || typeof value !== "object") return value;
+  const entries = Object.keys(value).sort().map(key => [key, canonical(value[key])])
+    .filter(([key, item]) => item != null && !(typeof item === "object" && Object.keys(item).length === 0) && !(key === "isUrlFilterCaseSensitive" && item === false));
+  return Object.fromEntries(entries);
+}
+
+export function sameRules(current, wanted) {
+  const text = rules => JSON.stringify(canonical([...rules].sort((a, b) => a.id - b.id)));
+  return text(current) === text(wanted);
+}
+
+/** Whether the browser's [rules] still redirect [host]. */
+export function rulesCover(rules, host) {
+  const covers = domain => host === domain || host?.endsWith(`.${domain}`);
+  return rules.some(({condition}) => condition.requestDomains?.some(covers) && !condition.excludedRequestDomains?.some(covers));
 }
 
 /** The blocked page's hash: the site, then the address it was going to. */

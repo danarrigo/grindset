@@ -1,4 +1,4 @@
-import {blockedTarget, hostFromUrl, websiteHost} from "./policy.js";
+import {blockedTarget, hostFromUrl, websiteHost, NOT_RUNNING} from "./policy.js";
 
 export const LIMIT_CHOICES = [
   {minutes: 15, label: "15 min"},
@@ -51,8 +51,8 @@ export function popupView(result, domain) {
   const view = {earned: null, site: null, message: null};
   if (!result?.ok) {
     if (result?.unpaired) view.message = {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair browser extension.", pair: true};
-    else if (result?.offline) view.message = {title: null, text: "Open Grindset on this PC.", pair: false};
-    else view.message = {title: null, text: result?.error || "Open Grindset on this PC.", pair: false};
+    else if (result?.offline) view.message = {title: null, text: NOT_RUNNING, pair: false};
+    else view.message = {title: null, text: result?.error || NOT_RUNNING, pair: false};
     return view;
   }
   const status = result.status ?? {};
@@ -85,6 +85,6 @@ export function savedMessage(name, minutes, days) {
 /** Why a limit was not saved, in the app's words where it gave some. */
 export function refusalMessage(result) {
   if (result?.unlockPause) return "Change this in Grindset. It asks for a reason first.";
-  if (result?.offline) return "Open Grindset on this PC.";
+  if (result?.offline) return NOT_RUNNING;
   return result?.error || "Could not save the limit. Try again in Grindset.";
 }
