@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.16.0",
-  "notes": "Fixes: a session or break you just started no longer disappears, new browser tabs no longer close by themselves, and Steam is now blocked and counted on Windows. Sync uses much less data. Update Grindset on all your devices together: an older version does not count time in Steam on your PC toward your limits."
+  "version": "1.17.0",
+  "notes": "Fixes: sync no longer stops on a device with a fast clock, Grindset stays off at startup if you turned it off in Task Manager, and typing mygame.exe in a rule now blocks the game. Update Grindset on all your devices together: on a device with a fast clock, an older version still stops syncing after every new session."
 }
