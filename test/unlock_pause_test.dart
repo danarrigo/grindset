@@ -329,6 +329,112 @@ void main() {
     expect(controller.unlockPause, 0);
   });
 
+  group('with no earned minutes left and nothing else blocking', () {
+    final asks = throwsA(isA<UnlockPauseNeeded>());
+    ActivityRule social({int? minutes = 30}) => ActivityRule(
+      id: 'social',
+      name: 'Social',
+      sources: ['web:social.test'],
+      focusBlock: false,
+      dailyMinutes: minutes,
+    );
+
+    setUp(() async {
+      await controller.saveRule(social());
+      await controller.saveRule(
+        ActivityRule(
+          id: 'log',
+          name: 'Log',
+          sources: ['web:log.test'],
+          focusBlock: false,
+        ),
+      );
+      await controller.setFocusHours([]);
+      controller.history = [];
+      await controller.setUnlockPause(60);
+      expect(controller.blockingNow, isNull);
+      expect(controller.outOfEarnedTime, isTrue);
+    });
+
+    Future<void> everythingAsks() async {
+      await expectLater(
+        controller.setEarnedTime(enabled: false, focusMinutes: 5),
+        asks,
+      );
+      await expectLater(
+        controller.setEarnedTime(enabled: true, focusMinutes: 4),
+        asks,
+      );
+      await expectLater(controller.saveRule(social(minutes: 60)), asks);
+      await expectLater(controller.deleteRule('social'), asks);
+      await expectLater(controller.setTimezone('Asia/Tokyo'), asks);
+      await expectLater(
+        controller.markStudy(
+          'web:social.test',
+          DateTime.utc(2026, 11, 10, 9),
+          DateTime.utc(2026, 11, 10, 9, 5),
+        ),
+        asks,
+      );
+      await expectLater(controller.setUnlockPause(30), asks);
+      await expectLater(controller.setUnlockPause(0), asks);
+      expect(controller.earnedTimeEnabled, isTrue);
+      expect(controller.unlockPause, 60);
+      expect(controller.timezone, 'UTC');
+    }
+
+    test('changes that bring minutes back ask first', () async {
+      await everythingAsks();
+      // What strict mode allows then goes through at once.
+      await controller.saveRule(social(minutes: 15));
+      await controller.setEarnedTime(enabled: true, focusMinutes: 6);
+      await controller.deleteRule('log');
+      await controller.setUnlockPause(300);
+    });
+
+    test('a passed pause allows them for two minutes', () async {
+      await controller.recordUnlock('turn off earned time', 'Holiday');
+      now = now.add(const Duration(seconds: 119));
+      await controller.saveRule(social(minutes: 60));
+      now = now.add(const Duration(seconds: 1));
+      await expectLater(controller.deleteRule('social'), asks);
+    });
+
+    test('a break does not let them through', () async {
+      await controller.setFocusHours([hours]);
+      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
+      expect(controller.onBreak, isTrue);
+      await everythingAsks();
+      // Lock hours themselves are lifted, so they can change.
+      await controller.setFocusHours([]);
+    });
+
+    test('minutes left, or the pause off, ask nothing', () async {
+      controller.history = [
+        FocusSession(
+          id: 'earlier',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 9),
+        ),
+      ];
+      await controller.setUnlockPause(0);
+      controller.history = [];
+      await controller.setEarnedTime(enabled: false, focusMinutes: 5);
+      expect(controller.earnedTimeEnabled, isFalse);
+    });
+
+    test('strict mode refuses the same as before', () async {
+      await controller.setStrictMode(true);
+      await expectLater(
+        controller.deleteRule('social'),
+        throwsA(isA<StrictModeLocked>()),
+      );
+      await controller.setUnlockPause(30);
+      expect(controller.unlockPause, 30);
+    });
+  });
+
   test('pause, break and reasons survive a restart', () async {
     await controller.setUnlockPause(60);
     await controller.recordUnlock('end this focus session early', 'Tutorial');

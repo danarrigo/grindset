@@ -24,7 +24,7 @@ class _FocusProfilesPanelState extends State<FocusProfilesPanel> {
       builder: (_) => UnlockPauseDialog(
         what: what,
         seconds: c.unlockPause,
-        because: c.blockingNow ?? 'right now',
+        because: c.unlockPauseBecause,
       ),
     );
     if (reason == null || !mounted) return false;

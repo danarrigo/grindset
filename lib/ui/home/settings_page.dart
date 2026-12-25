@@ -175,7 +175,7 @@ extension _SettingsPage on _HomeState {
               ),
               _settingRow(
                 'Pause before unlocking',
-                'Without strict mode: before ending early, loosening a rule or taking a break while blocking is on, say why and wait. On this device.',
+                'Without strict mode: before ending early, loosening a rule or taking a break while blocking is on or no earned time is left, say why and wait. On this device.',
                 below: SegmentedButton<int>(
                   key: const ValueKey('unlock-pause'),
                   showSelectedIcon: false,

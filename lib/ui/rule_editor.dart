@@ -126,12 +126,34 @@ class _RuleEditorState extends State<RuleEditor> {
     super.dispose();
   }
 
-  /// Normalizes typed websites ("YouTube.com", "https://x.com") and app IDs.
-  Set<String> _parseTyped(String text) => text
-      .split(RegExp(r'[\n,]'))
+  /// The Windows app in [typed]: a name ending in .exe, also with its folder
+  /// or in quotes. Null for a web address, which may end in .exe too.
+  static String? _windowsApp(String typed) {
+    final path = typed
+        .replaceAll(RegExp(r'^["\u201c]|["\u201d]$'), '')
+        .trim()
+        .toLowerCase();
+    // A drive or a backslash before any slash makes it a path.
+    final folder = RegExp(
+      r'^(?:[a-z]:[\\/](?:.*[\\/])?|[^/]*\\(?:.*[\\/])?)',
+    ).firstMatch(path);
+    final name = path.substring(folder?.end ?? 0);
+    return RegExp(r'^[^/\\:*?"<>|\x00-\x1f]+\.exe$').hasMatch(name)
+        ? 'windows:$name'
+        : null;
+  }
+
+  /// What was typed, split at lines and at commas outside quotes.
+  static Iterable<String> _entries(String text) => text
+      .split(RegExp(r'\n|,(?=(?:[^"]*"[^"]*")*[^"]*$)'))
       .map((s) => s.trim())
-      .where((s) => s.isNotEmpty)
+      .where((s) => s.isNotEmpty);
+
+  /// Normalizes typed websites ("YouTube.com", "https://x.com"), Windows apps
+  /// ("game.exe") and app IDs.
+  Set<String> _parseTyped(String text) => _entries(text)
       .map((raw) {
+        if (_windowsApp(raw) case final app?) return app;
         // Keyboard capitalization must not change the platform prefix. Keep
         // the identifier itself intact, particularly case-sensitive packages.
         final source = raw.replaceFirstMapped(
@@ -182,7 +204,9 @@ class _RuleEditorState extends State<RuleEditor> {
   /// A website or app ID typed into search, when it reads as one. Plain words
   /// ("goo") are searches, not websites.
   Set<String>? _typed(String query) {
-    if (query.contains(' ') || !(query.contains('.') || query.contains(':'))) {
+    if ((query.contains(' ') &&
+            !_entries(query).any((s) => _windowsApp(s) != null)) ||
+        !(query.contains('.') || query.contains(':'))) {
       return null;
     }
     try {

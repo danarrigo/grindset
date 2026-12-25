@@ -231,6 +231,70 @@ void main() {
     expect(saved!.name, 'Visual Studio Code');
   });
 
+  testWidgets('a typed name ending in .exe is a Windows app', (tester) async {
+    ActivityRule? saved;
+    await open(
+      tester,
+      RuleEditor(sources: {}),
+      (value) => saved = value,
+    );
+    final search = find.widgetWithText(TextField, 'Search apps and websites');
+    Future<void> type(String text) async {
+      await tester.enterText(search, text);
+      await tester.pumpAndSettle();
+    }
+
+    for (final (typed, name) in [
+      ('mygame.exe', 'mygame.exe'),
+      ('MyGame.EXE', 'mygame.exe'),
+      ('My Game.exe', 'my game.exe'),
+      (r'C:\Games\My Game.exe', 'my game.exe'),
+      (r'"C:\Games\My Game.exe"', 'my game.exe'),
+      (r'"D:\Games, old\Run, Now.exe"', 'run, now.exe'),
+      ('c:/Games/My Game.exe', 'my game.exe'),
+      (r'%LOCALAPPDATA%\Game\game.exe', 'game.exe'),
+      (r'\\server\share\game.exe', 'game.exe'),
+      ('"my game.exe"', 'my game.exe'),
+      ('windows:game.exe', 'game.exe'),
+    ]) {
+      await type(typed);
+      final row = find.widgetWithText(ListTile, 'Add $name');
+      expect(row, findsOneWidget, reason: typed);
+      expect(
+        find.descendant(of: row, matching: find.text('Windows app')),
+        findsOneWidget,
+        reason: typed,
+      );
+    }
+    for (final (typed, name) in [
+      ('https://example.com/setup.exe', 'example.com'),
+      ('example.com/setup.exe', 'example.com'),
+      ('example.com/files/My%20Setup.EXE', 'example.com'),
+      ('example.com?file=setup.exe', 'example.com'),
+      ('example.com', 'example.com'),
+    ]) {
+      await type(typed);
+      final row = find.widgetWithText(ListTile, 'Add $name');
+      expect(
+        find.descendant(of: row, matching: find.text('Website')),
+        findsOneWidget,
+        reason: typed,
+      );
+    }
+    await type('two words');
+    expect(find.textContaining('Add '), findsNothing);
+
+    await type(r'"C:\Games\My Game.exe"');
+    await tester.tap(find.widgetWithText(ListTile, 'Add my game.exe'));
+    await tester.pumpAndSettle();
+    await type('example.com/setup.exe');
+    await tester.tap(find.widgetWithText(ListTile, 'Add example.com'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Save rule');
+    expect(saved!.sources, {'windows:my game.exe', 'web:example.com'});
+    expect(saved!.sources.every(syncableSource), isTrue);
+  });
+
   testWidgets('a whole company is one search away, and parts can be unticked', (
     tester,
   ) async {

@@ -147,13 +147,15 @@ class AppController extends ChangeNotifier {
   String? get earnedLock =>
       strictMode && outOfEarnedTime ? 'while no earned time is left' : null;
 
-  /// Like [requireUnlocked], and also refuses while [earnedLock] holds.
+  /// Like [requireUnlocked], and also refuses while [earnedLock] holds or,
+  /// without strict mode, asks for the unlock pause with no earned time left.
   void requireEarnedUnlocked(String what) {
     requireUnlocked(what);
     final lock = earnedLock;
     if (lock != null) {
       throw StrictModeLocked('Strict mode: you can\'t $what $lock.');
     }
+    if (needsEarnedUnlockPause) throw UnlockPauseNeeded(what);
   }
 
   /// Why blocking is in force right now, as in "locked during Focus hours",
@@ -1158,13 +1160,23 @@ class AppController extends ChangeNotifier {
 
   bool get breaksOffered => unlockPause > 0 && !strictMode;
 
-  /// Whether loosening something now first needs the unlock pause.
-  bool get needsUnlockPause =>
+  bool get _pauseHolds =>
       unlockPause > 0 &&
       !strictMode &&
-      blockingNow != null &&
-      !onBreak &&
       !(_unlockedForChange != null && now.isBefore(_unlockedForChange!));
+
+  /// Whether loosening something now first needs the unlock pause.
+  bool get needsUnlockPause => _pauseHolds && blockingNow != null && !onBreak;
+
+  /// Like [needsUnlockPause], for what [requireEarnedUnlocked] guards: also
+  /// while no earned time is left, which a break does not change.
+  bool get needsEarnedUnlockPause =>
+      needsUnlockPause || (_pauseHolds && outOfEarnedTime);
+
+  /// Why the unlock pause asks, as in "blocking is on during Lock hours".
+  String get unlockPauseBecause =>
+      (onBreak ? null : blockingNow) ??
+      (outOfEarnedTime ? 'while no earned time is left' : 'right now');
 
   /// The last week of passed unlock pauses, newest first.
   List<UnlockRecord> unlocks = const [];
@@ -1182,7 +1194,11 @@ class AppController extends ChangeNotifier {
     if (!unlockPauses.contains(seconds)) {
       throw ArgumentError('Choose one of $unlockPauses seconds.');
     }
-    if (seconds < unlockPause) requireUnlocked('shorten the unlock pause');
+    if (seconds < unlockPause) {
+      const what = 'shorten the unlock pause';
+      requireUnlocked(what);
+      if (needsEarnedUnlockPause) throw UnlockPauseNeeded(what);
+    }
     await store.saveSetting('unlock_pause', '$seconds');
     unlockPause = seconds;
     _changed();

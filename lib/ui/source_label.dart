@@ -145,6 +145,25 @@ List<({String name, List<String> sources})> shutWhileFocusing(AppController c) {
   ];
 }
 
+/// Whether this device blocks all it can of [sources] right now. Nothing is
+/// blocked while tracking is off, and Android blocks apps but not websites.
+bool shutHere(AppController c, Iterable<String> sources) {
+  final tracker = c.tracker;
+  if (!c.trackingEnabled ||
+      (tracker.isAndroid &&
+          !(c.backgroundTrackingRunning && c.androidBlockingEnabled)) ||
+      (tracker.isWindows && !c.windowsForegroundEventsActive)) {
+    return false;
+  }
+  final here = sources.where(
+    (s) => tracker.isAndroid
+        ? s.startsWith('android:')
+        : !tracker.isWindows || !s.startsWith('android:'),
+  );
+  return here.isNotEmpty &&
+      here.every((s) => c.restrictionForSource(s) != null);
+}
+
 /// Every app and site a session keeps shut, packed together. At most two
 /// rows; the last tile counts the rest.
 class ShutPile extends StatelessWidget {
@@ -152,24 +171,28 @@ class ShutPile extends StatelessWidget {
     super.key,
     required this.controller,
     required this.items,
-    this.locked = false,
+    this.shut = const [],
   });
   final AppController controller;
   final List<({String name, List<String> sources})> items;
 
-  /// Faded, with the count in green: they are shut now.
-  final bool locked;
+  /// The [items] that are shut now: faded, with their count in green.
+  final List<({String name, List<String> sources})> shut;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     const gap = 8.0;
     final count = items.length;
+    final open = items.where((i) => !shut.contains(i)).toList();
+    String counted(int n) => '$n ${n == 1 ? 'app or site' : 'apps and sites'}';
+    String names(List<({String name, List<String> sources})> list) =>
+        list.map((i) => i.name).join(', ');
     return Semantics(
-      label:
-          '$count ${count == 1 ? 'app or site' : 'apps and sites'} '
-          '${locked ? 'shut' : 'stay shut while you focus'}: '
-          '${items.map((i) => i.name).join(', ')}',
+      label: shut.isEmpty
+          ? '${counted(count)} to keep shut while you focus: ${names(items)}'
+          : '${counted(shut.length)} shut: ${names(shut)}'
+                '${open.isEmpty ? '' : '. Not shut now: ${names(open)}'}',
       child: ExcludeSemantics(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -184,17 +207,22 @@ class ShutPile extends StatelessWidget {
                 final room = perRow * 2;
                 final shown = count > room ? room - 1 : count;
                 return Opacity(
-                  opacity: locked ? .55 : 1,
+                  opacity: open.isEmpty ? .55 : 1,
                   child: Wrap(
                     spacing: gap,
                     runSpacing: gap,
                     children: [
                       for (final item in items.take(shown))
-                        SourceIcon(
-                          controller: controller,
-                          sources: item.sources,
-                          name: item.name,
-                          size: size,
+                        Opacity(
+                          opacity: open.isEmpty || open.contains(item)
+                              ? 1
+                              : .55,
+                          child: SourceIcon(
+                            controller: controller,
+                            sources: item.sources,
+                            name: item.name,
+                            size: size,
+                          ),
                         ),
                       if (count > shown)
                         Container(
@@ -219,14 +247,14 @@ class ShutPile extends StatelessWidget {
                 );
               },
             ),
-            if (locked) ...[
+            if (shut.isNotEmpty) ...[
               const SizedBox(height: 12),
               Row(
                 children: [
                   Icon(Icons.lock_rounded, size: 15, color: colors.primary),
                   const SizedBox(width: 6),
                   Text(
-                    '$count ${count == 1 ? 'app or site' : 'apps and sites'} shut',
+                    '${counted(shut.length)} shut',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w600,

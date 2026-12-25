@@ -5,7 +5,8 @@ import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show SemanticsProperties;
+import 'package:flutter/rendering.dart'
+    show RenderParagraph, SemanticsProperties;
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +26,7 @@ import 'package:grindset/ui/desktop_shell.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:grindset/ui/onboarding.dart';
 import 'package:grindset/ui/rule_starters.dart';
+import 'package:grindset/ui/source_label.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -1860,6 +1862,305 @@ void main() {
       expect(find.text('Lock hours: on'), findsOneWidget);
     },
   );
+
+  group('the Focus page says shut only when it is', () {
+    late AppController controller;
+    late DateTime now;
+    Future<void> lockHours(WidgetTester tester, {NativeTracker? tracker}) async {
+      now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      controller = AppController(
+        store: store,
+        tracker: tracker ?? NativeTracker(),
+        clock: () => now,
+      );
+      final shown = controller;
+      addTearDown(() async {
+        shown.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      controller.trackingEnabled = true;
+      controller.windowsForegroundEventsActive = true;
+      await controller.saveRule(
+        ActivityRule(
+          id: 'v',
+          name: 'Video',
+          sources: ['web:youtube.com', 'web:twitch.tv'],
+        ),
+      );
+      await controller.setFocusHours([
+        ScheduleWindow(
+          weekdays: [1, 2, 3, 4, 5],
+          startMinute: 9 * 60,
+          endMinute: 17 * 60,
+        ),
+      ]);
+      controller.history = [
+        FocusSession(
+          id: 'earlier',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 9),
+        ),
+      ];
+      viewport(tester, const Size(390, 844));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> rebuild(WidgetTester tester) async {
+      await controller.reloadUsage();
+      await tester.pumpAndSettle();
+    }
+
+    final lockLine = find.textContaining(RegExp(r'(app or|apps and) sites? '));
+    void listed() => expect(find.byType(SourceIcon), findsNWidgets(2));
+
+    testWidgets('during a break', (tester) async {
+      await lockHours(tester);
+      expect(find.text('2 apps and sites shut'), findsOneWidget);
+      expect(find.text('1 rule is locked now'), findsOneWidget);
+      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
+      await rebuild(tester);
+      expect(find.text('On a break'), findsOneWidget);
+      expect(lockLine, findsNothing);
+      listed();
+      await controller.endBreak();
+      await rebuild(tester);
+      expect(find.text('2 apps and sites shut'), findsOneWidget);
+      // Without earned minutes a break opens nothing.
+      controller.history = [];
+      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
+      await rebuild(tester);
+      expect(find.text('2 apps and sites shut'), findsOneWidget);
+    });
+
+    testWidgets('with tracking off', (tester) async {
+      await lockHours(tester);
+      controller.trackingEnabled = false;
+      await rebuild(tester);
+      expect(find.textContaining('locked now'), findsNothing);
+      expect(
+        find.text('Tracking is off, so nothing is locked'),
+        findsOneWidget,
+      );
+      expect(lockLine, findsNothing);
+      listed();
+    });
+
+    testWidgets('while a session is paused', (tester) async {
+      await lockHours(tester);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      now = now.add(const Duration(minutes: 5));
+      await controller.pauseSession();
+      await rebuild(tester);
+      expect(find.text('Focus paused'), findsOneWidget);
+      expect(find.text('apps stay shut'), findsOneWidget);
+      controller.trackingEnabled = false;
+      await rebuild(tester);
+      expect(find.text('Focus paused'), findsOneWidget);
+      expect(find.text('apps stay shut'), findsNothing);
+      expect(lockLine, findsNothing);
+      controller.trackingEnabled = true;
+      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
+      await rebuild(tester);
+      expect(find.text('apps stay shut'), findsNothing);
+      listed();
+    });
+
+    testWidgets('while one site is open for a few minutes', (tester) async {
+      await lockHours(tester);
+      controller.passes = {
+        'web:youtube.com': now.add(const Duration(minutes: 5)),
+      };
+      await rebuild(tester);
+      expect(find.text('1 app or site shut'), findsOneWidget);
+      listed();
+    });
+
+    testWidgets('on Android, which blocks apps but not sites', (tester) async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        NativeTracker.channel,
+        (_) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(NativeTracker.channel, null),
+      );
+      await lockHours(tester, tracker: _AndroidTracker());
+      controller.backgroundTrackingRunning = true;
+      controller.androidBlockingEnabled = true;
+      await rebuild(tester);
+      expect(lockLine, findsNothing);
+      expect(
+        find.text('Nothing is locked on this device now'),
+        findsOneWidget,
+      );
+      await controller.saveRule(
+        ActivityRule(id: 'g', name: 'Game', sources: ['android:com.game.one']),
+      );
+      await rebuild(tester);
+      expect(find.text('1 rule is locked now'), findsOneWidget);
+      controller.androidBlockingEnabled = false;
+      await rebuild(tester);
+      expect(
+        find.text('Nothing is locked on this device now'),
+        findsOneWidget,
+      );
+    });
+  });
+
+  group('Activity rows', () {
+    Future<void> showActivity(
+      WidgetTester tester,
+      Size size, {
+      double text = 1,
+    }) async {
+      final (controller, store) = await open();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: ['web:youtube.com'],
+          dailyMinutes: 60,
+        ),
+      );
+      for (final (source, minutes) in [
+        ('web:youtube.com', 95),
+        ('web:instagram.com', 72),
+      ]) {
+        await store.putUsage(
+          UsageInterval(
+            id: source,
+            deviceId: controller.deviceId,
+            source: source,
+            start: DateTime.utc(2026, 11, 10, 7),
+            end: DateTime.utc(2026, 11, 10, 7).add(Duration(minutes: minutes)),
+          ),
+        );
+      }
+      await controller.reloadUsage();
+      viewport(tester, size);
+      tester.platformDispatcher.textScaleFactorTestValue = text;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+      await navigate(tester, 1);
+      await tester.ensureVisible(find.text('Instagram'));
+      await tester.pumpAndSettle();
+    }
+
+    Finder button(String tooltip) => find.descendant(
+      of: find.byTooltip(tooltip),
+      matching: find.byType(TextButton),
+    );
+    const tooltips = [
+      'Sessions in YouTube today',
+      'Edit Video',
+      'Limit Instagram',
+    ];
+
+    for (final width in [320.0, 360.0, 390.0, 599.0]) {
+      for (final text in [1.0, 2.0]) {
+        testWidgets('put the buttons below the name at ${width.toInt()} px '
+            'with ${(text * 100).toInt()}% text', (tester) async {
+          await showActivity(tester, Size(width, 800), text: text);
+          expect(tester.takeException(), isNull);
+          for (final tooltip in tooltips) {
+            final size = tester.getSize(button(tooltip));
+            expect(size.width, greaterThanOrEqualTo(72));
+            expect(size.height, greaterThanOrEqualTo(40));
+          }
+          final bar = tester.getRect(find.byType(LinearProgressIndicator).first);
+          expect(
+            tester.getTopLeft(button('Edit Video')).dy,
+            greaterThanOrEqualTo(bar.bottom),
+          );
+          // The time ends where the row does, so nothing sits beside it.
+          final time = tester.getRect(find.text('1 hr 35 min').last);
+          expect(time.right, closeTo(bar.right, .01));
+          expect(bar.width, greaterThan(width - 100));
+          if (text == 1) {
+            for (final name in ['YouTube', 'Instagram']) {
+              expect(
+                tester
+                    .renderObject<RenderParagraph>(
+                      find.descendant(
+                        of: find.text(name),
+                        matching: find.byType(RichText),
+                      ),
+                    )
+                    .didExceedMaxLines,
+                isFalse,
+              );
+            }
+          }
+        });
+      }
+    }
+
+    testWidgets('keep the buttons beside the name in wide windows', (
+      tester,
+    ) async {
+      await showActivity(tester, const Size(600, 800));
+      final bar = tester.getRect(find.byType(LinearProgressIndicator).first);
+      final edit = tester.getRect(button('Edit Video'));
+      expect(edit.left, greaterThan(bar.right));
+      expect(edit.top, lessThan(bar.top));
+    });
+  });
+
+  testWidgets('with no earned minutes left, Settings asks before turning '
+      'earned time or the pause off', (tester) async {
+    final (controller, _) = await open();
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await controller.setUnlockPause(30);
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await navigate(tester, 4);
+    final off = find.descendant(
+      of: find.byKey(const ValueKey('unlock-pause')),
+      matching: find.text('Off'),
+    );
+    await tester.ensureVisible(off);
+    await tester.pumpAndSettle();
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Blocking is on while no earned time is left.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Never mind'));
+    await tester.pumpAndSettle();
+    expect(controller.unlockPause, 30);
+
+    final earned = find.descendant(
+      of: find.byKey(const ValueKey('earned-time')),
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(earned);
+    await tester.pumpAndSettle();
+    await tester.tap(earned);
+    await tester.pumpAndSettle();
+    expect(find.text('Why do you need this?'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('unlock-reason')),
+      'Holiday',
+    );
+    await tester.pump(const Duration(seconds: 30));
+    await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+    await tester.pumpAndSettle();
+    expect(controller.earnedTimeEnabled, isFalse);
+  });
 
   testWidgets('first launch walks through onboarding once', (tester) async {
     final (controller, store) = await open();

@@ -166,122 +166,132 @@ extension _ActivityPage on _HomeState {
             'No activity yet',
             'Enable tracking to see time spent in foreground apps.',
           ),
-        for (final item in totals)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Row(
-              children: [
-                SourceIcon(
-                  controller: c,
-                  sources: item.sources.toList(),
-                  name: item.name ?? displayName(c, item.source),
-                  size: 36,
+        for (final item in totals) _activityRow(item, longest, device),
+      ],
+    );
+  }
+
+  Widget _activityRow(
+    ({String source, Set<String> sources, String? name, Duration used}) item,
+    Duration longest,
+    String? device,
+  ) {
+    // On a phone, buttons beside the name leave it no room.
+    final narrow = MediaQuery.sizeOf(context).width < 600;
+    final name = item.name ?? displayName(c, item.source);
+    final actions = [
+      if ((device == null || device == c.deviceId) &&
+          c.studySessions(item.sources).isNotEmpty)
+        Tooltip(
+          message: 'Sessions in $name today',
+          child: TextButton(
+            key: ValueKey('study-sessions-${item.source}'),
+            style: _HomeState._rowAction,
+            onPressed: () => _studySessions(item.sources.toList(), name),
+            child: const Text('Sessions'),
+          ),
+        ),
+      if (c.rules
+              .where(
+                (rule) => rule.sources.any(
+                  (source) => item.sources.any((s) => matchesSource(source, s)),
                 ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              item.name ?? displayName(c, item.source),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodyLarge,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Text(
-                            durationLabel(item.used),
-                            style: Theme.of(context).textTheme.bodyMedium,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(2),
-                        child: LinearProgressIndicator(
-                          value: longest == Duration.zero
-                              ? 0
-                              : item.used.inMicroseconds /
-                                    longest.inMicroseconds,
-                          minHeight: 4,
-                          backgroundColor: colors.surfaceContainerHighest,
-                          color: colors.primary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if ((device == null || device == c.deviceId) &&
-                    c.studySessions(item.sources).isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Tooltip(
-                      message:
-                          'Sessions in ${item.name ?? displayName(c, item.source)} today',
-                      child: TextButton(
-                        key: ValueKey('study-sessions-${item.source}'),
-                        style: _HomeState._rowAction,
-                        onPressed: () => _studySessions(
-                          item.sources.toList(),
-                          item.name ?? displayName(c, item.source),
-                        ),
-                        child: const Text('Sessions'),
-                      ),
-                    ),
-                  ),
-                if (c.rules
-                        .where(
-                          (rule) => rule.sources.any(
-                            (source) => item.sources.any(
-                              (s) => matchesSource(source, s),
-                            ),
-                          ),
-                        )
-                        .firstOrNull
-                    case final rule?)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Tooltip(
-                      message: 'Edit ${rule.name}',
-                      child: TextButton(
-                        style: _HomeState._rowAction,
-                        onPressed: () => _editRule(rule: rule),
-                        child: const Text('Edit'),
-                      ),
-                    ),
-                  )
-                else if ({
+              )
+              .firstOrNull
+          case final rule?)
+        Tooltip(
+          message: 'Edit ${rule.name}',
+          child: TextButton(
+            style: _HomeState._rowAction,
+            onPressed: () => _editRule(rule: rule),
+            child: const Text('Edit'),
+          ),
+        )
+      else if ({
+        ...?serviceFor(item.source)?.sources,
+        ...item.sources,
+      }.any(syncableSource))
+        Tooltip(
+          message: 'Limit ${displayName(c, item.source)}',
+          child: TextButton(
+            style: _HomeState._rowAction,
+            onPressed: () => _editRule(
+              preset: RulePreset(
+                serviceFor(item.source)?.name ?? displayName(c, item.source),
+                {
                   ...?serviceFor(item.source)?.sources,
                   ...item.sources,
-                }.any(syncableSource))
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8),
-                    child: Tooltip(
-                      message: 'Limit ${displayName(c, item.source)}',
-                      child: TextButton(
-                        style: _HomeState._rowAction,
-                        onPressed: () => _editRule(
-                          preset: RulePreset(
-                            serviceFor(item.source)?.name ??
-                                displayName(c, item.source),
-                            {
-                              ...?serviceFor(item.source)?.sources,
-                              ...item.sources,
-                            }.where(syncableSource).toSet(),
-                          ),
-                        ),
-                        child: const Text('Limit'),
+                }.where(syncableSource).toSet(),
+              ),
+            ),
+            child: const Text('Limit'),
+          ),
+        ),
+    ];
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Row(
+        crossAxisAlignment: narrow
+            ? CrossAxisAlignment.start
+            : CrossAxisAlignment.center,
+        children: [
+          SourceIcon(
+            controller: c,
+            sources: item.sources.toList(),
+            name: name,
+            size: 36,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodyLarge,
                       ),
+                    ),
+                    const SizedBox(width: 12),
+                    Text(
+                      durationLabel(item.used),
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: longest == Duration.zero
+                        ? 0
+                        : item.used.inMicroseconds / longest.inMicroseconds,
+                    minHeight: 4,
+                    backgroundColor: colors.surfaceContainerHighest,
+                    color: colors.primary,
+                  ),
+                ),
+                if (narrow && actions.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 8,
+                      children: actions,
                     ),
                   ),
               ],
             ),
           ),
-      ],
+          if (!narrow)
+            for (final action in actions)
+              Padding(padding: const EdgeInsets.only(left: 8), child: action),
+        ],
+      ),
     );
   }
 
