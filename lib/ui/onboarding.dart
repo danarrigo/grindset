@@ -438,8 +438,9 @@ class _OnboardingState extends State<Onboarding> {
     ),
     1 => (
       title: 'What pulls\nyou away?',
-      subtitle:
-          'Tap the ones that eat your time. They are blocked while you focus.',
+      subtitle: c.earnedTimeEnabled
+          ? 'Tap the ones that eat your time. They open only on time you earn by focusing: ${c.focusPerEarnedMinute == 1 ? '1 minute' : '${c.focusPerEarnedMinute} minutes'} of focus earns 1.'
+          : 'Tap the ones that eat your time. They are blocked while you focus.',
       body: _distractions(context, columns),
     ),
     2 => (
@@ -579,7 +580,13 @@ class _OnboardingState extends State<Onboarding> {
         ),
         const SizedBox(height: 12),
         Text(
-          _minutes == null ? 'Only blocked while you focus.' : 'Each app gets this much a day, and each group this much for all its apps. Change it later in Rules.',
+          switch ((c.earnedTimeEnabled, _minutes)) {
+            (true, null) =>
+              'No daily limit. They still open only on time you earn.',
+            (true, _) => 'Each app gets at most this much a day, and each group this much for all its apps. Change it later in Rules.',
+            (false, null) => 'Only blocked while you focus.',
+            (false, _) => 'Each app gets this much a day, and each group this much for all its apps. Change it later in Rules.',
+          },
           style: TextStyle(color: colors.onSurfaceVariant),
         ),
       ],

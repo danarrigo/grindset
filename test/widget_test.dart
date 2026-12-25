@@ -1886,6 +1886,127 @@ void main() {
     },
   );
 
+  Future<void> openAppPicker(
+    WidgetTester tester,
+    AppController controller,
+  ) async {
+    controller.onboarded = false;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('onboarding-next')));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseAllowance(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('onboarding says picked apps open only on earned time', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    viewport(tester, const Size(390, 844));
+    await openAppPicker(tester, controller);
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They open only on time you earn by focusing: 5 minutes of focus earns 1.',
+      ),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, 'None');
+    expect(
+      find.text('No daily limit. They still open only on time you earn.'),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, '30 min');
+    expect(
+      find.text(
+        'Each app gets at most this much a day, and each group this much for all its apps. Change it later in Rules.',
+      ),
+      findsOneWidget,
+    );
+    expect(controller.earnedTimeEnabled, isTrue);
+
+    await controller.setEarnedTime(enabled: true, focusMinutes: 1);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They open only on time you earn by focusing: 1 minute of focus earns 1.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('onboarding keeps its words when earned time is off', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    await controller.setEarnedTime(enabled: false, focusMinutes: 5);
+    viewport(tester, const Size(390, 844));
+    await openAppPicker(tester, controller);
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They are blocked while you focus.',
+      ),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, 'None');
+    expect(find.text('Only blocked while you focus.'), findsOneWidget);
+    await chooseAllowance(tester, '30 min');
+    expect(
+      find.text(
+        'Each app gets this much a day, and each group this much for all its apps. Change it later in Rules.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the app picker fits small screens and larger text', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [
+      Size(360, 640),
+      Size(390, 844),
+      Size(840, 640),
+      Size(1280, 800),
+    ]) {
+      for (final scale in const [1.0, 1.3]) {
+        viewport(tester, size);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await openAppPicker(tester, controller);
+        expect(find.textContaining('of focus earns 1.'), findsOneWidget);
+        for (final (label, detail) in const [
+          ('None', 'No daily limit. They still open only on time you earn.'),
+          ('30 min', 'Each app gets at most this much a day'),
+        ]) {
+          await chooseAllowance(tester, label);
+          await tester.ensureVisible(find.textContaining(detail));
+          await tester.pumpAndSettle();
+          final text = tester.getRect(find.textContaining(detail));
+          expect(text.left, greaterThanOrEqualTo(0));
+          expect(text.right, lessThanOrEqualTo(size.width));
+          // The button is under the list, or beside it in the wide layout.
+          final next = tester.getRect(
+            find.byKey(const ValueKey('onboarding-next')),
+          );
+          expect(
+            text.bottom <= next.top || text.left >= next.right,
+            isTrue,
+            reason: '$size at $scale',
+          );
+          expect(text.bottom, lessThanOrEqualTo(size.height));
+        }
+        expect(tester.takeException(), isNull, reason: '$size at $scale');
+      }
+    }
+  });
+
   testWidgets('onboarding uses a two-column card in wide windows', (
     tester,
   ) async {
