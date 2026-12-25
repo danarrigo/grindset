@@ -348,12 +348,13 @@ class AppController extends ChangeNotifier {
       };
 
   /// Asks the AI for time in [source], called [name] for people. When it
-  /// agrees, [source] opens for the minutes it gave.
+  /// agrees, [source] opens for the minutes it gave, unless the dialog that
+  /// asked was closed meanwhile.
   Future<UnlockVerdict> requestPass(
     String source, {
     required String name,
     required String reason,
-    bool Function()? holdWindowsBlock,
+    bool Function()? dialogOpen,
   }) async {
     final judge = askAi;
     final trimmed = reason.trim();
@@ -378,9 +379,12 @@ class AppController extends ChangeNotifier {
       unlocksToday: unlocksToday.length,
     );
     if (!verdict.allow) return verdict;
+    if (dialogOpen?.call() == false) {
+      return (allow: false, message: '', minutes: null);
+    }
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
     await _logUnlock(now, 'open $name for $minutes min', trimmed);
-    await _grantPass(source, name, minutes, holdWindowsBlock: holdWindowsBlock);
+    await _grantPass(source, name, minutes, dialogOpen: dialogOpen);
     return (allow: true, message: verdict.message, minutes: minutes);
   }
 
@@ -389,7 +393,7 @@ class AppController extends ChangeNotifier {
     String source,
     String name,
     int minutes, {
-    bool Function()? holdWindowsBlock,
+    bool Function()? dialogOpen,
   }) async {
     final at = now;
     // Recorded for the account first: every device leaves this time uncounted.
@@ -416,7 +420,7 @@ class AppController extends ChangeNotifier {
           .catchError((_) {}),
     );
     final hold =
-        holdWindowsBlock?.call() == true &&
+        dialogOpen?.call() == true &&
         tracker.isWindows &&
         blockedSource == source;
     if (hold) {

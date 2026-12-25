@@ -45,6 +45,14 @@ class _WindowsTracker extends NativeTracker {
   ForegroundApp? foreground() => null;
 }
 
+class _PassAlerts extends CompletionAlerts {
+  _PassAlerts() : super(android: false);
+  final shown = <String>[];
+  @override
+  Future<void> showPass(String name, int minutes, DateTime until) async =>
+      shown.add(name);
+}
+
 class _AndroidTracker extends NativeTracker {
   @override
   bool get isWindows => false;
@@ -2515,13 +2523,113 @@ void main() {
       await tester.tap(find.text('Never mind'));
       await tester.pumpAndSettle();
 
+      var synced = 0;
+      controller.onSharedChange = () => synced++;
       decision.complete((allow: true, message: 'Okay', minutes: 5));
+      await tester.pumpAndSettle();
+      // The yes came too late: nothing opens, and the block screen still works.
+      expect(controller.blockedSource, 'windows:discord.exe');
+      expect(find.text('Not now,\nDiscord.'), findsOneWidget);
+      expect(controller.passes, isEmpty);
+      expect(controller.unlocksToday, isEmpty);
+      expect(await store.aiPasses(), isEmpty);
+      expect(synced, 0);
+      await tester.tap(find.text('Back to work'));
       await tester.pumpAndSettle();
       expect(controller.blockedSource, isNull);
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
     },
   );
+
+  for (final (how, tracker, close) in [
+    (
+      'going back on Android',
+      _AndroidTracker.new,
+      (WidgetTester tester, AppController _) => tester.binding.handlePopRoute(),
+    ),
+    (
+      'the block ending on Windows',
+      _WindowsTracker.new,
+      (WidgetTester _, AppController c) async => c.dismissBlock(),
+    ),
+  ]) {
+    testWidgets('a yes from the AI after $how grants nothing', (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.channel, (_) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(NativeTracker.channel, null),
+      );
+      final store = LocalStore.memory();
+      final alerts = _PassAlerts();
+      final controller = AppController(
+        store: store,
+        tracker: tracker(),
+        completionAlerts: alerts,
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      const source = 'web:game.test';
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: [source]),
+      );
+      final decision =
+          Completer<({bool allow, String message, int? minutes})>();
+      controller.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) => decision.future;
+      viewport(tester, const Size(1120, 900));
+      if (controller.tracker.isWindows) {
+        controller.blockedSource = source;
+        controller.blockMessage = AppController.noEarnedTime;
+      }
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+      if (controller.tracker.isWindows) {
+        await tester.tap(find.text('Need it? Ask AI for a few minutes'));
+      } else {
+        controller.requestPassFor(source);
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Quick check',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pump();
+      expect(find.text('Asking AI…'), findsOneWidget);
+      await close(tester, controller);
+      await tester.pumpAndSettle();
+      expect(find.text('Why do you need this?'), findsNothing);
+
+      var synced = 0;
+      controller.onSharedChange = () => synced++;
+      decision.complete((allow: true, message: 'Okay', minutes: 5));
+      await tester.pumpAndSettle();
+      expect(controller.passes, isEmpty);
+      expect(controller.unlocksToday, isEmpty);
+      expect(await store.aiPasses(), isEmpty);
+      expect(alerts.shown, isEmpty);
+      expect(synced, 0);
+      expect(
+        controller.restrictionForSource(source),
+        AppController.noEarnedTime,
+      );
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    });
+  }
 
   testWidgets(
     'BlockScreen handles a zero-length span and short landscape screen without crashing or overflowing',

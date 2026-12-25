@@ -272,7 +272,7 @@ class _HomeState extends State<_Home> {
             source,
             name: name,
             reason: reason,
-            holdWindowsBlock: c.tracker.isWindows ? () => dialogOpen : null,
+            dialogOpen: () => dialogOpen,
           ),
           opened: (minutes) {
             final until = c.passUntil(source);
