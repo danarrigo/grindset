@@ -224,9 +224,19 @@ class _CloudServer {
                 DateTime.parse(shared['started_at'] as String),
               );
               if (ends(incoming).isAfter(ends(shared))) applied = false;
-            } else if (ends(shared).isAfter(DateTime.now()) ||
-                (paused && root(incoming) != root(shared))) {
-              applied = false;
+            } else {
+              final now = clock();
+              final end = ends(shared);
+              if ((paused && root(incoming) != root(shared)) ||
+                  (end.isAfter(now) &&
+                      (end.isAfter(
+                            DateTime.parse(incoming['started_at'] as String),
+                          ) ||
+                          end.isAfter(now.add(const Duration(minutes: 1)))))) {
+                applied = false;
+              } else if (ends(incoming).isAfter(end)) {
+                applied = true;
+              }
             }
           }
           if (applied) {
@@ -2172,6 +2182,193 @@ void main() {
       );
     });
   });
+  group('a finished session does not block the next one', () {
+    late DateTime clock;
+    late Duration ahead;
+    late AppController desktop;
+    late AppController phone;
+    late CloudSync phoneSync;
+    setUp(() async {
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+      );
+      server.focusRules = true;
+      clock = DateTime.now().toUtc().subtract(const Duration(hours: 1));
+      ahead = const Duration(seconds: 10);
+      server.clock = () => clock.subtract(ahead);
+      final phoneStore = LocalStore.memory();
+      phoneSync = CloudSync(client: client, store: phoneStore);
+      desktop = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      phone = AppController(
+        store: phoneStore,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      await desktop.initialize(poll: false);
+      await phone.initialize(poll: false);
+      addTearDown(() async {
+        desktop.dispose();
+        phone.dispose();
+        await phoneSync.close();
+        await phoneStore.close();
+      });
+    });
+    void wait(Duration time) => clock = clock.add(time);
+    Future<void> syncOf(AppController device) async {
+      await (device == phone ? phoneSync : sync).synchronize(
+        deviceId: device.deviceId,
+        platform: device == phone ? 'Android' : 'Windows',
+        since: since,
+      );
+      await device.reloadSharedState();
+    }
+
+    Map<String, dynamic> sharedFocus() => Map<String, dynamic>.from(
+      server.sharedRows.singleWhere((r) => r['kind'] == 'focus')['value']
+          as Map,
+    );
+    Future<void> expectStays(AppController device, FocusSession next) async {
+      await syncOf(device);
+      expect(sharedFocus()['id'], next.id);
+      expect(device.session!.id, next.id);
+      expect(device.session!.end, next.end);
+      expect(device.session!.running(clock), isTrue);
+      expect((device == phone ? phoneSync : sync).notice ?? '', isEmpty);
+      expect(await device.sharedState.pending(focusOnly: true), isEmpty);
+    }
+
+    test('a break started 3 seconds after focus ended stays', () async {
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await syncOf(desktop);
+      wait(const Duration(minutes: 25, seconds: 3));
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      await expectStays(desktop, desktop.session!);
+    });
+
+    test('a session resumed 5 seconds after pausing stays running', () async {
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      wait(const Duration(minutes: 2));
+      await desktop.pauseSession();
+      await syncOf(desktop);
+      expect(sharedFocus()['paused_left_ms'], isNotNull);
+      wait(const Duration(seconds: 5));
+      await desktop.resumeSession();
+      await expectStays(desktop, desktop.session!);
+      expect(desktop.pausedFocus, isNull);
+    });
+
+    test('a new session 5 seconds after ending one early stays', () async {
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await syncOf(desktop);
+      wait(const Duration(minutes: 2));
+      await desktop.endSession();
+      await syncOf(desktop);
+      wait(const Duration(seconds: 5));
+      await desktop.startSession(
+        const Duration(minutes: 50),
+        SessionPhase.focus,
+      );
+      await expectStays(desktop, desktop.session!);
+    });
+
+    test('a device that was offline meanwhile keeps the session it starts, '
+        'and the other device shows it', () async {
+      ahead = Duration.zero;
+      await syncOf(phone);
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      await syncOf(desktop);
+      wait(const Duration(minutes: 6));
+      await phone.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      final next = phone.session!;
+      await expectStays(phone, next);
+      await syncOf(desktop);
+      expect(desktop.session!.id, next.id);
+      expect(desktop.session!.running(clock), isTrue);
+    });
+
+    test('a session that ended before the shared one does not replace it',
+        () async {
+      ahead = Duration.zero;
+      await syncOf(phone);
+      await phone.startSession(const Duration(minutes: 1), SessionPhase.focus);
+      await desktop.startSession(const Duration(minutes: 5), SessionPhase.rest);
+      final shared = desktop.session!;
+      await syncOf(desktop);
+      wait(const Duration(minutes: 6));
+      await syncOf(phone);
+      expect(sharedFocus()['id'], shared.id);
+    });
+
+    for (final (left, replaced) in [(59, true), (61, false)]) {
+      test('a session with $left seconds left on another device is '
+          '${replaced ? '' : 'not '}replaced by one that thinks it is over',
+          () async {
+        ahead = Duration.zero;
+        await phone.startSession(const Duration(minutes: 5), SessionPhase.rest);
+        final shared = phone.session!;
+        await syncOf(phone);
+        await syncOf(desktop);
+        expect(desktop.session!.id, shared.id);
+        ahead = Duration(seconds: left + 1);
+        wait(const Duration(minutes: 5, seconds: 1));
+        await desktop.startSession(
+          const Duration(minutes: 25),
+          SessionPhase.focus,
+        );
+        final next = desktop.session!;
+        if (replaced) {
+          await expectStays(desktop, next);
+        } else {
+          await syncOf(desktop);
+          expect(sharedFocus()['id'], shared.id);
+          expect(desktop.session!.id, shared.id);
+          expect(sync.notice, contains('another device'));
+        }
+      });
+    }
+
+    test('a session paused on another device is not replaced', () async {
+      ahead = Duration.zero;
+      await syncOf(phone);
+      await desktop.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      wait(const Duration(minutes: 2));
+      await desktop.pauseSession();
+      final paused = desktop.session!;
+      await syncOf(desktop);
+      wait(const Duration(minutes: 5));
+      await phone.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await syncOf(phone);
+      expect(sharedFocus()['id'], paused.id);
+      expect(sharedFocus()['paused_left_ms'], isNotNull);
+      expect(phone.session!.id, paused.id);
+      expect(phoneSync.notice, contains('another device'));
+    });
+  });
+
   group('a session started after ending a synced pause', () {
     late DateTime clock;
     late AppController desktop;
