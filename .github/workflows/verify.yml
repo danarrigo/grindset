@@ -168,6 +168,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/earned_time.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/revoke_device.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/device_takeover.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/usage_updated_at.sql
 
   android:
     if: github.event_name != 'workflow_dispatch'
