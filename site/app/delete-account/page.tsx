@@ -15,8 +15,8 @@ export default function DeleteAccount() {
         happens immediately and cannot be undone. Nothing is kept afterwards.
       </p>
       <p>
-        If you never created an account, Grindset only ever stored your data on your own devices. Uninstalling the app or using{" "}
-        <strong>Reset this device</strong> in Settings removes it.
+        If you never created an account, Grindset only ever stored your data on your own devices. <strong>Reset this device</strong> in
+        Settings removes it. On Android, uninstalling the app does too. On Windows, uninstalling keeps it on the PC, so reset first.
       </p>
       <DeleteForm />
       <p className="mt-10 text-[14px]">Your email and password go only to Grindset’s sign-in server. Nothing is stored here.</p>
