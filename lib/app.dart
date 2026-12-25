@@ -1092,6 +1092,11 @@ class _HomeState extends State<_Home> {
       // Windows shows tracking problems as a notification instead.
       if (c.trackingError != null && !c.tracker.isWindows)
         FocusNotice(c.trackingError!, onTap: () => open(4)),
+      if (widget.cloud?.clockAhead case final ahead?)
+        FocusNotice(
+          '${clockAheadLabel(ahead)}. New sessions can\'t sync yet.',
+          onTap: () => open(4),
+        ),
     ];
     String clock(int minute) =>
         TimeOfDay(hour: minute ~/ 60, minute: minute % 60).format(context);

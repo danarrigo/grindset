@@ -61,6 +61,21 @@ void main() {
     );
   });
 
+  test('a fast clock reads as rounded minutes, hours or days', () {
+    for (final (ahead, words) in [
+      (const Duration(minutes: 5, seconds: 1), '5 minutes'),
+      (const Duration(minutes: 54, seconds: 59), '55 minutes'),
+      (const Duration(minutes: 59, seconds: 58), '1 hour'),
+      (const Duration(hours: 2, minutes: 10), '2 hours'),
+      (const Duration(hours: 47, minutes: 40), '2 days'),
+    ]) {
+      expect(
+        clockAheadLabel(ahead),
+        "This device's clock is about $words fast",
+      );
+    }
+  });
+
   test('a saved edit is named for what it changed', () {
     SharedChange change(String kind, String id, [Map<String, dynamic>? v]) =>
         SharedChange(

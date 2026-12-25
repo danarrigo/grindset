@@ -21,10 +21,16 @@ class UnlockCheckFailed implements Exception {
 }
 
 class CloudSync extends ChangeNotifier {
-  CloudSync({required this.client, required this.store});
+  CloudSync({
+    required this.client,
+    required this.store,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
   final SupabaseClient client;
   final LocalStore store;
-  late final _shared = SharedState(store);
+  final DateTime Function() _clock;
+  DateTime get _now => _clock().toUtc();
+  late final _shared = SharedState(store, clock: _clock);
   List<SharedConflict> conflicts = [];
   String? notice;
   static const _requestTimeout = Duration(seconds: 20);
@@ -60,6 +66,15 @@ class CloudSync extends ChangeNotifier {
   DateTime? lastSync;
   String? lastError;
   bool get syncing => _busy;
+
+  /// How far a start may be ahead of the server's clock before the server
+  /// refuses it.
+  static const _allowedAhead = Duration(minutes: 5);
+  Duration? _clockAhead;
+
+  /// How far this device's clock was ahead of the server at the last sync,
+  /// when that is too far for new sessions to be accepted.
+  Duration? get clockAhead => signedIn ? _clockAhead : null;
 
   Future<void> startAutomatic({
     required String deviceId,
@@ -202,6 +217,9 @@ class CloudSync extends ChangeNotifier {
       }
       _checkActive(user.id);
       await store.saveSetting('cloud_owner', user.id);
+      // Taken before the request, so a slow answer never looks like a fast
+      // clock.
+      final askedAt = _now;
       final List<Map<String, dynamic>> registered;
       try {
         registered = await client
@@ -243,15 +261,18 @@ class CloudSync extends ChangeNotifier {
       final serverNow = serverTime is String
           ? DateTime.tryParse(serverTime)?.toUtc()
           : null;
-      await _synchronizeShared(user.id, deviceId);
+      final ahead = serverNow == null ? null : askedAt.difference(serverNow);
+      _clockAhead = ahead != null && ahead > _allowedAhead ? ahead : null;
+      final latestStart = serverNow?.add(_allowedAhead);
+      await _synchronizeShared(user.id, deviceId, serverNow, latestStart);
       _pendingReload = true;
       await _synchronizeEarnedTime(user.id);
       _pendingReload = true;
       final zone = tz.getLocation(await store.setting('timezone') ?? 'UTC');
-      final canonicalDay = accountDay(DateTime.now().toUtc(), zone).$1;
+      final canonicalDay = accountDay(_now, zone).$1;
       final fetchWeek =
           _weekFetchedAt == null ||
-          DateTime.now().difference(_weekFetchedAt!) >= _weekRefresh;
+          _now.difference(_weekFetchedAt!) >= _weekRefresh;
       final today = canonicalDay.isBefore(since) ? canonicalDay : since;
       final exemptSince = fetchWeek
           ? today.subtract(const Duration(days: 7))
@@ -267,9 +288,9 @@ class CloudSync extends ChangeNotifier {
       }
       // Passes go up before the usage they cover, and are read after the usage
       // here, so a device that sees that usage has its pass in the same sync.
-      await _uploadPasses(user.id);
+      await _uploadPasses(user.id, latestStart);
       await _removeStudy(user.id);
-      await _uploadStudy(user.id);
+      await _uploadStudy(user.id, latestStart);
       for (var start = 0; start < pending.length; start += 100) {
         _checkActive(user.id);
         final batch = pending.skip(start).take(100).toList();
@@ -312,7 +333,7 @@ class CloudSync extends ChangeNotifier {
           .order('label')
           .timeout(_requestTimeout);
       _checkActive(user.id);
-      final completed = DateTime.now().toUtc();
+      final completed = _now;
       if (fetchWeek) _weekFetchedAt = completed;
       if (serverNow != null) {
         await store.saveSetting('usage_cursor', serverNow.toIso8601String());
@@ -488,10 +509,14 @@ class CloudSync extends ChangeNotifier {
     });
   }
 
-  Future<void> _uploadPasses(String owner) async {
+  static bool _startsAfter(DateTime? start, DateTime? latest) =>
+      start != null && latest != null && start.isAfter(latest);
+
+  Future<void> _uploadPasses(String owner, DateTime? latestStart) async {
     final pending = <AiPass>[];
     final local = <AiPass>[];
     for (final pass in await store.aiPasses(pendingOnly: true)) {
+      if (_startsAfter(pass.start, latestStart)) continue;
       (syncableSource(pass.source) ? pending : local).add(pass);
     }
     await store.putAiPasses(local, pending: false);
@@ -548,10 +573,11 @@ class CloudSync extends ChangeNotifier {
     }
   }
 
-  Future<void> _uploadStudy(String owner) async {
+  Future<void> _uploadStudy(String owner, DateTime? latestStart) async {
     final pending = <StudyPeriod>[];
     final local = <StudyPeriod>[];
     for (final period in await store.studyPeriods(pendingOnly: true)) {
+      if (_startsAfter(period.start, latestStart)) continue;
       (syncableSource(period.source) ? pending : local).add(period);
     }
     await store.putStudyPeriods(local, pending: false);
@@ -609,7 +635,12 @@ class CloudSync extends ChangeNotifier {
     await store.keepRemoteStudyPeriods(remote, since);
   }
 
-  Future<void> _synchronizeShared(String owner, String deviceId) async {
+  Future<void> _synchronizeShared(
+    String owner,
+    String deviceId,
+    DateTime? serverNow,
+    DateTime? latestStart,
+  ) async {
     // Only a device joining with rules of its own has anything to compare.
     await _shared.seed(
       accountRules: await _shared.seeded() || (await store.rules()).isEmpty
@@ -658,10 +689,26 @@ class CloudSync extends ChangeNotifier {
 
     // Reconcile the shared slot before capturing history uploads. Losing local
     // sessions are trimmed at the actual reconciliation time, not their deadline.
-    final focusEnd = await _shared.unsentFocusEnd();
+    final fast = await _shared.startedOnFastClock(ahead: _clockAhead != null);
+    final focusEnd = await _shared.unsentFocusEnd(
+      serverNow: fast ? serverNow : null,
+    );
     if (focusEnd != null) await upload([focusEnd]);
-    await upload(await _shared.pending(focusOnly: true));
-    final pending = await _shared.pending(excludeFocus: true);
+    final focus = await _shared.pending(focusOnly: true);
+    final next = focus.firstOrNull;
+    if (next != null &&
+        (_startsAfter(next.start, latestStart) ||
+            (fast &&
+                serverNow != null &&
+                await _shared.waitsForLastEnd(next, serverNow)))) {
+      await _shared.rememberWaitingFocus(next);
+    } else {
+      await upload(focus);
+    }
+    final pending = [
+      for (final change in await _shared.pending(excludeFocus: true))
+        if (!_startsAfter(change.start, latestStart)) change,
+    ];
     for (var offset = 0; offset < pending.length; offset += 100) {
       await upload(pending.skip(offset).take(100).toList());
     }

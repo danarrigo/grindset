@@ -24,6 +24,11 @@ class SharedChange {
   final int baseRevision;
   final Map<String, dynamic>? value;
   final bool bootstrap;
+
+  /// When the session this change is about started; null for anything else.
+  DateTime? get start => kind == 'focus' || kind == 'session'
+      ? DateTime.tryParse('${value?['started_at']}')
+      : null;
   Map<String, Object?> toJson() => {
     'kind': kind,
     'id': id,
@@ -175,10 +180,58 @@ class SharedState {
     );
   }
 
+  /// Remembers that the session in [change] waits for the server's clock.
+  Future<void> rememberWaitingFocus(SharedChange change) async {
+    final id = change.value?['id'] as String?;
+    if (id != null && await store.setting('waiting_focus') != id) {
+      await store.saveSetting('waiting_focus', id);
+    }
+  }
+
+  /// Whether the pending focus start got its time from a clock that is or
+  /// was too fast. [ahead] says that this device's clock is so now.
+  Future<bool> startedOnFastClock({required bool ahead}) async {
+    final next = (await pending(focusOnly: true)).firstOrNull;
+    final start = next?.start;
+    if (start == null) return false;
+    return ahead ||
+        start.isAfter(_now) ||
+        await store.setting('waiting_focus') == next!.value!['id'];
+  }
+
+  /// Whether the server would let [next] lose to the confirmed session only
+  /// because that one, over before [next] started, ends more than a minute
+  /// after [serverNow].
+  Future<bool> waitsForLastEnd(SharedChange next, DateTime serverNow) async {
+    final row = await store
+        .customSelect(
+          "SELECT value FROM sync_entities WHERE kind='focus' AND id='active'",
+        )
+        .getSingleOrNull();
+    final value = _decode(row?.readNullable<String>('value'));
+    final start = next.start;
+    if (value == null || start == null) return false;
+    final FocusSession last;
+    final FocusSession started;
+    try {
+      last = FocusSession.fromJson(value);
+      started = FocusSession.fromJson(next.value!);
+    } on Object {
+      return false;
+    }
+    if (last.id == started.id ||
+        (value['paused_left_ms'] != null && last.rootId != started.rootId)) {
+      return false;
+    }
+    return !last.end.isAfter(start) &&
+        last.end.isAfter(serverNow.add(const Duration(minutes: 1)));
+  }
+
   /// The end of the confirmed session this device stopped before starting
   /// its pending one, when that end never reached the server: the pending
-  /// start replaced it in the outbox.
-  Future<SharedChange?> unsentFocusEnd() async {
+  /// start replaced it in the outbox. For a start from a fast clock,
+  /// [serverNow] decides whether the confirmed session is still running.
+  Future<SharedChange?> unsentFocusEnd({DateTime? serverNow}) async {
     final next = (await pending(focusOnly: true)).firstOrNull;
     final confirmed = await store
         .customSelect(
@@ -225,11 +278,11 @@ class SharedState {
     }
     final now = _now;
     if (started.id == current.id ||
-        !current.end.isAfter(now) ||
+        !current.end.isAfter(serverNow ?? now) ||
         ended.phase != current.phase ||
         ended.start != current.start ||
         !ended.end.isBefore(current.end) ||
-        ended.end.isAfter(now) ||
+        (serverNow == null && ended.end.isAfter(now)) ||
         started.start.isBefore(ended.end)) {
       return null;
     }
@@ -588,7 +641,7 @@ class SharedState {
             final stopped = old.finish(_now);
             await _history(stopped);
             await queue('session', old.id, stopped.toJson());
-          } else {
+          } else if (await store.setting('waiting_focus') != old.id) {
             // A zero-elapsed losing start is not fabricated into a positive interval.
             await store.customStatement('DELETE FROM sessions WHERE id=?', [
               old.id,
