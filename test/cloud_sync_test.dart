@@ -38,6 +38,14 @@ class _CloudServer {
   Map<String, dynamic> unlockResponse = {'allow': true, 'message': 'Okay.'};
   final unlockRequests = <Map<String, dynamic>>[];
   final downloadedSince = <String>[];
+  final usageRequests = <Map<String, String>>[];
+  final usageReceived = <int>[];
+  // The server's own clock, which stamps devices and changed usage.
+  DateTime Function() clock = DateTime.now;
+  bool sendServerTime = true;
+  bool failPassDownloads = false;
+  int? failUsageRequest;
+  void Function()? afterUsagePage;
   bool failUploads = false;
   bool failPasses = false;
   final refusedPasses = <String>{};
@@ -59,6 +67,81 @@ class _CloudServer {
   Completer<void>? uploadArrived;
   Completer<void>? earnedGate;
   Completer<void>? earnedArrived;
+
+  String _stamp([DateTime? at]) =>
+      (at ?? clock()).toUtc().toIso8601String().replaceFirst('Z', '+00:00');
+
+  /// Stores usage as the server does: a row only grows, and gets a new
+  /// change time when it is added or grows. [at] is that time.
+  void saveUsage(Map<String, dynamic> row, {DateTime? at}) {
+    final stored = rows.where((r) => r['id'] == row['id']).firstOrNull;
+    if (stored == null) {
+      rows.add({...row, 'updated_at': _stamp(at)});
+    } else if (DateTime.parse(
+      row['ended_at'] as String,
+    ).isAfter(DateTime.parse(stored['ended_at'] as String))) {
+      stored['ended_at'] = row['ended_at'];
+      stored['updated_at'] = _stamp(at);
+    }
+  }
+
+  List<Map<String, dynamic>> _usagePage(Map<String, String> query) {
+    DateTime time(Object? value) => DateTime.parse(value as String);
+    bool Function(DateTime)? bound(String? filter) => switch (filter) {
+      null => null,
+      _ when filter.startsWith('gte.') =>
+        (value) => !value.isBefore(time(filter.substring(4))),
+      _ when filter.startsWith('gt.') =>
+        (value) => value.isAfter(time(filter.substring(3))),
+      _ => throw FormatException('Unexpected filter: $filter'),
+    };
+    final ended = bound(query['ended_at']);
+    final changed = bound(query['updated_at']);
+    final device = query['device_id'];
+    if (device != null) expect(device, startsWith('neq.'));
+    (DateTime, String)? key;
+    if (query['or'] case final filter?) {
+      final parts = RegExp(
+        r'^\(updated_at\.gt\."([^"]*)",id\.gt\."((?:[^"\\]|\\.)*)"\)$',
+      ).firstMatch(filter)!;
+      key = (
+        time(parts[1]),
+        parts[2]!.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!),
+      );
+    }
+    for (final row in rows) {
+      row['updated_at'] ??= _stamp();
+    }
+    final found = [
+      for (final row in rows)
+        if ((ended == null || ended(time(row['ended_at']))) &&
+            (changed == null || changed(time(row['updated_at']))) &&
+            (device == null || row['device_id'] != device.substring(4)) &&
+            (key == null ||
+                time(row['updated_at']).isAfter(key.$1) ||
+                (row['id'] as String).compareTo(key.$2) > 0))
+          row,
+    ];
+    final order = [
+      for (final part in query['order']!.split(',')) part.split('.'),
+    ];
+    found.sort((a, b) {
+      for (final [column, direction, ...] in order) {
+        final result = column == 'id'
+            ? (a['id'] as String).compareTo(b['id'] as String)
+            : time(a[column]).compareTo(time(b[column]));
+        if (result != 0) return direction == 'desc' ? -result : result;
+      }
+      return 0;
+    });
+    return [
+      for (final row
+          in found
+              .skip(int.parse(query['offset'] ?? '0'))
+              .take(int.parse(query['limit'] ?? '500')))
+        Map.of(row),
+    ];
+  }
 
   Future<void> start() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -219,9 +302,14 @@ class _CloudServer {
           }
         }
       } else if (path == '/rest/v1/ai_passes') {
+        downloadedSince.add(request.uri.queryParameters['ended_at']!);
         final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
         final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
         response = passes.skip(offset).take(limit).toList();
+        if (failPassDownloads) {
+          request.response.statusCode = 500;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        }
       } else if (path == '/rest/v1/study_periods' && request.method == 'POST') {
         if (!(studyArrived?.isCompleted ?? true)) studyArrived!.complete();
         await studyGate?.future;
@@ -262,6 +350,7 @@ class _CloudServer {
           studies.removeWhere((row) => ids.contains(row['id']));
         }
       } else if (path == '/rest/v1/study_periods') {
+        downloadedSince.add(request.uri.queryParameters['ended_at']!);
         final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
         final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
         response = studies.skip(offset).take(limit).toList();
@@ -285,18 +374,24 @@ class _CloudServer {
             'message': 'new row for relation "usage_intervals" violates check constraint "usage_source_identifier"',
           };
         } else {
-          uploaded.addAll(
-            (jsonDecode(body) as List).map(
-              (row) => Map<String, dynamic>.from(row as Map),
-            ),
-          );
+          for (final row in jsonDecode(body) as List) {
+            uploaded.add(Map<String, dynamic>.from(row as Map));
+            saveUsage(uploaded.last);
+          }
         }
       } else if (path == '/rest/v1/usage_intervals') {
         downloads++;
-        downloadedSince.add(request.uri.queryParameters['ended_at']!);
-        final offset = int.parse(request.uri.queryParameters['offset'] ?? '0');
-        final limit = int.parse(request.uri.queryParameters['limit'] ?? '500');
-        response = rows.skip(offset).take(limit).toList();
+        usageRequests.add(request.uri.queryParameters);
+        // The client repeats a download by itself after a 503.
+        if (downloads == failUsageRequest) {
+          request.response.statusCode = 500;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        } else {
+          final page = _usagePage(request.uri.queryParameters);
+          usageReceived.add(page.length);
+          response = page;
+          afterUsagePage?.call();
+        }
       } else if (path == '/rest/v1/devices' && request.method == 'GET') {
         response = [
           {
@@ -325,7 +420,12 @@ class _CloudServer {
           };
         } else {
           response = [
-            for (final row in upserted) {...row, 'revoked_at': null},
+            for (final row in upserted)
+              {
+                ...row,
+                'revoked_at': null,
+                if (sendServerTime) 'last_seen_at': _stamp(),
+              },
           ];
         }
       } else if (path == '/rest/v1/rpc/revoke_device') {
@@ -538,8 +638,6 @@ void main() {
     expect(server.passes.single, containsPair('source', video));
     expect(server.passes.single, containsPair('user_id', _owner));
     expect(await store.aiPasses(pendingOnly: true), isEmpty);
-    // The server hands the phone's usage to the account's other devices.
-    server.rows.addAll(server.uploaded);
 
     await otherSync.synchronize(
       deviceId: desktop.deviceId,
@@ -636,7 +734,6 @@ void main() {
       since: since,
     );
     expect(server.studies, hasLength(1));
-    server.rows.addAll(server.uploaded);
 
     await otherSync.synchronize(
       deviceId: 'desktop',
@@ -823,7 +920,8 @@ void main() {
   });
 
   test(
-    'the first sync fetches the past week for insights, later ones today',
+    'the first sync fetches the past week, later ones only today of the '
+    'passes and study periods',
     () async {
       Future<void> once() => sync.synchronize(
         deviceId: 'desktop',
@@ -832,12 +930,239 @@ void main() {
       );
       await once();
       await once();
-      expect(server.downloadedSince, [
-        'gt.${since.subtract(const Duration(days: 7)).toIso8601String()}',
-        'gt.${since.toIso8601String()}',
-      ]);
+      final week =
+          'gt.${since.subtract(const Duration(days: 7)).toIso8601String()}';
+      final today = 'gt.${since.toIso8601String()}';
+      expect(server.downloadedSince, [week, week, today, today]);
+      expect(server.usageRequests.map((q) => q['ended_at']), [week, null]);
     },
   );
+
+  group('usage of other devices', () {
+    late DateTime now;
+    setUp(() {
+      now = DateTime.utc(2026, 11, 10, 12, 0, 0, 123, 456);
+      server.clock = () => now;
+    });
+    void wait(Duration time) => now = now.add(time);
+    Future<void> once([CloudSync? device]) => (device ?? sync).synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    void fromPhone(String id, {int minutes = 1, DateTime? at}) =>
+        server.saveUsage({
+          ...interval(id, device: 'phone', minutes: minutes).toJson(),
+          'user_id': _owner,
+        }, at: at);
+    Future<int> received([CloudSync? device]) async {
+      server.usageReceived.clear();
+      await once(device);
+      return server.usageReceived.fold<int>(0, (a, b) => a + b);
+    }
+
+    Future<Map<String, DateTime>> stored() async => {
+      for (final usage in await store.usage()) usage.id: usage.end,
+    };
+
+    test('arrives, and is not sent again once two minutes have passed, also '
+        'after 800 rows at once', () async {
+      await once();
+      wait(const Duration(seconds: 30));
+      for (var i = 0; i < 800; i++) {
+        fromPhone('phone-$i');
+      }
+      wait(const Duration(seconds: 1));
+      expect(await received(), 800);
+      expect(await stored(), hasLength(800));
+      for (var i = 0; i < 4; i++) {
+        wait(const Duration(seconds: 30));
+        await once();
+      }
+      for (var i = 0; i < 3; i++) {
+        wait(const Duration(seconds: 30));
+        expect(await received(), 0);
+      }
+      wait(const Duration(hours: 2));
+      expect(await received(), 0);
+    });
+
+    test('still arrives when it commits late with an earlier time', () async {
+      await once();
+      wait(const Duration(minutes: 5));
+      fromPhone('seen');
+      await once();
+      fromPhone('late', at: now.subtract(const Duration(seconds: 110)));
+      wait(const Duration(seconds: 30));
+      await once();
+      expect((await stored()).keys, unorderedEquals(['seen', 'late']));
+    });
+
+    test('arrives when another device extends it', () async {
+      fromPhone('growing');
+      await once();
+      wait(const Duration(hours: 3));
+      await once();
+      fromPhone('growing', minutes: 9);
+      wait(const Duration(seconds: 30));
+      expect(await received(), 1);
+      expect(await stored(), {
+        'growing': interval('growing', minutes: 9).end,
+      });
+    });
+
+    test('arrives when it is uploaded days late', () async {
+      await once();
+      wait(const Duration(days: 30));
+      await once();
+      final day = since.subtract(const Duration(days: 20));
+      server.saveUsage({
+        ...UsageInterval(
+          id: 'offline',
+          deviceId: 'phone',
+          source: 'web:example.test',
+          start: day,
+          end: day.add(const Duration(minutes: 5)),
+        ).toJson(),
+        'user_id': _owner,
+      });
+      wait(const Duration(seconds: 30));
+      expect(await received(), 1);
+      expect((await stored()).keys, ['offline']);
+    });
+
+    test('arrives without gaps when a row changes between two pages', () async {
+      await once();
+      wait(const Duration(minutes: 5));
+      // Ids can hold any text, and one upload can stamp rows alike.
+      String id(int i) => 'phone:web:a,(b)."\\$i';
+      for (var i = 0; i < 1300; i++) {
+        fromPhone(id(i), at: now.add(Duration(microseconds: i ~/ 600)));
+      }
+      final all = [for (final row in server.rows) row['id'] as String];
+      wait(const Duration(seconds: 1));
+      server.afterUsagePage = () {
+        server.afterUsagePage = null;
+        wait(const Duration(seconds: 1));
+        final first = server.rows.map((r) => r['id'] as String).take(600);
+        fromPhone(first.reduce((a, b) => a.compareTo(b) < 0 ? a : b), minutes: 7);
+      };
+      expect(await received(), 1301);
+      expect((await stored()).keys, unorderedEquals(all));
+      expect(
+        (await stored()).values,
+        contains(interval('changed', minutes: 7).end),
+      );
+      expect(server.usageRequests.last['updated_at'], endsWith('+00:00'));
+    });
+
+    test('is asked for again when its download stopped halfway', () async {
+      await once();
+      final cursor = await store.setting('usage_cursor');
+      expect(cursor, isNotNull);
+      wait(const Duration(minutes: 5));
+      for (var i = 0; i < 700; i++) {
+        fromPhone('phone-$i');
+      }
+      server.failUsageRequest = server.downloads + 2;
+      wait(const Duration(minutes: 5));
+      await expectLater(once(), throwsA(isA<PostgrestException>()));
+      expect(await store.setting('usage_cursor'), cursor);
+      expect(await stored(), hasLength(500));
+      server.failPassDownloads = true;
+      wait(const Duration(minutes: 5));
+      await expectLater(once(), throwsA(isA<PostgrestException>()));
+      expect(await store.setting('usage_cursor'), cursor);
+      server.failPassDownloads = false;
+      expect(await received(), 700);
+      expect(await stored(), hasLength(700));
+      expect(await store.setting('usage_cursor'), isNot(cursor));
+    });
+
+    test('is not asked for again after a restart, but is after a reset',
+        () async {
+      fromPhone('phone');
+      await once();
+      wait(const Duration(minutes: 5));
+      await once();
+      final restarted = CloudSync(client: client, store: store);
+      addTearDown(restarted.close);
+      wait(const Duration(seconds: 30));
+      expect(await received(restarted), 0);
+      expect(server.usageRequests.last['ended_at'], isNull);
+      await store.clearLocalData();
+      expect(await store.setting('usage_cursor'), isNull);
+      expect(await received(restarted), 1);
+      expect(server.usageRequests.last['ended_at'], isNotNull);
+    });
+
+    test('is all this device downloads after its first sync', () async {
+      await store.putUsage(interval('before'));
+      expect(await received(), 1);
+      await store.putUsage(interval('own'));
+      fromPhone('phone');
+      wait(const Duration(seconds: 30));
+      expect(await received(), 1);
+      expect(server.uploaded.map((r) => r['id']), ['before', 'own']);
+      expect((await stored()).keys, unorderedEquals(['before', 'own', 'phone']));
+    });
+
+    for (final (name, time) in [
+      ('fast', DateTime.utc(2026, 6, 1, 12)),
+      ('slow', DateTime.utc(2036, 6, 1, 12)),
+    ]) {
+      test('arrives the same on a device with a $name clock', () async {
+        now = time;
+        Map<String, dynamic> ending(String id) => {
+          ...UsageInterval(
+            id: id,
+            deviceId: 'phone',
+            source: 'web:example.test',
+            start: now.subtract(const Duration(minutes: 5)),
+            end: now.subtract(const Duration(minutes: 1)),
+          ).toJson(),
+          'user_id': _owner,
+        };
+        server.saveUsage(
+          ending('first'),
+          at: now.subtract(const Duration(minutes: 30)),
+        );
+        await sync.synchronize(
+          deviceId: 'desktop',
+          platform: 'Windows',
+          since: DateTime.now().toUtc(),
+        );
+        expect((await stored()).keys, ['first']);
+        expect(
+          DateTime.parse((await store.setting('usage_cursor'))!),
+          time,
+        );
+        wait(const Duration(minutes: 5));
+        await once();
+        wait(const Duration(minutes: 5));
+        server.saveUsage(ending('second'));
+        expect(await received(), 1);
+        expect((await stored()).keys, unorderedEquals(['first', 'second']));
+        wait(const Duration(minutes: 5));
+        await once();
+        expect(await received(), 0);
+      });
+    }
+
+    test('keeps the last known server time when an answer has none', () async {
+      server.sendServerTime = false;
+      await once();
+      expect(await store.setting('usage_cursor'), isNull);
+      server.sendServerTime = true;
+      await once();
+      final cursor = await store.setting('usage_cursor');
+      server.sendServerTime = false;
+      wait(const Duration(minutes: 5));
+      fromPhone('phone');
+      expect(await received(), 1);
+      expect(await store.setting('usage_cursor'), cursor);
+    });
+  });
 
   test('manual sync joins an in-flight upload and does not acknowledge newer usage', () async {
     final original = interval('growing');
