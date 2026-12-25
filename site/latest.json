@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.15.0",
-  "notes": "Fixes: a new focus session no longer gets lost after a pause, pairing a second browser keeps the first one connected, and Never mind really cancels a question to the AI. Update Grindset on all your devices together: with strict mode on, an older version can still change the timezone for all of them."
+  "version": "1.16.0",
+  "notes": "Fixes: a session or break you just started no longer disappears, new browser tabs no longer close by themselves, and Steam is now blocked and counted on Windows. Sync uses much less data. Update Grindset on all your devices together: an older version does not count time in Steam on your PC toward your limits."
 }
