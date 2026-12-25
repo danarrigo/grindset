@@ -257,7 +257,7 @@ Future<void> main(List<String> args) async {
       // lost later (a reinstall removes it). Restore it on every launch.
       if (controller.trackingEnabled) {
         try {
-          await desktop.enableStartup();
+          await desktop.restoreStartup();
         } catch (error) {
           startupWarning ??=
               'Grindset could not add itself to Windows startup: $error';

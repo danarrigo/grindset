@@ -105,6 +105,37 @@ void main() {
     );
   }
 
+  for (final turnedOff in [true, false]) {
+    test(
+      'a launch ${turnedOff ? 'respects startup turned off in Task Manager' : 'puts back a lost startup entry'}',
+      () async {
+        final startup = _Startup();
+        final asked = <String>[];
+        await DesktopLifecycle(
+          quit: () async {},
+          startup: startup,
+          turnedOff: (name) {
+            asked.add(name);
+            return turnedOff;
+          },
+        ).restoreStartup();
+        expect(asked, ['Grindset']);
+        expect(startup.calls, turnedOff ? isEmpty : ['enable']);
+      },
+    );
+  }
+
+  test('an isolated preview never touches startup at launch', () async {
+    final startup = _Startup();
+    await DesktopLifecycle(
+      quit: () async {},
+      manageStartup: false,
+      startup: startup,
+      turnedOff: (_) => false,
+    ).restoreStartup();
+    expect(startup.calls, isEmpty);
+  });
+
   const app = ForegroundApp('windows:discord.exe', 'Discord', processId: 42);
 
   test('quitting cleans up the tray even when the block cannot be dismissed', () async {
