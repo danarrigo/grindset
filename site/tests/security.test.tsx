@@ -79,6 +79,7 @@ test("windows download route validates URL, passes User-Agent/token/timeout, set
   expect(init.headers["User-Agent"]).toBe("grindset-site");
   expect(init.headers.Authorization).toBe("Bearer ghp_test");
   expect(init.signal).toBeInstanceOf(AbortSignal);
+  expect(init.cache).toBe("no-store");
 
   fetchMock.mockResolvedValueOnce({
     ok: true,
@@ -95,4 +96,9 @@ test("windows download route validates URL, passes User-Agent/token/timeout, set
   const fallbackRes = await GET();
   expect(fallbackRes.status).toBe(302);
   expect(fallbackRes.headers.get("Location")).toBe(windowsInstallerForVersion(latest.version));
+});
+
+test("windows download route is not prerendered, so the button does not stay on the previous release", async () => {
+  const route = await import("@/app/download/windows/route");
+  expect(route).not.toHaveProperty("revalidate");
 });
