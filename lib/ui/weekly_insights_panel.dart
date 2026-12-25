@@ -64,6 +64,10 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
   @override
   void didUpdateWidget(covariant WeeklyInsightsPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _rows = null;
+      _report = null;
+    }
     if (oldWidget.controller != widget.controller ||
         _requestedScope != _scope(widget.controller)) {
       _load();
@@ -94,8 +98,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
     ).toUtc();
     setState(() {
       _loading = true;
-      _error = null;
-      _report = null;
+      if (_report == null) _error = null;
     });
     try {
       final rows = await c.store.usage(from: start);
@@ -104,6 +107,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
         _rows = rows;
         _snapshotAt = at;
         _projectedRules = null;
+        _error = null;
       });
     } catch (error) {
       if (mounted && generation == _generation) {
@@ -137,9 +141,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    if (!_loading &&
-        _error == null &&
-        _rows != null &&
+    if (_rows != null &&
         (!identical(_projectedRules, c.rules) ||
             !identical(_projectedStudy, c.studyPeriods) ||
             !identical(_projectedFocus, c.history))) {
@@ -182,7 +184,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
         const Text(
           'Confirmed usage only. Missing records are unknown, not zero usage. Rule-matched time is not a productivity score.',
         ),
-        if (_loading)
+        if (_loading && report == null)
           const Padding(
             padding: EdgeInsets.all(16),
             child: Center(child: CircularProgressIndicator()),
@@ -192,7 +194,7 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
             _error!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
-        if (!_loading && report != null) ...[
+        if (report != null) ...[
           if (report.recordedDays == 0)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 20),
