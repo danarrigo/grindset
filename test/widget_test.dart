@@ -1653,6 +1653,101 @@ void main() {
     },
   );
 
+  group('a session finished elsewhere during the calm minute', () {
+    late DateTime now;
+    late AppController controller;
+    final changes = ValueNotifier(0);
+
+    Future<void> lockIn(WidgetTester tester) async {
+      now = DateTime.utc(2026, 11, 10, 10);
+      (controller, _) = await open(clock: () => now);
+      await controller.setPreferredMinutes(SessionPhase.focus, 50);
+      viewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, changes: changes),
+      );
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(find.byType(BreathingScreen), findsOneWidget);
+    }
+
+    Future<void> receive(WidgetTester tester, FocusSession session) async {
+      controller.session = session;
+      controller.history = [session];
+      changes.value++;
+      await tester.pump();
+    }
+
+    FocusSession focus(DateTime start, DateTime end) => FocusSession(
+      id: 'elsewhere',
+      phase: SessionPhase.focus,
+      start: start,
+      end: end,
+    );
+    FocusSession finished() => focus(
+      now.subtract(const Duration(minutes: 51)),
+      now.subtract(const Duration(minutes: 1)),
+    );
+
+    Future<void> neverOffersABreak(WidgetTester tester) async {
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('Start break'), findsNothing);
+      }
+    }
+
+    void focusing(int minutes) {
+      final session = controller.session!;
+      expect(session.id, isNot('elsewhere'));
+      expect(session.phase, SessionPhase.focus);
+      expect(session.end.difference(session.start), Duration(minutes: minutes));
+    }
+
+    testWidgets('does not turn it into a break', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
+      expect(find.text('Start break'), findsNothing);
+      await neverOffersABreak(tester);
+      focusing(50);
+    });
+
+    testWidgets('does not change what Start now starts', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      await tester.tap(find.text('Start now'));
+      await neverOffersABreak(tester);
+      focusing(50);
+
+      // Once that session is done, the break is offered as usual.
+      now = now.add(const Duration(minutes: 50));
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(find.text('Start break'), findsOneWidget);
+    });
+
+    testWidgets('gives the normal offer after Cancel', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(find.text('Start break'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 61));
+      expect(controller.session!.id, 'elsewhere');
+    });
+
+    testWidgets('is left alone when it still runs', (tester) async {
+      await lockIn(tester);
+      await receive(tester, focus(now, now.add(const Duration(minutes: 25))));
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+      expect(controller.session!.id, 'elsewhere');
+      expect(find.text('End session'), findsOneWidget);
+    });
+  });
+
   testWidgets('the calm minute keeps going on other tabs and then starts', (
     tester,
   ) async {

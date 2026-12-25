@@ -1038,7 +1038,9 @@ class _HomeState extends State<_Home> {
         before(active.rootId, active.id) +
                 active.end.difference(active.start) >=
             Duration(minutes: c.preferredMinutes(active.phase));
-    if (completed && _offeredAfter != active.id) {
+    if (_lockInMinutes != null) {
+      // Lock in was pressed: what it offered then is what starts.
+    } else if (completed && _offeredAfter != active.id) {
       _offeredAfter = active.id;
       _phase =
           finished &&
@@ -1252,6 +1254,7 @@ class _HomeState extends State<_Home> {
   /// Lock in. The first time timer notifications need an Android
   /// permission, asks once whether to allow it, then starts as usual.
   Future<void> _lockIn() async {
+    setState(() => _lockInMinutes = _minutes);
     if (await c.shouldAskTimerPermission() && mounted) {
       final allow = await showDialog<bool>(
         context: context,
@@ -1315,6 +1318,10 @@ class _HomeState extends State<_Home> {
   DateTime? _breathingSince;
   Timer? _breathingTimer;
 
+  /// The focus minutes on screen when Lock in was pressed, until that session
+  /// starts or is cancelled.
+  int? _lockInMinutes;
+
   void _beginBreathing() {
     setState(() => _breathingSince = c.now);
     _breathingTimer = Timer(_calmMinute, _endBreathing);
@@ -1322,7 +1329,7 @@ class _HomeState extends State<_Home> {
 
   void _cancelBreathing() {
     _breathingTimer?.cancel();
-    setState(() => _breathingSince = null);
+    setState(() => _breathingSince = _lockInMinutes = null);
   }
 
   void _endBreathing() {
@@ -1330,12 +1337,24 @@ class _HomeState extends State<_Home> {
     if (_breathingSince == null || !mounted) return;
     setState(() => _breathingSince = null);
     // A session started meanwhile (e.g. on another device) is left alone.
-    if (!(c.session?.running(c.now) ?? false)) _start();
+    if (c.session?.running(c.now) ?? false) {
+      _lockInMinutes = null;
+    } else {
+      _start();
+    }
   }
 
   void _start() => _run(() async {
-    await c.startSession(Duration(minutes: _minutes), _phase);
-    if (mounted) setState(() => _configuringNext = false);
+    final lockIn = _lockInMinutes;
+    try {
+      await c.startSession(
+        Duration(minutes: lockIn ?? _minutes),
+        lockIn == null ? _phase : SessionPhase.focus,
+      );
+      if (mounted) setState(() => _configuringNext = false);
+    } finally {
+      _lockInMinutes = null;
+    }
   });
 
   Future<void> _showFocusProfiles([BuildContext? presentation]) =>
