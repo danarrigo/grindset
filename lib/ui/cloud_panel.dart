@@ -24,6 +24,17 @@ String conflictTitle(SharedChange change) => change.kind == 'setting'
       }
     : change.value?['name'] as String? ?? 'Deleted rule';
 
+/// How far ahead this device's clock is, as "This device's clock is about
+/// 1 hour fast".
+String clockAheadLabel(Duration ahead) {
+  final (count, unit) = switch (ahead.inSeconds / 60) {
+    final minutes when minutes < 55 => (minutes.round(), 'minute'),
+    final minutes when minutes < 47.5 * 60 => ((minutes / 60).round(), 'hour'),
+    final minutes => ((minutes / 1440).round(), 'day'),
+  };
+  return 'This device\'s clock is about $count $unit${count == 1 ? '' : 's'} fast';
+}
+
 /// When the last sync was, as "today at 6:32 PM" or "Dec 14 at 6:32 PM".
 String lastSyncLabel(
   DateTime at, {
@@ -41,17 +52,6 @@ String lastSyncLabel(
     alwaysUse24HourFormat: alwaysUse24HourFormat,
   );
   return 'Last synced $day at $time';
-}
-
-/// How far ahead this device's clock is, as "This device's clock is about
-/// 1 hour fast".
-String clockAheadLabel(Duration ahead) {
-  final (count, unit) = switch (ahead.inSeconds / 60) {
-    final minutes when minutes < 55 => (minutes.round(), 'minute'),
-    final minutes when minutes < 47.5 * 60 => ((minutes / 60).round(), 'hour'),
-    final minutes => ((minutes / 1440).round(), 'day'),
-  };
-  return 'This device\'s clock is about $count $unit${count == 1 ? '' : 's'} fast';
 }
 
 class CloudPanel extends StatefulWidget {
