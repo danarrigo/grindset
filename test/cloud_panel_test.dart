@@ -93,7 +93,14 @@ void main() {
             'created_at': '2026-11-14T00:00:00Z',
             'app_metadata': <String, Object>{},
             'user_metadata': <String, Object>{},
-            'identities': <Object>[],
+            // Registered, but not confirmed yet.
+            'identities': [
+              {
+                'id': '11111111-1111-4111-8111-111111111111',
+                'user_id': '11111111-1111-4111-8111-111111111111',
+                'provider': 'email',
+              },
+            ],
           }),
           200,
         );
@@ -170,6 +177,242 @@ void main() {
     }
     expect(await store.setting('cloud_owner'), isNull);
     expect(client.auth.currentSession, isNull);
+  });
+
+  Future<CloudSync> openSignedOut(
+    WidgetTester tester,
+    Future<http.Response> Function(http.Request) answer,
+  ) async {
+    tzdata.initializeTimeZones();
+    final network = MockClient(answer);
+    late final SupabaseClient client;
+    await tester.runAsync(() async {
+      client = SupabaseClient(
+        'https://fixture.supabase.co',
+        'public-test-key',
+        httpClient: network,
+        authOptions: AuthClientOptions(
+          autoRefreshToken: false,
+          pkceAsyncStorage: _PkceStorage(),
+        ),
+      );
+    });
+    final store = LocalStore.memory();
+    final controller = AppController(store: store, tracker: NativeTracker());
+    await controller.initialize(poll: false);
+    final cloud = CloudSync(client: client, store: store);
+    addTearDown(() async {
+      await cloud.close();
+      controller.dispose();
+      await tester.runAsync(client.dispose);
+      await store.close();
+      network.close();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CloudPanel(
+              controller: controller,
+              cloud: cloud,
+              onChanged: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    return cloud;
+  }
+
+  Future<void> submit(
+    WidgetTester tester,
+    String button, {
+    String password = 'fixture-password',
+  }) async {
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Email'),
+      'fixture@example.test',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Password'),
+      password,
+    );
+    await tester.tap(find.text(button));
+    await tester.pumpAndSettle();
+  }
+
+  List<String?> shown(WidgetTester tester) => tester
+      .widgetList<SelectableText>(find.byType(SelectableText))
+      .map((text) => text.data)
+      .toList();
+
+  http.Response refused(int status, String? code, String message) =>
+      http.Response(
+        jsonEncode({'code': ?code, 'message': message}),
+        status,
+        headers: {'x-supabase-api-version': '2024-01-01'},
+      );
+
+  const unreachable =
+      'Could not reach the server, so check your connection and try again.';
+  for (final (what, answer, sentence) in [
+    (
+      'a wrong password',
+      () => refused(400, 'invalid_credentials', 'Invalid login credentials'),
+      'Wrong email or password.',
+    ),
+    (
+      'a wrong password without an error code',
+      () => refused(400, null, 'Invalid login credentials'),
+      'Wrong email or password.',
+    ),
+    (
+      'an unconfirmed email',
+      () => refused(400, 'email_not_confirmed', 'Email not confirmed'),
+      'This email is not confirmed yet, so open the link we sent you first.',
+    ),
+    (
+      'too many tries',
+      () => refused(429, 'over_request_rate_limit', 'Request rate limit'),
+      'Too many tries, so wait a few minutes and try again.',
+    ),
+    (
+      'too many tries without an error code',
+      () => refused(429, null, 'Too many requests'),
+      'Too many tries, so wait a few minutes and try again.',
+    ),
+    (
+      'no connection',
+      () => throw http.ClientException('Failed host lookup: fixture'),
+      unreachable,
+    ),
+    ('a gateway timeout', () => http.Response('', 504), unreachable),
+    (
+      'a server problem',
+      () => http.Response('<html>oops</html>', 500),
+      'Something went wrong, so try again later (code 500).',
+    ),
+    (
+      'an unknown refusal',
+      () => refused(403, 'user_banned', 'User is banned'),
+      'Something went wrong, so try again later (code user_banned).',
+    ),
+    (
+      "a network's own sign-in page",
+      () => http.Response('<html>Welcome to our wifi</html>', 200),
+      unreachable,
+    ),
+    (
+      'a refusal that says nothing',
+      () => http.Response('<html>Forbidden</html>', 403),
+      'Something went wrong, so try again later.',
+    ),
+  ]) {
+    testWidgets('signing in with $what says so in one sentence', (
+      tester,
+    ) async {
+      await openSignedOut(tester, (_) async => answer());
+      await submit(tester, 'Sign in');
+      expect(shown(tester), [sentence]);
+    });
+  }
+
+  testWidgets('a password the server refuses says so in one sentence', (
+    tester,
+  ) async {
+    var answer = refused(422, 'weak_password', 'Password is known to be weak');
+    await openSignedOut(tester, (_) async => answer);
+    const sentence =
+        'The server did not accept this password, so choose a different one.';
+    await submit(tester, 'Create account');
+    expect(shown(tester), [sentence]);
+    answer = refused(
+      400,
+      'validation_failed',
+      'Password cannot be longer than 72 characters',
+    );
+    await submit(tester, 'Create account', password: 'long' * 20);
+    expect(shown(tester), [sentence]);
+  });
+
+  testWidgets("the app's own sentences appear as written", (tester) async {
+    await openSignedOut(tester, (_) async => http.Response('{}', 200));
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    expect(shown(tester), ['Enter an email and password.']);
+    await submit(tester, 'Create account', password: 'short');
+    expect(shown(tester), ['Use at least 8 characters.']);
+  });
+
+  testWidgets('an address with an account is told to sign in instead', (
+    tester,
+  ) async {
+    var answer = http.Response(
+      jsonEncode({
+        'id': '11111111-1111-4111-8111-111111111111',
+        'aud': 'authenticated',
+        'email': 'fixture@example.test',
+        'created_at': '2026-11-14T00:00:00Z',
+        'app_metadata': <String, Object>{},
+        'user_metadata': <String, Object>{},
+        'identities': <Object>[],
+      }),
+      200,
+    );
+    await openSignedOut(tester, (_) async => answer);
+    const sentence =
+        'This address already has an account, so sign in or reset the password.';
+    await submit(tester, 'Create account');
+    expect(shown(tester), [sentence]);
+    answer = refused(422, 'user_already_exists', 'User already registered');
+    await submit(tester, 'Create account');
+    expect(shown(tester), [sentence]);
+  });
+
+  testWidgets('a sync problem is one plain sentence too', (tester) async {
+    final cloud = await openSignedOut(
+      tester,
+      (_) async => http.Response('{}', 200),
+    );
+    for (final (error, sentence) in [
+      (
+        'ClientException with SocketException: Failed host lookup: '
+            "'fixture.supabase.co', uri=https://fixture.supabase.co/rest",
+        unreachable,
+      ),
+      (
+        'TimeoutException after 0:00:20.000000: Future not completed',
+        unreachable,
+      ),
+      (
+        'AuthRetryableFetchException(message: SocketException: offline, '
+            'statusCode: null)',
+        unreachable,
+      ),
+      (
+        'PostgrestException(message: permission denied for table devices, '
+            'code: 42501, details: Forbidden, hint: null)',
+        'Something went wrong, so try again later (code 42501).',
+      ),
+      (
+        "FormatException: Unexpected character (at character 1)\n<html>\n^\n",
+        'Something went wrong, so try again later.',
+      ),
+      ('Bad state: No element', 'Something went wrong, so try again later.'),
+      (
+        'Bad state: This local database belongs to a different account. '
+            'Do not upload it to another user.',
+        'This local database belongs to a different account. '
+            'Do not upload it to another user.',
+      ),
+    ]) {
+      cloud.lastError = error;
+      await submit(tester, 'Sign in', password: '');
+      expect(
+        shown(tester).first,
+        'Sync problem: $sentence Your data is safe on this device.',
+      );
+    }
   });
 
   testWidgets(
@@ -521,6 +764,27 @@ void main() {
       expect(find.textContaining('Strict mode'), findsOneWidget);
       expect(cloud.conflicts, hasLength(1));
       expect(controller.rules.single.dailyMinutes, 15);
+
+      // Without strict mode or a block, but with no earned minutes left, the
+      // unlock pause asks first.
+      controller.strictMode = false;
+      controller.session = null;
+      await store.saveSetting('cloud_owner', client.auth.currentUser!.id);
+      await controller.setUnlockPause(30);
+      expect(controller.blockingNow, isNull);
+      await tester.tap(find.text('Review'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use saved edit'));
+      await tester.pumpAndSettle();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Agreed with a friend',
+      );
+      await tester.pump(const Duration(seconds: 30));
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pumpAndSettle();
+      expect(cloud.conflicts, isEmpty);
     },
   );
 

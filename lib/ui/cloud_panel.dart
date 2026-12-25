@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart'
-    show OtpType, SignOutScope;
+    show AuthException, OtpType, PostgrestException, SignOutScope;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../app_controller.dart';
@@ -43,6 +43,62 @@ String lastSyncLabel(
   return 'Last synced $day at $time';
 }
 
+const _addressTaken =
+    'This address already has an account, so sign in or reset the password.';
+
+/// What went wrong, as one sentence for people. [error] is what was thrown
+/// or, as [CloudSync.lastError] keeps it, its text.
+String cloudProblem(Object error) {
+  final text = '$error';
+  if (error is StrictModeLocked || error is UnlockPauseNeeded) return text;
+  final own = RegExp(
+    r'^(?:Bad state|Invalid argument\(s\)): ([A-Z].*\.)$',
+  ).firstMatch(text);
+  if (own != null) return own[1]!;
+
+  String? field(String name) =>
+      RegExp(', $name: ([\\w-]+)').firstMatch(text)?[1];
+  final (code, status, message) = switch (error) {
+    AuthException() => (error.code, error.statusCode, error.message),
+    PostgrestException() => (error.code, null, ''),
+    _ => (field('code'), field('statusCode'), ''),
+  };
+  if (code == 'invalid_credentials' || message == 'Invalid login credentials') {
+    return 'Wrong email or password.';
+  }
+  if (code == 'email_not_confirmed' || message == 'Email not confirmed') {
+    return 'This email is not confirmed yet, so open the link we sent you first.';
+  }
+  if (code == 'user_already_exists' || code == 'email_exists') {
+    return _addressTaken;
+  }
+  if (status == '429' || code == '429' || (code?.startsWith('over_') ?? false)) {
+    return 'Too many tries, so wait a few minutes and try again.';
+  }
+  if (code == 'weak_password' ||
+      (code == 'validation_failed' && message.startsWith('Password'))) {
+    return 'The server did not accept this password, so choose a different one.';
+  }
+  // Without a status, no answer came from the server at all.
+  final unanswered =
+      text.startsWith('AuthRetryableFetchException') &&
+      (status == null || status == 'null');
+  if (unanswered ||
+      RegExp(
+        r'^(Client|\w*Socket|Timeout|Handshake|Tls|Http)\w*( with \w+)?\b',
+      ).hasMatch(text) ||
+      const {'408', '504', 'request_timeout'}.contains(code) ||
+      const {'408', '504'}.contains(status)) {
+    return 'Could not reach the server, so check your connection and try again.';
+  }
+  final short = [code, status]
+      .where((c) => c != null && RegExp(r'^(?!null$)[\w-]{1,40}$').hasMatch(c))
+      .firstOrNull;
+  return short == null
+      ? 'Something went wrong, so try again later.'
+      : 'Something went wrong, so try again later (code $short).';
+}
+
 class CloudPanel extends StatefulWidget {
   const CloudPanel({
     super.key,
@@ -81,7 +137,7 @@ class _CloudPanelState extends State<CloudPanel> {
     try {
       await work();
     } catch (error) {
-      if (mounted) setState(() => _message = error.toString());
+      if (mounted) setState(() => _message = cloudProblem(error));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
@@ -100,11 +156,15 @@ class _CloudPanelState extends State<CloudPanel> {
       if (_password.text.length < 8) {
         throw ArgumentError('Use at least 8 characters.');
       }
-      await auth.signUp(
+      final created = await auth.signUp(
         email: email,
         password: _password.text,
         emailRedirectTo: AppLinks.confirmation.toString(),
       );
+      // Supabase answers this, and sends no email, when the address is taken.
+      if (created.user?.identities?.isEmpty ?? false) {
+        throw StateError(_addressTaken);
+      }
       if (mounted) {
         setState(
           () => _message =
@@ -224,21 +284,21 @@ class _CloudPanelState extends State<CloudPanel> {
               widget.controller.requireEarnedUnlocked('apply an offline edit'),
         );
       }
-      if (widget.controller.needsUnlockPause) {
+      if (widget.controller.needsEarnedUnlockPause) {
         final reason = await showDialog<String>(
           context: context,
           barrierDismissible: false,
           builder: (_) => UnlockPauseDialog(
             what: 'apply an offline edit',
             seconds: widget.controller.unlockPause,
-            because: widget.controller.blockingNow ?? 'right now',
+            because: widget.controller.unlockPauseBecause,
           ),
         );
         if (reason == null || !mounted) return;
         await _run(
           () => widget.controller.recordUnlock('apply an offline edit', reason),
         );
-        if (!mounted || widget.controller.needsUnlockPause) return;
+        if (!mounted || widget.controller.needsEarnedUnlockPause) return;
       }
     }
     await _run(() async {
@@ -269,7 +329,7 @@ class _CloudPanelState extends State<CloudPanel> {
         builder: (_) => UnlockPauseDialog(
           what: 'delete your account',
           seconds: widget.controller.unlockPause,
-          because: widget.controller.blockingNow ?? 'right now',
+          because: widget.controller.unlockPauseBecause,
         ),
       );
       if (reason == null || !mounted) return;
@@ -469,7 +529,7 @@ class _CloudPanelState extends State<CloudPanel> {
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: SelectableText(
-              'Sync problem: ${cloud!.lastError}. Your data is safe on this device.',
+              'Sync problem: ${cloudProblem(cloud!.lastError!)} Your data is safe on this device.',
             ),
           ),
         if (_busy || (cloud?.syncing ?? false))

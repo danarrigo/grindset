@@ -244,7 +244,7 @@ class _HomeState extends State<_Home> {
       builder: (_) => UnlockPauseDialog(
         what: what,
         seconds: c.unlockPause,
-        because: c.blockingNow ?? 'right now',
+        because: c.unlockPauseBecause,
         action: action,
       ),
     );
@@ -1096,6 +1096,9 @@ class _HomeState extends State<_Home> {
     String clock(int minute) =>
         TimeOfDay(hour: minute ~/ 60, minute: minute % 60).format(context);
     final focusBlocks = c.rules.where((r) => r.focusBlock).length;
+    final lockedRules = c.rules
+        .where((r) => r.focusBlock && r.sources.any((s) => shutHere(c, [s])))
+        .length;
     final hoursEnd = c.focusHoursEnd;
     final hoursStart = c.focusHoursNextStart;
     // Lock hours lock apps on a schedule; focus is still a timer you start.
@@ -1105,9 +1108,13 @@ class _HomeState extends State<_Home> {
             title: 'Lock hours until ${clock(hoursEnd)}',
             detail: focusBlocks == 0
                 ? 'No rules lock during Lock hours yet'
+                : !c.trackingEnabled
+                ? 'Tracking is off, so nothing is locked'
                 : c.onBreak && !c.strictMode
                 ? 'On a break'
-                : '$focusBlocks ${focusBlocks == 1 ? 'rule is' : 'rules are'} locked now',
+                : lockedRules == 0
+                ? 'Nothing is locked on this device now'
+                : '$lockedRules ${lockedRules == 1 ? 'rule is' : 'rules are'} locked now',
           )
         : hoursStart != null
         ? FocusHoursBanner(
@@ -1134,6 +1141,13 @@ class _HomeState extends State<_Home> {
     }
 
     final shut = shutWhileFocusing(c);
+    final shutNow = [
+      if (hoursEnd != null ||
+          paused ||
+          (running && phase == SessionPhase.focus))
+        for (final item in shut)
+          if (shutHere(c, item.sources)) item,
+    ];
     final sessionsToday = c.history
         .where(
           (s) =>
@@ -1177,7 +1191,7 @@ class _HomeState extends State<_Home> {
           ? FocusProgress(
               part: share(before(c.pausedFocus!.id, null), c.pausedFocus!.left),
               label: 'Focus paused',
-              detail: shut.isEmpty ? '' : 'apps stay shut',
+              detail: shutNow.isEmpty ? '' : 'apps stay shut',
             )
           : running
           ? FocusProgress(
@@ -1210,10 +1224,7 @@ class _HomeState extends State<_Home> {
           : ShutPile(
               controller: c,
               items: shut,
-              locked:
-                  hoursEnd != null ||
-                  paused ||
-                  (running && phase == SessionPhase.focus),
+              shut: shutNow,
             ),
       today: focused == Duration.zero
           ? 'No focus yet'
