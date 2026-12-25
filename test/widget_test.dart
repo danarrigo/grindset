@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
@@ -12,6 +13,7 @@ import 'package:grindset/app.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
+import 'package:grindset/core/service_catalog.dart';
 import 'package:grindset/data/cloud_sync.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/browser_bridge.dart';
@@ -22,6 +24,7 @@ import 'package:grindset/ui/breathing_screen.dart';
 import 'package:grindset/ui/desktop_shell.dart';
 import 'package:grindset/ui/focus_screen.dart';
 import 'package:grindset/ui/onboarding.dart';
+import 'package:grindset/ui/rule_starters.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
@@ -58,6 +61,22 @@ class _AndroidTracker extends NativeTracker {
   bool get isWindows => false;
   @override
   bool get isAndroid => true;
+}
+
+class _SteamTracker extends _WindowsTracker {
+  @override
+  Future<Map<String, ({String label, Uint8List icon})>> windowsAppDetails(
+    List<String> executables,
+  ) async => {
+    for (final name in executables)
+      if (name == 'steamwebhelper.exe')
+        name: (
+          label: 'Steam Client WebHelper',
+          icon: base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==',
+          ),
+        ),
+  };
 }
 
 void main() {
@@ -3354,5 +3373,120 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('Activity shows Steam\'s two processes as one Steam row', (
+    tester,
+  ) async {
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _SteamTracker(),
+      clock: () => DateTime.utc(2026, 11, 10, 10),
+    );
+    addTearDown(() async {
+      controller.dispose();
+      await store.close();
+    });
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    Future<void> used(String source, int hour) => store.putUsage(
+      UsageInterval(
+        id: '$source$hour',
+        deviceId: controller.deviceId,
+        source: source,
+        start: DateTime.utc(2026, 11, 10, hour),
+        end: DateTime.utc(2026, 11, 10, hour, 10),
+      ),
+    );
+    viewport(tester, const Size(1280, 900));
+    await used('windows:steamwebhelper.exe', 7);
+    await controller.reloadUsage();
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await navigate(tester, 1);
+    expect(find.text('Steam'), findsOneWidget);
+    expect(find.text('Steam Client WebHelper'), findsNothing);
+
+    await used('windows:steam.exe', 8);
+    await controller.reloadUsage();
+    await tester.pumpAndSettle();
+    expect(find.text('Steam'), findsOneWidget);
+    expect(find.text('20 min'), findsWidgets);
+    await tester.tap(find.text('Weekly insights'));
+    await tester.pumpAndSettle();
+    expect(find.text('Steam'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('limiting Google Meet from Activity leaves Docs open', (
+    tester,
+  ) async {
+    final (controller, store) = await open();
+    for (final (id, host) in [
+      ('meet', 'meet.google.com'),
+      ('scholar', 'scholar.google.com'),
+    ]) {
+      await store.putUsage(
+        UsageInterval(
+          id: id,
+          deviceId: controller.deviceId,
+          source: 'web:$host',
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 8, id == 'meet' ? 20 : 10),
+        ),
+      );
+    }
+    await controller.reloadUsage();
+    viewport(tester, const Size(1280, 900));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await navigate(tester, 1);
+    expect(find.text('scholar.google.com'), findsOneWidget);
+    expect(find.text('Google Search'), findsNothing);
+    await tester.tap(
+      find.descendant(
+        of: find.byTooltip('Limit Google Meet'),
+        matching: find.text('Limit'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save rule'));
+    await tester.tap(find.text('Save rule'));
+    await tester.pumpAndSettle();
+    final sources = controller.rules.single.sources;
+    expect(sources, contains('web:meet.google.com'));
+    expect(
+      sources.any((s) => matchesSource(s, 'web:docs.google.com')),
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a Games rule saved before Steam\'s helper is not offered again', (
+    tester,
+  ) async {
+    final games = categoryPresets.firstWhere((p) => p.name == 'Games');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: RuleStarters(
+              rules: [
+                ActivityRule(
+                  id: 'games',
+                  name: 'My games',
+                  sources: games.sources.difference({
+                    'windows:steamwebhelper.exe',
+                    'windows:xboxpcappce.exe',
+                  }),
+                ),
+              ],
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Games'), findsNothing);
+    expect(find.text('Social media'), findsOneWidget);
   });
 }

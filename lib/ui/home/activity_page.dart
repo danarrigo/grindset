@@ -88,7 +88,7 @@ extension _ActivityPage on _HomeState {
     for (final i in shown) {
       final key = device == null
           ? serviceFor(i.source)?.name ?? i.source
-          : i.source;
+          : primarySource(i.source);
       (groups[key] ??= {}).add(i.source);
     }
     final totals =
@@ -97,7 +97,9 @@ extension _ActivityPage on _HomeState {
               (
                 source: sources.first,
                 sources: sources,
-                name: sources.length > 1 ? key : null,
+                name: sources.length > 1
+                    ? serviceFor(sources.first)?.name ?? key
+                    : null,
                 used: combinedUsage(
                   shown.where((i) => sources.contains(i.source)),
                   from: from,

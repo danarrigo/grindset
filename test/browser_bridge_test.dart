@@ -252,6 +252,100 @@ void main() {
     expect((await request('/v1/rules')).$2['blocked'], hasLength(1));
   });
 
+  group('AI time on an address that only leads to another site', () {
+    Future<void> blockAll(List<String> sources) async {
+      await controller.saveRule(
+        ActivityRule(
+          id: 'all',
+          name: 'All',
+          sources: sources,
+          schedules: [
+            ScheduleWindow(
+              weekdays: [1, 2, 3, 4, 5, 6, 7],
+              startMinute: 0,
+              endMinute: 23 * 60 + 59,
+            ),
+          ],
+        ),
+      );
+      controller.askAi =
+          ({
+            required what,
+            required because,
+            required reason,
+            required localTime,
+            required unlocksToday,
+          }) async => (allow: true, message: 'Okay.', minutes: 5);
+    }
+
+    Future<List<Object?>> blocked() async => [
+      for (final e in (await request('/v1/rules')).$2['blocked'] as List)
+        (e as Map)['domain'],
+    ];
+
+    for (final (short, site) in const [
+      ('youtu.be', 'youtube.com'),
+      ('redd.it', 'reddit.com'),
+      ('twitter.com', 'x.com'),
+      ('threads.net', 'threads.com'),
+      ('gmail.com', 'mail.google.com'),
+    ]) {
+      for (final asked in [short, site]) {
+        test('asked on $asked, opens $short and $site', () async {
+          await pair();
+          await blockAll(['web:$short', 'web:$site', 'web:other.test']);
+          final asking = <String>[];
+          controller.askAi =
+              ({
+                required what,
+                required because,
+                required reason,
+                required localTime,
+                required unlocksToday,
+              }) async {
+                asking.add(what);
+                return (allow: true, message: 'Okay.', minutes: 5);
+              };
+
+          final answer = await request(
+            '/v1/pass',
+            body: {'domain': asked, 'reason': 'Lecture'},
+          );
+          expect(answer.$2['allow'], isTrue);
+          expect(asking, ['open $asked']);
+          expect(await blocked(), ['other.test']);
+          expect((await request('/v1/rules')).$2['passes'], [
+            {
+              'domain': site,
+              'until': now.add(const Duration(minutes: 5)).toIso8601String(),
+            },
+          ]);
+          expect((await store.aiPasses()).map((p) => p.source), ['web:$site']);
+          expect(controller.restrictionForSource('web:www.$short'), isNull);
+
+          now = now.add(const Duration(minutes: 5));
+          expect(
+            await blocked(),
+            unorderedEquals([short, site, 'other.test']),
+          );
+        });
+      }
+    }
+
+    test('a pass for an Android app is stored as asked', () async {
+      await blockAll(['android:com.twitter.android', 'web:x.com']);
+      await controller.requestPass(
+        'android:com.twitter.android',
+        name: 'X',
+        reason: 'Work',
+      );
+      expect((await store.aiPasses()).map((p) => p.source), [
+        'android:com.twitter.android',
+      ]);
+      expect(controller.restrictionForSource('web:x.com'), isNotNull);
+    });
+  });
+
   group('the toolbar popup', () {
     Future<(int, Map<String, dynamic>)> site(String? domain) =>
         request('/v1/site', body: {'domain': domain});

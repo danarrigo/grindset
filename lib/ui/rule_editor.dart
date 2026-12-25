@@ -567,7 +567,7 @@ class _RuleEditorState extends State<RuleEditor> {
     // A whole company reads as one row; partly chosen ones list each app.
     final fullFamilies = [
       for (final family in catalogFamilies)
-        if (family.sources.every(_selected.contains)) family,
+        if (family.sources.every((s) => namesSource(_selected, s))) family,
     ];
     final inFamilies = {for (final f in fullFamilies) ...f.sources};
     final selectedGroups = _group(
@@ -625,6 +625,14 @@ class _RuleEditorState extends State<RuleEditor> {
                     group.value.toSet(),
                     _kinds(group),
                     icon: _icon(group.value, group.key, 32),
+                  ),
+                if (_selected.contains('web:google.com'))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Text(
+                      'Google Search also blocks every other Google site, such as Docs, Gmail and Drive.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 if (!_picking)
                   TextButton.icon(

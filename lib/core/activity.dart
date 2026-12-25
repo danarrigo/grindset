@@ -33,6 +33,41 @@ bool syncableSource(String source) {
   return trimmed.split('.').every(_hostLabel.hasMatch);
 }
 
+const _windowsCompanions = {
+  'windows:steam.exe': 'windows:steamwebhelper.exe',
+  'windows:xboxpcapp.exe': 'windows:xboxpcappce.exe',
+};
+
+/// The app a companion process belongs to, otherwise [source] itself.
+String primarySource(String source) {
+  final lower = source.toLowerCase();
+  for (final MapEntry(:key, :value) in _windowsCompanions.entries) {
+    if (value == lower) return key;
+  }
+  return source;
+}
+
+/// Whether [sources] has [source], or the app it is a companion process of.
+bool namesSource(Set<String> sources, String source) =>
+    sources.contains(source) ||
+    sources.any((s) => _windowsCompanions[s.toLowerCase()] == source);
+
+const _redirects = {
+  'youtu.be': 'youtube.com',
+  'redd.it': 'reddit.com',
+  'twitter.com': 'x.com',
+  'threads.net': 'threads.com',
+  'gmail.com': 'mail.google.com',
+};
+
+/// The source a pass asked for [source] opens: the site a redirecting address
+/// leads to, otherwise [source] itself.
+String passTarget(String source) {
+  if (!source.startsWith('web:')) return source;
+  final target = _redirects[websiteHost(source.substring(4))];
+  return target == null ? source : 'web:$target';
+}
+
 /// Answers by rule source, then observed source. Both come from small sets
 /// (rule and catalog sources, apps and sites seen), so this stays small.
 final _matches = <String, Map<String, bool>>{};
@@ -56,7 +91,9 @@ bool matchesSource(String ruleSource, String observedSource) {
 bool _matchesSource(String ruleSource, String observedSource) {
   if (ruleSource.startsWith('windows:') &&
       observedSource.startsWith('windows:')) {
-    return ruleSource.toLowerCase() == observedSource.toLowerCase();
+    final rule = ruleSource.toLowerCase();
+    final observed = observedSource.toLowerCase();
+    return rule == observed || _windowsCompanions[rule] == observed;
   }
   if (!ruleSource.startsWith('web:') || !observedSource.startsWith('web:')) {
     return ruleSource == observedSource;

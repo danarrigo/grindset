@@ -1,9 +1,15 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/rule_presets.dart';
 import 'package:grindset/core/service_catalog.dart';
+import 'package:grindset/data/local_store.dart';
+import 'package:grindset/platform/native_tracker.dart';
+import 'package:timezone/data/latest_all.dart' as tzdata;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(tzdata.initializeTimeZones);
   test('every service has a unique name and valid identifiers', () {
     final names = <String>{};
     final owners = <String, String>{};
@@ -80,5 +86,96 @@ void main() {
     expect(logoHost('android:com.kiloo.subwaysurf'), 'subwaysurfers.com');
     expect(logoHost('windows:dota2.exe'), 'dota2.com');
     expect(logoHost('windows:cs2.exe'), 'counter-strike.net');
+  });
+
+  for (final (name, app, helper) in const [
+    ('Steam', 'windows:steam.exe', 'windows:steamwebhelper.exe'),
+    ('Xbox', 'windows:xboxpcapp.exe', 'windows:xboxpcappce.exe'),
+  ]) {
+    test('$name covers the process that draws its window', () {
+      expect(serviceNamed(name)!.sources, containsAll([app, helper]));
+      expect(sourceName(helper), name);
+      expect(matchesSource(app, helper), isTrue);
+      expect(
+        matchesSource(app.toUpperCase().replaceFirst('WINDOWS', 'windows'), helper),
+        isTrue,
+      );
+      expect(matchesSource(helper, app), isFalse);
+    });
+
+    test('a saved $name rule blocks and counts that process', () async {
+      final now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      final rule = ActivityRule(
+        id: 'saved',
+        name: 'Saved',
+        sources: [app],
+        focusBlock: false,
+        dailyMinutes: 30,
+        earnedBlock: false,
+      );
+      await controller.saveRule(rule);
+      expect(controller.restrictionForSource(helper), isNull);
+      await store.putUsage(
+        UsageInterval(
+          id: 'helper',
+          deviceId: controller.deviceId,
+          source: helper,
+          start: DateTime.utc(2026, 11, 10, 9),
+          end: DateTime.utc(2026, 11, 10, 9, 30),
+        ),
+      );
+      await controller.reloadUsage();
+      expect(controller.ruleUsage(rule), const Duration(minutes: 30));
+      expect(controller.restrictionForSource(helper), 'Daily budget reached');
+      expect(controller.rules.single.sources, {app});
+    });
+  }
+
+  test('Meet, Calendar and Classroom are their own services', () {
+    for (final (name, host, app) in const [
+      ('Google Meet', 'meet.google.com', 'com.google.android.apps.tachyon'),
+      (
+        'Google Calendar',
+        'calendar.google.com',
+        'com.google.android.calendar',
+      ),
+      (
+        'Google Classroom',
+        'classroom.google.com',
+        'com.google.android.apps.classroom',
+      ),
+    ]) {
+      expect(sourceName('web:$host'), name);
+      expect(sourceName('web:www.$host'), name);
+      expect(sourceName('android:$app'), name);
+      expect(serviceNamed(name)!.category, 'Work and school');
+      for (final family in catalogFamilies) {
+        expect(family.members, isNot(contains(name)));
+      }
+    }
+  });
+
+  test('unknown Google subdomains keep their own address', () {
+    for (final host in ['scholar.google.com', 'accounts.google.com']) {
+      expect(sourceName('web:$host'), host);
+      expect(serviceFor('web:$host'), isNull);
+    }
+    expect(sourceName('web:google.com'), 'Google Search');
+    expect(sourceName('web:www.google.com'), 'Google Search');
+    expect(sourceName('web:m.youtube.com'), 'YouTube');
+    expect(sourceName('web:old.reddit.com'), 'Reddit');
+    expect(matchesSource('web:google.com', 'web:scholar.google.com'), isTrue);
+    expect(matchesSource('web:google.com', 'web:meet.google.com'), isTrue);
   });
 }

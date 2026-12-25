@@ -174,6 +174,28 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     {'web:translate.google.com', 'android:com.google.android.apps.translate'},
     aliases: ['translate'],
   ),
+  const CatalogService(
+    'Google Meet',
+    _work,
+    {
+      'web:meet.google.com',
+      'android:com.google.android.apps.tachyon',
+      'android:com.google.android.apps.meetings',
+    },
+    aliases: ['meet'],
+  ),
+  const CatalogService(
+    'Google Calendar',
+    _work,
+    {'web:calendar.google.com', 'android:com.google.android.calendar'},
+    aliases: ['calendar'],
+  ),
+  const CatalogService(
+    'Google Classroom',
+    _work,
+    {'web:classroom.google.com', 'android:com.google.android.apps.classroom'},
+    aliases: ['classroom'],
+  ),
   // Microsoft
   const CatalogService('Bing', _tools, {
     'web:bing.com',
@@ -249,6 +271,7 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     'web:xbox.com',
     'android:com.microsoft.xboxone.smartglass',
     'windows:xboxpcapp.exe',
+    'windows:xboxpcappce.exe',
   }),
   const CatalogService('Skype', _messaging, {
     'web:skype.com',
@@ -503,6 +526,7 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     'web:steamcommunity.com',
     'android:com.valvesoftware.android.steam.community',
     'windows:steam.exe',
+    'windows:steamwebhelper.exe',
   }),
   const CatalogService(
     'Epic Games',
@@ -978,8 +1002,14 @@ CatalogService? _findService(String source) {
     if (service.sources.contains(source)) return service;
   }
   if (!source.startsWith('web:')) return null;
+  // google.com is Google Search, but its other subdomains are other sites.
+  final google = websiteHost(source.substring(4)) == 'google.com';
   for (final service in catalogServices) {
-    if (service.sources.any((s) => matchesSource(s, source))) return service;
+    if (service.sources.any(
+      (s) => (google || s != 'web:google.com') && matchesSource(s, source),
+    )) {
+      return service;
+    }
   }
   return null;
 }
