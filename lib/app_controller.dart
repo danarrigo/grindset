@@ -2544,7 +2544,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> setTimezone(String value) async {
     tz.getLocation(value);
-    requireUnlocked('change the timezone');
+    if (value == timezone) return;
+    requireEarnedUnlocked('change the timezone');
     await store.transaction(() async {
       await store.saveSetting('timezone', value);
       await sharedState.queue('setting', 'timezone', {'timezone': value});
