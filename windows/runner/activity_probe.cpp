@@ -33,6 +33,14 @@ struct PendingActivity {
   DWORD pid = 0;
 };
 
+// What a browser's address bar says about the tab in front.
+struct BarReading {
+  // The site; empty on a new tab, unset when the bar can't tell.
+  std::optional<std::string> host;
+  // Another address is being typed, so the site may not be in front any more.
+  bool typing = false;
+};
+
 struct ActivityProbeState {
   std::mutex mutex;
   std::condition_variable bar_cv;
@@ -50,10 +58,12 @@ struct ActivityProbeState {
   HWND bar_request_window = nullptr;
   uint64_t bar_request_id = 0;
   HWND bar_host_window = nullptr;
-  std::string cached_host;
+  DWORD bar_pid = 0;
+  bool bar_forget = false;
+  BarReading cached_reading;
   HWND cached_window = nullptr;
   std::unordered_map<uint64_t, PendingActivity> pending_activity;
-  std::vector<std::pair<uint64_t, std::string>> ready_hosts;
+  std::vector<std::pair<uint64_t, BarReading>> ready_readings;
 };
 
 namespace {
@@ -134,7 +144,9 @@ struct AddressBar {
   DWORD pid = 0;
   winrt::com_ptr<IUIAutomationElement> bar;
   ULONGLONG searched_at = 0;
-  std::wstring host;
+  // As in BarReading.
+  std::optional<std::wstring> host;
+  bool typing = false;
 };
 
 enum class BrowserEngine { kUnknown, kChromium, kGecko };
@@ -247,10 +259,16 @@ std::wstring HostOf(std::wstring text) {
   return text;
 }
 
-std::wstring BrowserHost(AddressBar& state, HWND window) {
+bool SameSite(const std::wstring& a, const std::wstring& b) {
+  const auto bare = [](const std::wstring& host) { return host.rfind(L"www.", 0) == 0 ? host.substr(4) : host; };
+  return bare(a) == bare(b);
+}
+
+void ReadAddressBar(AddressBar& state, HWND window) {
+  state.typing = false;
   if (!state.automation &&
       FAILED(CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER,
-                              __uuidof(IUIAutomation), state.automation.put_void()))) return L"";
+                              __uuidof(IUIAutomation), state.automation.put_void()))) return;
   DWORD pid = 0;
   if (window) GetWindowThreadProcessId(window, &pid);
   const auto now = GetTickCount64();
@@ -262,28 +280,35 @@ std::wstring BrowserHost(AddressBar& state, HWND window) {
     state.bar = FindAddressBar(state.automation.get(), window, EngineForWindow(window));
   }
   if (!state.bar) {
-    state.host.clear();
-    return L"";
+    state.host.reset();
+    return;
   }
   VARIANT focused{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
     state.bar = nullptr;
-    state.host.clear();
-    return L"";
+    state.host.reset();
+    return;
   }
   const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
   VariantClear(&focused);
-  // While the bar has focus its value is typed text, so keep the site read before.
-  if (has_focus) return state.host;
   VARIANT value{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value))) {
     state.bar = nullptr;
-    state.host.clear();
-    return L"";
+    state.host.reset();
+    return;
   }
-  state.host = value.vt == VT_BSTR && value.bstrVal ? HostOf(value.bstrVal) : L"";
+  const std::wstring text = value.vt == VT_BSTR && value.bstrVal ? value.bstrVal : L"";
   VariantClear(&value);
-  return state.host;
+  const auto shown = HostOf(text);
+  if (!has_focus) {
+    state.host.reset();
+    if (!shown.empty()) state.host = shown;
+  } else if (text.empty()) {
+    state.host = L"";
+  } else {
+    // While the bar has focus its value is typed text, so keep the site read before.
+    state.typing = state.host && !state.host->empty() && !SameSite(shown, *state.host);
+  }
 }
 
 std::optional<DWORD> ProcessIntegrityLevel(HANDLE process) {
@@ -324,6 +349,12 @@ std::string Utf8(const std::wstring& text) {
   return result;
 }
 
+void AddReading(flutter::EncodableMap& payload, const BarReading& reading) {
+  payload[flutter::EncodableValue("host")] =
+      reading.host ? flutter::EncodableValue(*reading.host) : flutter::EncodableValue();
+  payload[flutter::EncodableValue("typing")] = flutter::EncodableValue(reading.typing);
+}
+
 constexpr UINT kForegroundChanged = WM_APP + 173;
 constexpr UINT kCatalogReady = WM_APP + 174;
 constexpr UINT kDetailsReady = WM_APP + 175;
@@ -349,22 +380,26 @@ void RunAddressBarWorker(std::shared_ptr<ActivityProbeState> state) {
         state->bar_request_id = 0;
         state->bar_request_window = nullptr;
         state->bar_busy = true;
+        if (state->bar_forget) address_bar.host.reset();
+        state->bar_forget = false;
       }
-      std::string resolved;
+      BarReading reading;
       try {
         if (SUCCEEDED(com) || com == RPC_E_CHANGED_MODE) {
-          resolved = Utf8(BrowserHost(address_bar, target));
+          ReadAddressBar(address_bar, target);
+          if (address_bar.host) reading.host = Utf8(*address_bar.host);
+          reading.typing = address_bar.typing;
         }
       } catch (...) {
-        resolved.clear();
+        reading = {};
       }
       {
         const std::lock_guard<std::mutex> guard(state->mutex);
         state->bar_busy = false;
         if (!state->alive) break;
         state->cached_window = target;
-        state->cached_host = resolved;
-        state->ready_hosts.emplace_back(request_id, std::move(resolved));
+        state->cached_reading = reading;
+        state->ready_readings.emplace_back(request_id, std::move(reading));
         PostMessageW(host, kActivityReady, 0, 0);
       }
     }
@@ -566,10 +601,18 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
         {flutter::EncodableValue("idleKnown"), flutter::EncodableValue(idle_known)},
         {flutter::EncodableValue("mediaAvailable"), flutter::EncodableValue(available)},
         {flutter::EncodableValue("mediaPlaying"), flutter::EncodableValue(playing)},
-        {flutter::EncodableValue("host"), flutter::EncodableValue(std::string())},
     };
+    if (!read_host && pid != 0) {
+      const std::lock_guard<std::mutex> guard(state->mutex);
+      // The extension reports from this browser, so the site read from its
+      // address bar before is out of date.
+      if (pid == state->bar_pid) {
+        state->bar_forget = true;
+        state->cached_window = nullptr;
+      }
+    }
     if (read_host && pid != 0 && pid == foreground) {
-      std::string fallback_host;
+      BarReading fallback;
       bool dispatch = false;
       {
         const std::lock_guard<std::mutex> guard(state->mutex);
@@ -578,12 +621,13 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
           std::thread(RunAddressBarWorker, state).detach();
         }
         if (state->bar_busy || state->bar_request_id != 0) {
-          if (state->cached_window == foreground_window) fallback_host = state->cached_host;
+          if (state->cached_window == foreground_window) fallback = state->cached_reading;
         } else {
           const uint64_t request_id = state->next_id++;
           state->bar_request_id = request_id;
           state->bar_request_window = foreground_window;
           state->bar_host_window = window_;
+          state->bar_pid = pid;
           state->pending_activity.emplace(
               request_id, PendingActivity{std::move(result), std::move(payload), foreground_window, pid});
           dispatch = true;
@@ -593,7 +637,7 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
         state->bar_cv.notify_one();
         return;
       }
-      payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::move(fallback_host));
+      AddReading(payload, fallback);
     }
     result->Success(flutter::EncodableValue(std::move(payload)));
   });
@@ -665,14 +709,14 @@ std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam,
     std::vector<PendingActivity> ready;
     {
       const std::lock_guard<std::mutex> guard(state_->mutex);
-      for (auto& [id, host] : state_->ready_hosts) {
+      for (const auto& [id, reading] : state_->ready_readings) {
         if (const auto it = state_->pending_activity.find(id); it != state_->pending_activity.end()) {
-          it->second.payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::move(host));
+          AddReading(it->second.payload, reading);
           ready.push_back(std::move(it->second));
           state_->pending_activity.erase(it);
         }
       }
-      state_->ready_hosts.clear();
+      state_->ready_readings.clear();
     }
     DWORD current_pid = 0;
     const HWND current_window = GetForegroundWindow();
@@ -680,7 +724,7 @@ std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam,
     for (auto& item : ready) {
       if (current_window != item.target_window || current_pid != item.pid) {
         item.payload[flutter::EncodableValue("current")] = flutter::EncodableValue(false);
-        item.payload[flutter::EncodableValue("host")] = flutter::EncodableValue(std::string());
+        AddReading(item.payload, {});
       }
       item.result->Success(flutter::EncodableValue(std::move(item.payload)));
     }
@@ -690,7 +734,6 @@ std::optional<LRESULT> ActivityProbe::HandleMessage(UINT message, WPARAM wparam,
     {
       const std::lock_guard<std::mutex> guard(state_->mutex);
       state_->cached_window = nullptr;
-      state_->cached_host.clear();
     }
     if (foreground_hook_) channel_->InvokeMethod("foregroundChanged", nullptr);
     return 0;
@@ -707,7 +750,7 @@ ActivityProbe::~ActivityProbe() {
     state_->pending_details.clear();
     state_->details.clear();
     state_->pending_activity.clear();
-    state_->ready_hosts.clear();
+    state_->ready_readings.clear();
   }
   state_->bar_cv.notify_all();
   SetForegroundWatch(false);

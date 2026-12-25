@@ -292,6 +292,26 @@ void main() {
   );
 
   test(
+    'a site, typing, a new tab and an unreadable address bar are told apart',
+    () async {
+      Future<(String?, bool, bool)> read(Object? host, bool typing) async {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              NativeTracker.windowsChannel,
+              (_) async => {'current': true, 'host': host, 'typing': typing},
+            );
+        final status = await _Windows().windowsActivity(42, browser: true);
+        return (status.host, status.newTab, status.typing);
+      }
+
+      expect(await read('www.video.test', false), ('video.test', false, false));
+      expect(await read('video.test', true), ('video.test', false, true));
+      expect(await read('', false), (null, true, false));
+      expect(await read(null, false), (null, false, false));
+    },
+  );
+
+  test(
     'disabling tracking while windowsActivity is awaiting does not block or record',
     () async {
       final gate = Completer<void>();

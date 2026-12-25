@@ -1334,6 +1334,48 @@ void main() {
     },
   );
 
+  test(
+    'in strict mode, a new tab does not block a browser whose sites it can read',
+    () async {
+      Object? bar = 'docs.test';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            NativeTracker.windowsChannel,
+            (_) async => {
+              'current': true,
+              'idleMs': 0,
+              'idleKnown': true,
+              'mediaAvailable': true,
+              'mediaPlaying': false,
+              'host': bar,
+            },
+          );
+      await controller.saveRule(
+        ActivityRule(id: 'video', name: 'Video', sources: ['web:video.test']),
+      );
+      await controller.setStrictMode(true);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.refresh();
+      now = now.add(const Duration(seconds: 11));
+      await controller.refresh();
+      expect(controller.restrictionForSource(source), isNull);
+      // The address bar is empty: a new tab.
+      bar = '';
+      await controller.refresh();
+      expect(controller.restrictionForSource(source), isNull);
+      // It can't be read at all.
+      bar = null;
+      await controller.refresh();
+      expect(
+        controller.restrictionForSource(source),
+        contains('turn on the Grindset extension'),
+      );
+    },
+  );
+
   test('an unfocused heartbeat from a different extension origin does not erase another browser observation', () async {
     source = 'windows:firefox.exe';
     const firefoxOrigin =
