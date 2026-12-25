@@ -92,6 +92,33 @@ class SharedState {
     return row?.read<int>('revision') ?? 0;
   }
 
+  /// The revision an edit of [opened], a rule as this device showed it, is
+  /// based on. [openedRevision] can be behind: a sync confirms a rule before
+  /// the app reloads its revision. When neither what is confirmed nor what
+  /// waits here is what was opened, another device changed it, and the old
+  /// revision keeps the edit as a conflict.
+  Future<int> editRevision(ActivityRule opened, int openedRevision) async {
+    for (final (table, column) in const [
+      ('sync_entities', 'revision'),
+      ('sync_outbox', 'base_revision'),
+    ]) {
+      final row = await store
+          .customSelect(
+            "SELECT $column AS revision,value FROM $table WHERE kind='rule' AND id=?",
+            variables: [Variable(opened.id)],
+          )
+          .getSingleOrNull();
+      if (row != null &&
+          _sameJson(
+            _decode(row.readNullable<String>('value')),
+            sharedRule(opened),
+          )) {
+        return row.read<int>('revision');
+      }
+    }
+    return openedRevision;
+  }
+
   Future<void> queue(
     String kind,
     String id,

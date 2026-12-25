@@ -2376,7 +2376,13 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> saveRule(ActivityRule rule, {int? baseRevision}) async {
+  /// Saves [rule]. An edit passes the rule as it was [opened], and its
+  /// [baseRevision] then.
+  Future<void> saveRule(
+    ActivityRule rule, {
+    int? baseRevision,
+    ActivityRule? opened,
+  }) async {
     final old = rules.where((r) => r.id == rule.id).firstOrNull;
     if (old != null && !isStricter(old, rule)) {
       old.gatesEarnedTime
@@ -2399,7 +2405,9 @@ class AppController extends ChangeNotifier {
           'rule',
           saved.id,
           SharedState.sharedRule(saved),
-          baseRevision: baseRevision,
+          baseRevision: opened == null || baseRevision == null
+              ? baseRevision
+              : await sharedState.editRevision(opened, baseRevision),
         );
       }
     });
@@ -3060,6 +3068,7 @@ class AppController extends ChangeNotifier {
             ? siteLimitRule(_uuid.v4(), host, minutes)
             : _withLimitToday(old, minutes),
         baseRevision: old == null ? 0 : ruleRevision(old.id),
+        opened: old,
       );
     } on StrictModeLocked catch (error) {
       throw SiteLimitRefused(error.message);

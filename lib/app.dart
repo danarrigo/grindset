@@ -600,7 +600,7 @@ class _HomeState extends State<_Home> {
     );
     if (result != null && mounted) {
       await _run(() async {
-        await c.saveRule(result, baseRevision: baseRevision);
+        await c.saveRule(result, baseRevision: baseRevision, opened: rule);
         if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
       });
     }
