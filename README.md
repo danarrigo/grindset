@@ -10,7 +10,7 @@ Grindset is personal-use software. It is not a tamper-proof lock, and no physica
 
 ## Get started
 
-1. Install the Windows x64 installer. Android is coming soon. Until then, each release also has a release-signed Android ARM64 APK as an early test build. To update, install over the existing app. Uninstalling first deletes local data.
+1. Install the Windows x64 installer. Android is coming soon. Until then, each release also has a release-signed Android ARM64 APK as an early test build. To update, install over the existing app. On Android, uninstalling first deletes local data.
 2. In **Rules**, pick a suggested app, create an activity, or choose **Social media**. That option gives one combined budget across 21 supported services. Review the rule and save it. Grindset turns nothing on by itself.
 3. Turn on tracking in **Settings** and follow the **Setup** checklist there. App blocking on Android also needs the optional Display over other apps permission. Website blocking needs the paired browser extension on Windows.
 4. Start a focus timer or set up **Lock hours**. Restrictions work only while Grindset and tracking are running.

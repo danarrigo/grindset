@@ -7,7 +7,7 @@ export default function Privacy() {
   return (
     <DocPage title="Privacy policy">
       <>
-    <p>Last updated 22 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
+    <p>Last updated 25 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
 
     <h2>The short version</h2>
     <ul>
@@ -46,7 +46,7 @@ export default function Privacy() {
     <h2>Deleting your data</h2>
     <ul>
       <li><strong>Account</strong>: Settings &gt; Account &amp; cloud &gt; Delete account, or <a href="/delete-account/">delete it on the web</a>. Your account and all synced data are deleted immediately.</li>
-      <li><strong>This device</strong>: Settings &gt; Reset this device, or uninstall the app.</li>
+      <li><strong>This device</strong>: Settings &gt; Reset this device. On Android, uninstalling the app deletes it too. On Windows, uninstalling keeps your data on the PC, so reset first.</li>
       <li><strong>Export</strong>: Settings &gt; Export data saves a copy for you first, if you want one.</li>
     </ul>
 

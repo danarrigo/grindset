@@ -33,6 +33,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   /// Whether the window can be seen: not hidden in the tray or minimized.
   final visible = ValueNotifier(true);
+  bool _hidden = false;
 
   Future<void> initialize({bool background = false}) async {
     await windowManager.ensureInitialized();
@@ -65,6 +66,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
     } else {
       await show();
     }
+    _hidden = background;
     visible.value = !background;
   }
 
@@ -94,7 +96,6 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   Future<void> show() async {
     await windowManager.show();
-    await windowManager.restore();
     await windowManager.focus();
   }
 
@@ -117,7 +118,9 @@ class DesktopLifecycle with WindowListener, TrayListener {
               'source': app.source,
             })
             .timeout(const Duration(seconds: 5));
-        _restrictionVisible = shown = status == 'shown';
+        shown = status == 'shown';
+        // A stale answer leaves a cover that is already up where it is.
+        if (status != 'stale') _restrictionVisible = shown;
         if (shown) visible.value = true;
       });
     } finally {
@@ -199,10 +202,18 @@ class DesktopLifecycle with WindowListener, TrayListener {
   @override
   void onWindowEvent(String eventName) {
     switch (eventName) {
-      case 'show' || 'restore':
+      case 'show':
+        _hidden = false;
         visible.value = true;
-      case 'hide' || 'minimize':
+      case 'hide':
+        _hidden = true;
         visible.value = false;
+      case 'minimize':
+        visible.value = false;
+      // A maximized window comes back from the taskbar as maximized, never
+      // as restored.
+      case 'restore' || 'maximize' || 'unmaximize':
+        if (!_hidden) visible.value = true;
     }
   }
 

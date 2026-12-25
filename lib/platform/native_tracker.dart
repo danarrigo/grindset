@@ -46,6 +46,8 @@ class WindowsActivityStatus {
     required this.mediaAvailable,
     required this.mediaPlaying,
     this.host,
+    this.newTab = false,
+    this.typing = false,
   });
   factory WindowsActivityStatus.fromMap(Map<String, dynamic> value) =>
       WindowsActivityStatus(
@@ -55,6 +57,8 @@ class WindowsActivityStatus {
         mediaAvailable: value['mediaAvailable'] == true,
         mediaPlaying: value['mediaPlaying'] == true,
         host: websiteHost(value['host'] as String? ?? ''),
+        newTab: value['host'] == '',
+        typing: value['typing'] == true,
       );
   final bool current;
   final Duration idle;
@@ -64,6 +68,13 @@ class WindowsActivityStatus {
 
   /// The site in the browser's address bar, when asked for and readable.
   final String? host;
+
+  /// Whether the address bar could be read, but no site is open yet.
+  final bool newTab;
+
+  /// Whether another address is being typed, so [host] is the site that was
+  /// there before.
+  final bool typing;
 }
 
 class ForegroundApp {

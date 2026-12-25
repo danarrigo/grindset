@@ -24,6 +24,9 @@ class _ForegroundFixture extends NativeTracker {
 
   /// The site in the browser's address bar.
   String? host;
+
+  /// Whether another address is being typed over [host].
+  var typing = false;
   final askedForHost = <bool>[];
   var closedTabs = 0;
   @override
@@ -40,6 +43,7 @@ class _ForegroundFixture extends NativeTracker {
       mediaAvailable: true,
       mediaPlaying: false,
       host: browser ? host : null,
+      typing: browser && typing,
     );
   }
 
@@ -156,6 +160,56 @@ void main() {
         expect(controller.blockedSource, isNull);
       },
     );
+
+    Future<Duration> videoTime() async {
+      await controller.reloadUsage();
+      return controller.usage
+          .where((u) => u.source == 'web:youtube.com')
+          .fold<Duration>(
+            Duration.zero,
+            (sum, u) => sum + u.end.difference(u.start),
+          );
+    }
+
+    Future<void> stay(Duration time) async {
+      for (var i = 0; i < time.inSeconds; i++) {
+        now = now.add(const Duration(seconds: 1));
+        await controller.refresh();
+      }
+    }
+
+    test(
+      'a tab where another address is typed is not closed as the blocked site',
+      () async {
+        await controller.startSession(
+          const Duration(minutes: 25),
+          SessionPhase.focus,
+        );
+        await controller.refresh();
+        expect(tracker.closedTabs, 1);
+        // A new tab: the address bar was last read on the closed site.
+        tracker.typing = true;
+        await stay(const Duration(seconds: 20));
+        expect(tracker.closedTabs, 1);
+        expect(controller.blockedSource, isNull);
+        expect(await videoTime(), Duration.zero);
+        // The address leads to the blocked site after all.
+        tracker.typing = false;
+        await controller.refresh();
+        expect(tracker.closedTabs, 2);
+      },
+    );
+
+    test('an open site still counts while the next address is typed', () async {
+      await stay(const Duration(seconds: 5));
+      tracker.typing = true;
+      await stay(const Duration(seconds: 5));
+      expect(
+        await videoTime(),
+        greaterThanOrEqualTo(const Duration(seconds: 9)),
+      );
+      expect(tracker.closedTabs, 0);
+    });
 
     test('time on a site counts toward its daily limit', () async {
       await controller.saveRule(

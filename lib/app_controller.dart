@@ -178,13 +178,19 @@ class AppController extends ChangeNotifier {
   }
 
   /// The site in the front browser's address bar, read only when its
-  /// extension is not reporting (Windows).
-  ({String source, String host})? _addressBar;
+  /// extension is not reporting (Windows). A new tab has no host.
+  ({String source, String? host})? _addressBar;
   ({String host, DateTime at})? _closedSite;
 
+  String? _addressBarSite(String source) {
+    final bar = _addressBar;
+    return bar?.source == source && bar?.host != null
+        ? 'web:${bar!.host}'
+        : null;
+  }
+
   /// Closes a blocked site's tab in the front browser. Returns whether it did.
-  Future<bool> _closeBlockedSite(ForegroundApp browser) async {
-    final host = _addressBar!.host;
+  Future<bool> _closeBlockedSite(ForegroundApp browser, String host) async {
     final reason = restrictionForSource('web:$host');
     if (reason == null) return false;
     // The tab takes a moment to close; do not close a second one meanwhile.
@@ -2736,14 +2742,26 @@ class AppController extends ChangeNotifier {
             );
             if (!trackingEnabled || _disposed || _resetting) return;
             inFront = activity.current;
-            _addressBar = browser && activity.current && activity.host != null
-                ? (source: current.source, host: activity.host!)
+            var host = activity.host;
+            // While another address is typed, a blocked site is not in front any
+            // more: closing it would close the new tab.
+            final leaving =
+                activity.typing &&
+                host != null &&
+                restrictionForSource('web:$host') != null;
+            if (leaving) host = null;
+            _addressBar =
+                browser &&
+                    activity.current &&
+                    (host != null || leaving || activity.newTab)
+                ? (source: current.source, host: host)
                 : null;
             if (!activity.current) {
               current = null;
-            } else if (_addressBar != null &&
+            } else if (browser &&
+                host != null &&
                 restrictWindowsApp != null &&
-                await _closeBlockedSite(current)) {
+                await _closeBlockedSite(current, host)) {
               if (!trackingEnabled || _disposed || _resetting) return;
               current = null;
             } else if (current.source != 'windows:grindset.exe' &&
@@ -2786,9 +2804,7 @@ class AppController extends ChangeNotifier {
           if (front != null && inFront && !idle) {
             final site =
                 browserBridge?.observationFor(front.source)?.source ??
-                (_addressBar?.source == front.source
-                    ? 'web:${_addressBar!.host}'
-                    : null);
+                _addressBarSite(front.source);
             await _observeStudy([?site, front.source]);
             _checkBlockWarnings([?site, front.source]);
           } else {
@@ -2904,13 +2920,13 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _recordBrowser(ForegroundApp? app, DateTime observed) async {
-    final bar = _addressBar;
+    final site = app == null ? null : _addressBarSite(app.source);
     final snapshot = app == null
         ? null
         : browserBridge?.observationFor(app.source) ??
-              (bar?.source == app.source
+              (site != null
                   ? BrowserObservation(
-                      source: 'web:${bar!.host}',
+                      source: site,
                       observedAt: observed,
                       mediaPlaying: false,
                     )

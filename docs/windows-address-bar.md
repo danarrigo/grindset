@@ -5,7 +5,13 @@ When the Grindset extension is not reporting from the browser in front, Windows 
 - Chromium browsers such as Chrome, Edge, Brave and Opera: the element with class `OmniboxViewViews`.
 - Browsers based on Firefox, such as Firefox and Zen: the element with id `urlbar-input`.
 
-Native code returns only the host and drops paths and queries. While the address bar has keyboard focus, someone is typing, so Grindset keeps the last site.
+Native code returns only the host and drops paths and queries. While the address bar has keyboard focus, someone may be typing, so Grindset keeps the last site and never returns the text:
+
+- When the bar is empty, it is a new tab with no site open. Nothing is counted or closed.
+- When another address is being typed over a blocked site, its tab is not closed and it does not count until the keyboard focus leaves the bar.
+- While the extension reports, Grindset forgets the last site.
+
+So a blocked site stays open for someone who clears its address and leaves the cursor there.
 
 The site counts as web usage, like a report from the extension. When the site is blocked, Grindset closes that tab with Ctrl+W, sent only while the browser is still in front, and shows a notification. In strict mode, Grindset no longer blocks a whole browser when it can read the site.
 

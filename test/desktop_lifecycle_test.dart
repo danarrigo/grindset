@@ -226,6 +226,79 @@ void main() {
     },
   );
 
+  test('a cover left up by a stale answer is still taken down', () async {
+    final calls = <String>[];
+    var answer = 'shown';
+    messenger.setMockMethodCallHandler(NativeTracker.windowsChannel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      return call.method == 'presentRestriction' ? answer : null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        NativeTracker.windowsChannel,
+        null,
+      ),
+    );
+    final lifecycle = DesktopLifecycle(quit: () async {}, manageStartup: false);
+    expect(await lifecycle.showRestriction(app), isTrue);
+    answer = 'stale';
+    expect(
+      await lifecycle.showRestriction(
+        const ForegroundApp('windows:game.exe', 'Game', processId: 43),
+      ),
+      isFalse,
+    );
+    await lifecycle.dismissRestriction();
+    await lifecycle.dismissRestriction();
+    expect(calls, [
+      'presentRestriction',
+      'presentRestriction',
+      'dismissRestriction',
+    ]);
+  });
+
+  // Windows reports a maximized window that comes back from the taskbar as
+  // maximized, never as restored.
+  test('the page updates again when a minimized window comes back', () {
+    final lifecycle = DesktopLifecycle(quit: () async {}, manageStartup: false);
+    for (final back in ['restore', 'maximize', 'unmaximize']) {
+      lifecycle.onWindowEvent('minimize');
+      expect(lifecycle.visible.value, isFalse);
+      lifecycle.onWindowEvent(back);
+      expect(lifecycle.visible.value, isTrue, reason: back);
+    }
+  });
+
+  test('resizing a window hidden in the tray does not make it visible', () {
+    final lifecycle = DesktopLifecycle(quit: () async {}, manageStartup: false);
+    lifecycle.onWindowEvent('hide');
+    lifecycle.onWindowEvent('maximize');
+    expect(lifecycle.visible.value, isFalse);
+    lifecycle.onWindowEvent('show');
+    expect(lifecycle.visible.value, isTrue);
+  });
+
+  for (final minimized in [true, false]) {
+    test(
+      'opening Grindset ${minimized ? 'restores a minimized window' : 'keeps a maximized window maximized'}',
+      () async {
+        final calls = <String>[];
+        messenger.setMockMethodCallHandler(windowChannel, (call) async {
+          calls.add(call.method);
+          return call.method == 'isMinimized' ? minimized : null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(windowChannel, null),
+        );
+        await DesktopLifecycle(quit: () async {}, manageStartup: false).show();
+        expect(calls, containsAllInOrder(['show', 'focus']));
+        expect(calls.contains('restore'), minimized);
+      },
+    );
+  }
+
   // Source: "there should be like something showing how much earned minutes
   // already"; the captain chose the Windows tray icon's hover among its places.
   test(
@@ -397,7 +470,7 @@ void main() {
         if (background) {
           expect(calls, isNot(contains('show')));
         } else {
-          expect(calls, containsAllInOrder(['show', 'restore', 'focus']));
+          expect(calls, containsAllInOrder(['show', 'focus']));
         }
       },
     );
