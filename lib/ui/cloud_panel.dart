@@ -43,6 +43,17 @@ String lastSyncLabel(
   return 'Last synced $day at $time';
 }
 
+/// How far ahead this device's clock is, as "This device's clock is about
+/// 1 hour fast".
+String clockAheadLabel(Duration ahead) {
+  final (count, unit) = switch (ahead.inSeconds / 60) {
+    final minutes when minutes < 55 => (minutes.round(), 'minute'),
+    final minutes when minutes < 47.5 * 60 => ((minutes / 60).round(), 'hour'),
+    final minutes => ((minutes / 1440).round(), 'day'),
+  };
+  return 'This device\'s clock is about $count $unit${count == 1 ? '' : 's'} fast';
+}
+
 class CloudPanel extends StatefulWidget {
   const CloudPanel({
     super.key,
@@ -437,6 +448,12 @@ class _CloudPanelState extends State<CloudPanel> {
             ),
         ],
         if (user != null && cloud != null) ...[
+          if (cloud.clockAhead case final ahead?) ...[
+            const SizedBox(height: 16),
+            Text(
+              '${clockAheadLabel(ahead)}. Turn on automatic time in ${widget.controller.tracker.isWindows ? 'Windows settings' : 'your phone\'s settings'} so new focus sessions can sync.',
+            ),
+          ],
           if (cloud.notice?.isNotEmpty ?? false) ...[
             const SizedBox(height: 16),
             Text(cloud.notice!),

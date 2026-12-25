@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,26 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 
 const _owner = '11111111-1111-4111-8111-111111111111';
 const _other = '22222222-2222-4222-8222-222222222222';
+
+class _Windows extends NativeTracker {
+  @override
+  bool get isWindows => true;
+  @override
+  Future<bool> setWindowsStudyHotkey(bool enabled) async => false;
+  @override
+  Future<Map<String, ({String label, Uint8List icon})>> windowsAppDetails(
+    List<String> executables,
+  ) async => const {};
+  @override
+  Future<bool> setWindowsForegroundWatch(bool enabled) async => true;
+}
+
+class _Android extends NativeTracker {
+  @override
+  bool get isWindows => false;
+  @override
+  bool get isAndroid => true;
+}
 
 class _CloudServer {
   late final HttpServer server;
@@ -43,6 +64,9 @@ class _CloudServer {
   // The server's own clock, which stamps devices and changed usage.
   DateTime Function() clock = DateTime.now;
   bool sendServerTime = true;
+  // Time that passes while the device registration is on its way, each way.
+  void Function()? deviceDelay;
+  final requests = <String>[];
   bool failPassDownloads = false;
   int? failUsageRequest;
   void Function()? afterUsagePage;
@@ -67,6 +91,11 @@ class _CloudServer {
   Completer<void>? uploadArrived;
   Completer<void>? earnedGate;
   Completer<void>? earnedArrived;
+
+  /// The server refuses a start more than 5 minutes after its own time.
+  bool _tooFarAhead(Object? startedAt) => DateTime.parse(
+    startedAt as String,
+  ).isAfter(clock().add(const Duration(minutes: 5)));
 
   String _stamp([DateTime? at]) =>
       (at ?? clock()).toUtc().toIso8601String().replaceFirst('Z', '+00:00');
@@ -149,6 +178,17 @@ class _CloudServer {
       final body = await utf8.decoder.bind(request).join();
       final path = request.uri.path;
       Object response = <Object>[];
+      requests.add(
+        [
+          request.method,
+          path.split('/').last,
+          if (path.endsWith('apply_shared_changes'))
+            [
+              for (final change in (jsonDecode(body) as Map)['p_changes'] as List)
+                (change as Map)['kind'],
+            ].join(','),
+        ].join(' '),
+      );
       if (path == '/auth/v1/token') {
         final user = (jsonDecode(body) as Map)['email'] == 'other@example.test'
             ? _other
@@ -184,7 +224,15 @@ class _CloudServer {
         final changes = payload['p_changes'] as List;
         final results = <Map<String, dynamic>>[];
         var reusedId = false;
-        for (final item in changes) {
+        final refused = changes.any((item) {
+          final change = item as Map;
+          final value = change['value'] as Map?;
+          return {'focus', 'session'}.contains(change['kind']) &&
+              value != null &&
+              !receipts.containsKey(change['mutation_id']) &&
+              _tooFarAhead(value['started_at']);
+        });
+        for (final item in refused ? const [] : changes) {
           final change = Map<String, dynamic>.from(item as Map);
           final nonce = change['mutation_id'] as String;
           final sent = receiptRequests.putIfAbsent(
@@ -258,7 +306,13 @@ class _CloudServer {
           results.add(result);
         }
         response = results;
-        if (reusedId) {
+        if (refused) {
+          request.response.statusCode = 400;
+          response = {
+            'code': 'P0001',
+            'message': 'Invalid session dates or device clock',
+          };
+        } else if (reusedId) {
           request.response.statusCode = 400;
           response = {
             'code': 'P0001',
@@ -297,6 +351,12 @@ class _CloudServer {
         if (failPasses) {
           request.response.statusCode = 503;
           response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        } else if (batch.any((row) => _tooFarAhead(row['started_at']))) {
+          request.response.statusCode = 400;
+          response = {
+            'code': '22007',
+            'message': 'Exempt period start is too far in the future',
+          };
         } else if (batch.any((row) => refusedPasses.contains(row['id']))) {
           // Like require_pass_grant: one refused pass fails the whole insert.
           request.response.statusCode = 403;
@@ -323,7 +383,16 @@ class _CloudServer {
       } else if (path == '/rest/v1/study_periods' && request.method == 'POST') {
         if (!(studyArrived?.isCompleted ?? true)) studyArrived!.complete();
         await studyGate?.future;
-        for (final row in jsonDecode(body) as List) {
+        final batch = jsonDecode(body) as List;
+        final refused = batch.any((row) => _tooFarAhead(row['started_at']));
+        if (refused) {
+          request.response.statusCode = 400;
+          response = {
+            'code': '22007',
+            'message': 'Exempt period start is too far in the future',
+          };
+        }
+        for (final row in refused ? const [] : batch) {
           final incoming = Map<String, dynamic>.from(row as Map);
           final existingIndex = studies.indexWhere(
             (p) => p['id'] == incoming['id'],
@@ -429,6 +498,7 @@ class _CloudServer {
             'message': 'This device was removed from the account',
           };
         } else {
+          deviceDelay?.call();
           response = [
             for (final row in upserted)
               {
@@ -437,6 +507,7 @@ class _CloudServer {
                 if (sendServerTime) 'last_seen_at': _stamp(),
               },
           ];
+          deviceDelay?.call();
         }
       } else if (path == '/rest/v1/rpc/revoke_device') {
         revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
@@ -489,6 +560,7 @@ void main() {
   late SupabaseClient client;
   late LocalStore store;
   late CloudSync sync;
+  late DateTime Function() deviceClock;
   final since = DateTime.utc(2026, 11, 10);
   UsageInterval interval(
     String id, {
@@ -512,7 +584,8 @@ void main() {
       authOptions: const AuthClientOptions(autoRefreshToken: false),
     );
     store = LocalStore.memory();
-    sync = CloudSync(client: client, store: store);
+    deviceClock = DateTime.now;
+    sync = CloudSync(client: client, store: store, clock: () => deviceClock());
     await client.auth.signInWithPassword(
       email: 'owner@example.test',
       password: 'test-password-only',
@@ -1934,6 +2007,7 @@ void main() {
     setUp(() async {
       server.focusRules = true;
       clock = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      deviceClock = () => clock;
       desktop = AppController(
         store: store,
         tracker: NativeTracker(),
@@ -2068,7 +2142,7 @@ void main() {
         await desktop.reloadSharedState();
         expect(desktop.session!.id, rest.id);
         // This device's clock runs ahead: it thinks the break is already over.
-        clock = clock.add(const Duration(minutes: 10));
+        clock = clock.add(const Duration(minutes: 5, seconds: 30));
         expect(desktop.session!.running(clock), isFalse);
         await desktop.startSession(
           const Duration(minutes: 25),
@@ -2198,8 +2272,13 @@ void main() {
       clock = DateTime.now().toUtc().subtract(const Duration(hours: 1));
       ahead = const Duration(seconds: 10);
       server.clock = () => clock.subtract(ahead);
+      deviceClock = () => clock;
       final phoneStore = LocalStore.memory();
-      phoneSync = CloudSync(client: client, store: phoneStore);
+      phoneSync = CloudSync(
+        client: client,
+        store: phoneStore,
+        clock: () => clock,
+      );
       desktop = AppController(
         store: store,
         tracker: NativeTracker(),
@@ -2708,6 +2787,514 @@ void main() {
       expect(sync.conflicts, isEmpty);
       expect(sharedRule()['daily_minutes'], 42);
       expect(controller.rules.single.dailyMinutes, 42);
+    });
+  });
+
+  group("while this device's clock is fast", () {
+    late DateTime time;
+    late Duration ahead;
+    late AppController desktop;
+    DateTime deviceNow() => time.add(ahead);
+    AppController openController([NativeTracker? tracker]) => AppController(
+      store: store,
+      tracker: tracker ?? NativeTracker(),
+      clock: deviceNow,
+    );
+    setUp(() async {
+      time = DateTime.utc(2026, 12, 1, 9);
+      ahead = const Duration(hours: 1);
+      server.focusRules = true;
+      server.clock = () => time;
+      deviceClock = deviceNow;
+      desktop = openController();
+      await desktop.initialize(poll: false);
+      addTearDown(() => desktop.dispose());
+    });
+    void wait(Duration duration) => time = time.add(duration);
+    Future<void> syncDesktop() async {
+      await sync.synchronize(
+        deviceId: desktop.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      await desktop.reloadSharedState();
+    }
+
+    Future<void> startFocus([int minutes = 25]) =>
+        desktop.startSession(Duration(minutes: minutes), SessionPhase.focus);
+    Map<String, dynamic>? sharedFocus() =>
+        server.sharedRows.where((r) => r['kind'] == 'focus').firstOrNull?['value']
+            as Map<String, dynamic>?;
+    Map<String, dynamic>? sharedSession(String id) =>
+        server.sharedRows
+                .where((r) => r['kind'] == 'session' && r['id'] == id)
+                .firstOrNull?['value']
+            as Map<String, dynamic>?;
+    Iterable<Map<String, dynamic>> sent(String kind, String id) =>
+        server.sharedUploads.where(
+          (c) => c['kind'] == kind && (c['value'] as Map?)?['id'] == id,
+        );
+    Future<List<String>> waiting() async => [
+      for (final change in await desktop.sharedState.pending()) change.kind,
+    ];
+    void fromPhone(String kind, String id, Map<String, dynamic> value) {
+      server.sharedRows
+        ..removeWhere((r) => r['kind'] == kind && r['id'] == id)
+        ..add({
+          'kind': kind,
+          'id': id,
+          'revision': ++server.sharedRevision,
+          'value': value,
+        });
+    }
+
+    ActivityRule rule(String id) =>
+        ActivityRule(id: id, name: id, sources: ['web:$id.test']);
+    FocusSession phoneSession(DateTime start, int minutes) => FocusSession(
+      id: 'phone',
+      phase: SessionPhase.focus,
+      start: start,
+      end: start.add(Duration(minutes: minutes)),
+    );
+    // What the shared session is must be what this device shows.
+    Future<void> expectShared(FocusSession next) async {
+      expect(sharedFocus()!['id'], next.id);
+      expect(
+        DateTime.parse(sharedFocus()!['started_at'] as String),
+        next.start,
+      );
+      expect(DateTime.parse(sharedFocus()!['ended_at'] as String), next.end);
+      expect(desktop.session!.id, next.id);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await waiting(), isEmpty);
+    }
+
+    test('a new session waits, everything else syncs, and it goes up once '
+        'when the server accepts it', () async {
+      await syncDesktop();
+      await startFocus(90);
+      final session = desktop.session!;
+      await desktop.saveRule(rule('games'));
+      await store.putUsage(interval('used', device: desktop.deviceId));
+      fromPhone('rule', 'news', SharedState.sharedRule(rule('news')));
+      await syncDesktop();
+
+      expect(sync.lastError, isNull);
+      expect(sync.clockAhead, const Duration(hours: 1));
+      expect(desktop.rules.map((r) => r.id), unorderedEquals(['games', 'news']));
+      expect(
+        server.sharedRows.where((r) => r['kind'] == 'rule').map((r) => r['id']),
+        unorderedEquals(['games', 'news']),
+      );
+      expect(server.uploaded.single['id'], 'used');
+      expect(sharedFocus(), isNull);
+      expect(sharedSession(session.id), isNull);
+      expect(await waiting(), unorderedEquals(['focus', 'session']));
+      expect(desktop.session!.id, session.id);
+
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      await syncDesktop();
+      await expectShared(session);
+      expect(sent('focus', session.id), hasLength(1));
+      expect(sent('session', session.id), hasLength(1));
+      expect(sharedSession(session.id), session.toJson());
+    });
+
+    test('a session still goes up when the clock is corrected meanwhile, and '
+        'new ones go up at once', () async {
+      await startFocus();
+      final session = desktop.session!;
+      await syncDesktop();
+      wait(const Duration(minutes: 10));
+      await desktop.endSession();
+      final ended = desktop.session!;
+      ahead = Duration.zero;
+      wait(const Duration(minutes: 2));
+      await syncDesktop();
+      expect(sync.clockAhead, isNull);
+      expect(sync.lastError, isNull);
+      expect(sharedSession(session.id), isNull);
+
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      expect(sharedFocus()!['id'], next.id);
+      expect(desktop.session!.id, next.id);
+      expect(await waiting(), ['session']);
+
+      wait(const Duration(minutes: 44));
+      await syncDesktop();
+      await syncDesktop();
+      expect(sent('session', session.id), hasLength(1));
+      expect(sharedSession(session.id), ended.toJson());
+      await expectShared(next);
+    });
+
+    test('a session paused and resumed while it waits arrives in order',
+        () async {
+      await startFocus(90);
+      final first = desktop.session!;
+      await syncDesktop();
+      wait(const Duration(minutes: 2));
+      await desktop.pauseSession();
+      await syncDesktop();
+      expect(desktop.pausedFocus, isNotNull);
+      wait(const Duration(minutes: 3));
+      await desktop.resumeSession();
+      final resumed = desktop.session!;
+      await syncDesktop();
+      expect(server.sharedUploads.where((c) => c['kind'] != 'setting'), isEmpty);
+      expect(desktop.session!.id, resumed.id);
+
+      wait(const Duration(minutes: 51));
+      await syncDesktop();
+      expect(sharedSession(first.id), isNotNull);
+      expect(sharedFocus(), isNull);
+      expect(await waiting(), unorderedEquals(['focus', 'session']));
+
+      wait(const Duration(minutes: 5));
+      await syncDesktop();
+      await expectShared(resumed);
+      expect(desktop.pausedFocus, isNull);
+      expect(sent('focus', resumed.id), hasLength(1));
+      expect(sent('session', resumed.id), hasLength(1));
+    });
+
+    // Starts a session the server has, although this clock is fast.
+    Future<FocusSession> startShared(int minutes) async {
+      await startFocus(minutes);
+      await syncDesktop();
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      final session = desktop.session!;
+      await expectShared(session);
+      return session;
+    }
+
+    test('the end of a session goes up while the next one waits, which then '
+        'replaces it', () async {
+      final last = await startShared(120);
+      await desktop.endSession();
+      final ended = desktop.session!;
+      expect(ended.end.isBefore(last.end), isTrue);
+      wait(const Duration(seconds: 5));
+      await startFocus(90);
+      final next = desktop.session!;
+      await syncDesktop();
+      expect(sharedFocus(), ended.toJson());
+      expect(sharedSession(last.id), ended.toJson());
+      expect(desktop.session!.id, next.id);
+      expect(await waiting(), unorderedEquals(['focus', 'session']));
+
+      // The server takes this start now, but not yet over the last session.
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      expect(sharedFocus()!['id'], last.id);
+      expect(desktop.session!.id, next.id);
+      expect(sync.notice ?? '', isEmpty);
+      wait(const Duration(minutes: 4));
+      await syncDesktop();
+      await syncDesktop();
+      await expectShared(next);
+      expect(sent('focus', next.id), hasLength(1));
+      expect(
+        sent('focus', last.id).map((c) => (c['value'] as Map)['ended_at']),
+        [last.toJson()['ended_at'], ended.toJson()['ended_at']],
+      );
+    });
+
+    for (final corrected in [false, true]) {
+      test('a session started offline after ending one replaces it'
+          '${corrected ? ', also once the clock is right' : ''}', () async {
+        await startShared(180);
+        await desktop.endSession();
+        wait(const Duration(seconds: 5));
+        await startFocus(90);
+        final next = desktop.session!;
+        wait(const Duration(minutes: 57));
+        if (corrected) ahead = Duration.zero;
+        await syncDesktop();
+        expect(desktop.session!.id, next.id);
+        expect(sync.notice ?? '', isEmpty);
+        wait(const Duration(minutes: 3));
+        await syncDesktop();
+        await expectShared(next);
+      });
+    }
+
+    test('a shared session paused and resumed keeps running', () async {
+      await startShared(180);
+      await desktop.pauseSession();
+      final paused = desktop.session!;
+      await syncDesktop();
+      expect(sharedFocus()!['paused_left_ms'], isNotNull);
+      wait(const Duration(seconds: 5));
+      await desktop.resumeSession();
+      final resumed = desktop.session!;
+      for (var minute = 0; minute < 61; minute++) {
+        await syncDesktop();
+        expect(desktop.session!.id, resumed.id);
+        expect(desktop.pausedFocus, isNull);
+        wait(const Duration(minutes: 1));
+      }
+      expect(resumed.rootId, paused.rootId);
+      await expectShared(resumed);
+      expect(sent('focus', resumed.id), hasLength(1));
+    });
+
+    test("another device's finished session does not replace the waiting one",
+        () async {
+      await syncDesktop();
+      await startFocus(90);
+      final session = desktop.session!;
+      final other = phoneSession(
+        time.subtract(const Duration(minutes: 30)),
+        20,
+      );
+      fromPhone('focus', 'active', other.toJson());
+      fromPhone('session', other.id, other.toJson());
+      await syncDesktop();
+      expect(desktop.session!.id, session.id);
+      expect(desktop.history.map((s) => s.id), contains(other.id));
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      await expectShared(session);
+    });
+
+    test('focus time that waited stays when another device is focusing by the '
+        'time it goes up', () async {
+      await startFocus();
+      await syncDesktop();
+      wait(const Duration(minutes: 20));
+      await desktop.endSession();
+      final session = desktop.session!;
+      await syncDesktop();
+      ahead = Duration.zero;
+      wait(const Duration(minutes: 36));
+      fromPhone('focus', 'active', phoneSession(time, 90).toJson());
+      await syncDesktop();
+      expect(desktop.session!.id, 'phone');
+      expect(
+        desktop.history.singleWhere((s) => s.id == session.id).toJson(),
+        session.toJson(),
+      );
+      await syncDesktop();
+      expect(sharedSession(session.id), session.toJson());
+      expect(await waiting(), isEmpty);
+    });
+
+    AiPass pass(String id, DateTime start) => AiPass(
+      id: id,
+      deviceId: desktop.deviceId,
+      source: 'web:example.test',
+      start: start,
+      end: start.add(const Duration(minutes: 5)),
+    );
+    StudyPeriod study(String id, DateTime start) => StudyPeriod(
+      id: id,
+      deviceId: desktop.deviceId,
+      source: 'web:example.test',
+      start: start,
+      end: start.add(const Duration(minutes: 5)),
+    );
+
+    test('a pass and a study period wait while others go up', () async {
+      await store.putAiPasses([
+        pass('new', deviceNow()),
+        pass('old', time.subtract(const Duration(hours: 1))),
+      ]);
+      await store.putStudyPeriods([
+        study('new', deviceNow()),
+        study('old', time.subtract(const Duration(hours: 1))),
+      ]);
+      await store.putUsage(interval('used', device: desktop.deviceId));
+      await syncDesktop();
+      expect(server.passes.map((p) => p['id']), ['old']);
+      expect(server.studies.map((p) => p['id']), ['old']);
+      expect(server.uploaded.single['id'], 'used');
+      expect((await store.aiPasses(pendingOnly: true)).single.id, 'new');
+      expect((await store.studyPeriods(pendingOnly: true)).single.id, 'new');
+      expect(await store.studyPeriods(), hasLength(2));
+
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      final uploads = server.passUploads;
+      await syncDesktop();
+      expect(server.passUploads, uploads);
+      expect(server.passes.map((p) => p['id']), ['old', 'new']);
+      expect(server.studies.map((p) => p['id']), ['old', 'new']);
+      expect(await store.aiPasses(pendingOnly: true), isEmpty);
+      expect(await store.studyPeriods(pendingOnly: true), isEmpty);
+    });
+
+    for (final (extra, goes) in [(0, true), (1, false)]) {
+      test('a start ${goes ? 'exactly' : 'just over'} 5 minutes ahead '
+          '${goes ? 'goes up' : 'waits'}', () async {
+        ahead = Duration(minutes: 5, microseconds: extra);
+        await startFocus();
+        final id = desktop.session!.id;
+        await store.putAiPasses([pass('pass', deviceNow())]);
+        await store.putStudyPeriods([study('study', deviceNow())]);
+        await syncDesktop();
+        expect(sharedFocus() != null, goes);
+        expect(sharedSession(id) != null, goes);
+        expect(server.passes, hasLength(goes ? 1 : 0));
+        expect(server.studies, hasLength(goes ? 1 : 0));
+        expect(sync.clockAhead == null, goes);
+        expect(sync.lastError, isNull);
+      });
+    }
+
+    test('what waits survives an app restart', () async {
+      await startFocus(90);
+      final session = desktop.session!;
+      await store.putAiPasses([pass('pass', deviceNow())]);
+      await syncDesktop();
+      desktop.dispose();
+      await sync.close();
+      sync = CloudSync(client: client, store: store, clock: deviceNow);
+      desktop = openController();
+      await desktop.initialize(poll: false);
+      expect(desktop.session!.id, session.id);
+      await syncDesktop();
+      expect(sync.clockAhead, isNotNull);
+      expect(sharedFocus(), isNull);
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      await expectShared(session);
+      expect(sent('focus', session.id), hasLength(1));
+      expect(server.passes.single['id'], 'pass');
+    });
+
+    test('a slow answer does not look like a fast clock', () async {
+      ahead = const Duration(minutes: 4, seconds: 55);
+      server.deviceDelay = () => wait(const Duration(seconds: 10));
+      await syncDesktop();
+      expect(sync.clockAhead, isNull);
+      ahead = const Duration(minutes: 5, seconds: 30);
+      await syncDesktop();
+      expect(sync.clockAhead, isNotNull);
+    });
+
+    test('without a server time nothing is held back', () async {
+      server.sendServerTime = false;
+      await startFocus();
+      await expectLater(
+        syncDesktop(),
+        throwsA(
+          isA<PostgrestException>().having((e) => e.code, 'code', 'P0001'),
+        ),
+      );
+      expect(sync.clockAhead, isNull);
+      expect(await waiting(), contains('focus'));
+    });
+
+    for (final (name, offset) in [
+      ('right', Duration.zero),
+      ('slow', const Duration(hours: -1)),
+    ]) {
+      test('a $name clock sends the same requests in the same order',
+          () async {
+        ahead = offset;
+        await startFocus();
+        await desktop.saveRule(rule('games'));
+        await store.putAiPasses([pass('pass', deviceNow())]);
+        await store.putStudyPeriods([study('study', deviceNow())]);
+        await store.putUsage(interval('used', device: desktop.deviceId));
+        await syncDesktop();
+        wait(const Duration(minutes: 2));
+        await desktop.endSession();
+        wait(const Duration(seconds: 5));
+        await startFocus();
+        server.requests.add('--');
+        await syncDesktop();
+        expect(
+          server.requests.skip(1).toList(),
+          [
+            'POST devices',
+            'GET shared_state',
+            'POST apply_shared_changes focus',
+            'POST apply_shared_changes rule,session,setting',
+            'GET shared_state',
+            'GET earned_time',
+            'POST ai_passes',
+            'POST study_periods',
+            'POST usage_intervals',
+            'GET usage_intervals',
+            'GET ai_passes',
+            'GET study_periods',
+            'GET devices',
+            '--',
+            'POST devices',
+            'POST apply_shared_changes focus',
+            'POST apply_shared_changes focus',
+            'POST apply_shared_changes session,session',
+            'GET shared_state',
+            'GET earned_time',
+            'GET usage_intervals',
+            'GET ai_passes',
+            'GET study_periods',
+            'GET devices',
+          ],
+        );
+        expect(sync.clockAhead, isNull);
+        expect(await store.setting('waiting_focus'), isNull);
+        await expectShared(desktop.session!);
+      });
+    }
+
+    for (final (tracker, size, where) in [
+      (_Windows(), const Size(1280, 900), 'Windows settings'),
+      (_Android(), const Size(390, 844), "your phone's settings"),
+    ]) {
+      testWidgets('the app says so until the clock is right, with $where', (
+        tester,
+      ) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final messenger = tester.binding.defaultBinaryMessenger
+          ..setMockMethodCallHandler(NativeTracker.channel, (_) async => null);
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(NativeTracker.channel, null),
+        );
+        desktop.dispose();
+        desktop = openController(tracker);
+        await desktop.initialize(poll: false);
+        desktop.onboarded = true;
+        await tester.runAsync(syncDesktop);
+        await tester.pumpWidget(GrindsetApp(controller: desktop, cloud: sync));
+        await tester.pumpAndSettle();
+        const clock = "This device's clock is about 1 hour fast.";
+        final notice = find.text("$clock New sessions can't sync yet.");
+        final setting = find.text(
+          '$clock Turn on automatic time in $where so new focus sessions can sync.',
+        );
+        expect(notice, findsOneWidget);
+        await tester.tap(notice);
+        await tester.pumpAndSettle();
+        expect(find.text('Account & cloud'), findsOneWidget);
+        expect(setting, findsOneWidget);
+        expect(find.textContaining('Sync problem'), findsNothing);
+
+        ahead = const Duration(seconds: 3);
+        await tester.runAsync(syncDesktop);
+        await tester.pumpAndSettle();
+        expect(setting, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pumpWidget(GrindsetApp(controller: desktop, cloud: sync));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('clock is about'), findsNothing);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    test('signing out ends the notice', () async {
+      await syncDesktop();
+      expect(sync.clockAhead, isNotNull);
+      await client.auth.signOut(scope: SignOutScope.local);
+      expect(sync.clockAhead, isNull);
     });
   });
 }
