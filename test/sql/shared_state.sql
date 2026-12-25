@@ -97,6 +97,11 @@ begin
   -- Competing session with a different rootId cannot overwrite a paused focus.
   result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
   if result->0->'applied'<>'false'::jsonb then raise exception 'Competing session overwrote a paused focus'; end if;
+  -- Once the pause is ended, the competing session goes through.
+  result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',(result->0->'record'->'value') - 'paused_left_ms')));
+  if result->0->'applied'<>'true'::jsonb then raise exception 'The end of a pause was rejected'; end if;
+  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
+  if result->0->'applied'<>'true'::jsonb or result->0->'record'->'value'->>'id'<>'other-session' then raise exception 'A session after an ended pause was rejected'; end if;
   -- An optional weekend_minutes next to daily_minutes, 1 to 1440 whole minutes.
   for malformed in select value from jsonb_array_elements(jsonb_build_array(
     '{"daily_minutes":30,"weekend_minutes":120}'::jsonb,

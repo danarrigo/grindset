@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -532,5 +533,134 @@ void main() {
     );
     expect(find.text('Focused'), findsOneWidget);
     expect(find.text('Focused on all devices'), findsNothing);
+  });
+  group('weekly insights on a stored file', () {
+    late Directory directory;
+    late LocalStore file;
+    late AppController slow;
+    late ScrollController scroll;
+    final spinner = find.byType(CircularProgressIndicator);
+    final report = find.text('Recorded daily trend');
+
+    Future<void> load(WidgetTester tester) => tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    );
+
+    Future<void> breakStore() =>
+        file.customStatement('ALTER TABLE intervals RENAME TO unreadable');
+    Future<void> repairStore() =>
+        file.customStatement('ALTER TABLE unreadable RENAME TO intervals');
+
+    Future<void> showPanel(WidgetTester tester, {bool fails = false}) async {
+      await tester.runAsync(() async {
+        directory = await Directory.systemTemp.createTemp('grindset-insights-');
+        file = LocalStore.file(File('${directory.path}/test.sqlite'));
+        slow = AppController(
+          store: file,
+          tracker: _Windows(),
+          clock: () => now,
+        );
+        await slow.initialize(poll: false);
+        if (fails) await breakStore();
+      });
+      addTearDown(() async {
+        slow.dispose();
+        await file.close();
+        await directory.delete(recursive: true);
+      });
+      tester.view.physicalSize = const Size(600, 500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: scroll,
+              child: WeeklyInsightsPanel(controller: slow),
+            ),
+          ),
+        ),
+      );
+      expect(spinner, findsOneWidget);
+      await load(tester);
+      await tester.pump();
+    }
+
+    testWidgets('keeps the report and the place while it reloads', (
+      tester,
+    ) async {
+      await showPanel(tester);
+      expect(spinner, findsNothing);
+      expect(report, findsOneWidget);
+      scroll.jumpTo(300);
+      await tester.pump();
+
+      now = now.add(const Duration(minutes: 1));
+      await tester.pump(const Duration(minutes: 1));
+      expect(spinner, findsNothing);
+      expect(report, findsOneWidget);
+      expect(scroll.offset, 300);
+      await load(tester);
+      await tester.pump();
+      expect(scroll.offset, 300);
+      expect(find.textContaining('Snapshot updated 12:01 PM'), findsOneWidget);
+
+      scroll.jumpTo(0);
+      await tester.pump();
+      await tester.tap(find.byTooltip('Refresh weekly insights'));
+      await tester.pump();
+      expect(spinner, findsNothing);
+      expect(report, findsOneWidget);
+      await load(tester);
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('keeps the report under the error when a reload fails', (
+      tester,
+    ) async {
+      await showPanel(tester);
+      final error = find.textContaining('Could not load recorded insights');
+      await tester.runAsync(breakStore);
+      await tester.tap(find.byTooltip('Refresh weekly insights'));
+      await load(tester);
+      await tester.pump();
+      expect(error, findsOneWidget);
+      expect(report, findsOneWidget);
+      expect(spinner, findsNothing);
+      expect(
+        tester.getTopLeft(error).dy,
+        lessThan(tester.getTopLeft(report).dy),
+      );
+
+      await tester.runAsync(repairStore);
+      await tester.tap(find.byTooltip('Refresh weekly insights'));
+      await load(tester);
+      await tester.pump();
+      expect(error, findsNothing);
+      expect(report, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('shows only the error when nothing ever loaded', (
+      tester,
+    ) async {
+      await showPanel(tester, fails: true);
+      final error = find.textContaining('Could not load recorded insights');
+      expect(error, findsOneWidget);
+      expect(report, findsNothing);
+      expect(spinner, findsNothing);
+      await tester.runAsync(repairStore);
+      await tester.tap(find.byTooltip('Refresh weekly insights'));
+      await tester.pump();
+      expect(spinner, findsOneWidget);
+      expect(error, findsNothing);
+      await load(tester);
+      await tester.pump();
+      expect(report, findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 }

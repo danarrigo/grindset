@@ -911,6 +911,123 @@ void main() {
     expect((await request('/v1/rules', origin: edge)).$1, 401);
   });
 
+  group('browsers that share one extension folder', () {
+    Future<int> get(String bearer, {String? origin = _origin}) async {
+      token = bearer;
+      return (await request('/v1/rules', origin: origin)).$1;
+    }
+
+    Future<int> post(String bearer) async {
+      token = bearer;
+      return (await request(
+        '/v1/heartbeat',
+        body: {
+          'browser': 'chrome',
+          'domain': 'example.com',
+          'focused': true,
+          'mediaPlaying': false,
+        },
+      )).$1;
+    }
+
+    Future<String> pairOne() async {
+      await pair();
+      return token!;
+    }
+
+    Future<void> restart() async {
+      await bridge.close();
+      bridge = BrowserBridge(
+        store: store,
+        now: () => now,
+        trackingEnabled: () => controller.trackingEnabled,
+        restrictions: controller.websiteRestrictions,
+      );
+      await bridge.start(port: 0);
+      controller.browserBridge = bridge;
+    }
+
+    test('stay paired together, also after a restart', () async {
+      final chrome = await pairOne();
+      final edge = await pairOne();
+      expect(chrome, isNot(edge));
+      Future<void> works() async {
+        for (final paired in [chrome, edge]) {
+          expect(await get(paired), 200);
+          expect(await get(paired, origin: null), 200);
+          expect(await post(paired), 200);
+        }
+        expect(await get('not-a-token'), 401);
+        expect(await get('not-a-token', origin: null), 401);
+      }
+
+      await works();
+      await restart();
+      await works();
+
+      await bridge.disconnect();
+      for (final paired in [chrome, edge]) {
+        expect(await get(paired), 401);
+        expect(await get(paired, origin: null), 401);
+        expect(await post(paired), 401);
+      }
+      await restart();
+      expect(await get(chrome), 401);
+      expect(await get(edge), 401);
+    });
+
+    test('keep the 10 newest pairings', () async {
+      final tokens = [for (var i = 0; i < 12; i++) await pairOne()];
+      Future<void> newestTen() async {
+        for (final (index, paired) in tokens.indexed) {
+          expect(await get(paired), index < 2 ? 401 : 200, reason: '$index');
+        }
+      }
+
+      await newestTen();
+      await restart();
+      await newestTen();
+      final saved =
+          jsonDecode((await store.setting('browser_pair_tokens'))!) as Map;
+      expect(saved[_origin], hasLength(10));
+    });
+
+    test('that paired in 1.14.0 stay paired beside a new one', () async {
+      await store.saveSetting(
+        'browser_pair_tokens',
+        jsonEncode({_origin: 'saved-by-1.14.0'}),
+      );
+      await restart();
+      expect(await get('saved-by-1.14.0'), 200);
+      final edge = await pairOne();
+      expect(await get(edge), 200);
+      expect(await get('saved-by-1.14.0'), 200);
+      await restart();
+      expect(await get('saved-by-1.14.0'), 200);
+      expect(await get(edge), 200);
+      // An origin with tokens of its own no longer takes the oldest kind.
+      final legacy = (await store.setting('browser_pair_token'))!;
+      expect(await get(legacy), 401);
+    });
+
+    test('ignore saved tokens that cannot be read', () async {
+      const other = 'chrome-extension://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      await store.saveSetting(
+        'browser_pair_tokens',
+        jsonEncode({
+          _origin: [7, 'good', null],
+          other: [],
+          'https://example.com': ['bad'],
+        }),
+      );
+      await restart();
+      expect(await get('good'), 200);
+      expect(await get('bad', origin: null), 401);
+      final legacy = (await store.setting('browser_pair_token'))!;
+      expect(await get(legacy, origin: other), 200);
+    });
+  });
+
   test('a focused browser window vouches for its extension on pages without a web domain, a background window does not', () async {
     await pair();
     Future<int> beat(Map<String, Object?> body) async => (await request(

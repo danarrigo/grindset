@@ -271,21 +271,10 @@ extension _SettingsPage on _HomeState {
               _settingRow(
                 'Timezone',
                 'Daily limits reset at midnight here. Schedules use it too.',
-                control: DropdownMenu<String>(
+                control: _TimezoneMenu(
                   key: ValueKey('${c.timezone}:$_timezoneMenuKey'),
-                  width: 300,
-                  initialSelection: c.timezone,
-                  enableFilter: true,
-                  requestFocusOnTap: true,
-                  menuHeight: 280,
-                  dropdownMenuEntries: [
-                    for (final zone
-                        in (tz.timeZoneDatabase.locations.keys.toList()
-                          ..sort()))
-                      DropdownMenuEntry(value: zone, label: zone),
-                  ],
+                  timezone: c.timezone,
                   onSelected: (zone) async {
-                    if (zone == null) return;
                     await _run(() => c.setTimezone(zone));
                     if (mounted && c.timezone != zone) {
                       _update(() => _timezoneMenuKey++);
@@ -628,4 +617,40 @@ extension _SettingsPage on _HomeState {
       ),
     );
   }
+}
+
+/// Builds its menu once: an open [DropdownMenu] scrolls back to its highlight
+/// each time it gets a new widget, and the app rebuilds every second. Give it
+/// a new key to show another timezone.
+class _TimezoneMenu extends StatefulWidget {
+  const _TimezoneMenu({
+    super.key,
+    required this.timezone,
+    required this.onSelected,
+  });
+  final String timezone;
+  final ValueChanged<String> onSelected;
+
+  @override
+  State<_TimezoneMenu> createState() => _TimezoneMenuState();
+}
+
+class _TimezoneMenuState extends State<_TimezoneMenu> {
+  late final _menu = DropdownMenu<String>(
+    width: 300,
+    initialSelection: widget.timezone,
+    enableFilter: true,
+    requestFocusOnTap: true,
+    menuHeight: 280,
+    dropdownMenuEntries: [
+      for (final zone in tz.timeZoneDatabase.locations.keys.toList()..sort())
+        DropdownMenuEntry(value: zone, label: zone),
+    ],
+    onSelected: (zone) {
+      if (zone != null) widget.onSelected(zone);
+    },
+  );
+
+  @override
+  Widget build(BuildContext context) => _menu;
 }

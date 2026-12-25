@@ -348,12 +348,13 @@ class AppController extends ChangeNotifier {
       };
 
   /// Asks the AI for time in [source], called [name] for people. When it
-  /// agrees, [source] opens for the minutes it gave.
+  /// agrees, [source] opens for the minutes it gave, unless the dialog that
+  /// asked was closed meanwhile.
   Future<UnlockVerdict> requestPass(
     String source, {
     required String name,
     required String reason,
-    bool Function()? holdWindowsBlock,
+    bool Function()? dialogOpen,
   }) async {
     final judge = askAi;
     final trimmed = reason.trim();
@@ -378,9 +379,12 @@ class AppController extends ChangeNotifier {
       unlocksToday: unlocksToday.length,
     );
     if (!verdict.allow) return verdict;
+    if (dialogOpen?.call() == false) {
+      return (allow: false, message: '', minutes: null);
+    }
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
     await _logUnlock(now, 'open $name for $minutes min', trimmed);
-    await _grantPass(source, name, minutes, holdWindowsBlock: holdWindowsBlock);
+    await _grantPass(source, name, minutes, dialogOpen: dialogOpen);
     return (allow: true, message: verdict.message, minutes: minutes);
   }
 
@@ -389,7 +393,7 @@ class AppController extends ChangeNotifier {
     String source,
     String name,
     int minutes, {
-    bool Function()? holdWindowsBlock,
+    bool Function()? dialogOpen,
   }) async {
     final at = now;
     // Recorded for the account first: every device leaves this time uncounted.
@@ -416,7 +420,7 @@ class AppController extends ChangeNotifier {
           .catchError((_) {}),
     );
     final hold =
-        holdWindowsBlock?.call() == true &&
+        dialogOpen?.call() == true &&
         tracker.isWindows &&
         blockedSource == source;
     if (hold) {
@@ -2136,6 +2140,7 @@ class AppController extends ChangeNotifier {
       await store.customStatement(
         "DELETE FROM settings WHERE key='paused_focus'",
       );
+      if (active != null) await sharedState.rememberSettledPause(active.id);
       await sharedState.queue('focus', 'active', active?.toJson());
     });
     pausedFocus = null;
@@ -2201,6 +2206,7 @@ class AppController extends ChangeNotifier {
     int? presetMinutes,
     PausedFocus? paused,
   }) async {
+    final settled = pausedFocus == null ? null : session;
     await store.transaction(() async {
       if (presetMinutes != null) {
         await store.saveSetting('preset_${next.phase.name}', '$presetMinutes');
@@ -2211,6 +2217,7 @@ class AppController extends ChangeNotifier {
         await store.customStatement(
           "DELETE FROM settings WHERE key='paused_focus'",
         );
+        if (settled != null) await sharedState.rememberSettledPause(settled.id);
       }
       await store.saveSetting('active_session', jsonEncode(next.toJson()));
       await sharedState.queue('focus', 'active', {
@@ -2369,7 +2376,13 @@ class AppController extends ChangeNotifier {
     await refresh();
   }
 
-  Future<void> saveRule(ActivityRule rule, {int? baseRevision}) async {
+  /// Saves [rule]. An edit passes the rule as it was [opened], and its
+  /// [baseRevision] then.
+  Future<void> saveRule(
+    ActivityRule rule, {
+    int? baseRevision,
+    ActivityRule? opened,
+  }) async {
     final old = rules.where((r) => r.id == rule.id).firstOrNull;
     if (old != null && !isStricter(old, rule)) {
       old.gatesEarnedTime
@@ -2392,7 +2405,9 @@ class AppController extends ChangeNotifier {
           'rule',
           saved.id,
           SharedState.sharedRule(saved),
-          baseRevision: baseRevision,
+          baseRevision: opened == null || baseRevision == null
+              ? baseRevision
+              : await sharedState.editRevision(opened, baseRevision),
         );
       }
     });
@@ -2529,7 +2544,8 @@ class AppController extends ChangeNotifier {
 
   Future<void> setTimezone(String value) async {
     tz.getLocation(value);
-    requireUnlocked('change the timezone');
+    if (value == timezone) return;
+    requireEarnedUnlocked('change the timezone');
     await store.transaction(() async {
       await store.saveSetting('timezone', value);
       await sharedState.queue('setting', 'timezone', {'timezone': value});
@@ -3053,6 +3069,7 @@ class AppController extends ChangeNotifier {
             ? siteLimitRule(_uuid.v4(), host, minutes)
             : _withLimitToday(old, minutes),
         baseRevision: old == null ? 0 : ruleRevision(old.id),
+        opened: old,
       );
     } on StrictModeLocked catch (error) {
       throw SiteLimitRefused(error.message);

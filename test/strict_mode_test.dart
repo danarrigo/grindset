@@ -140,6 +140,71 @@ void main() {
     },
   );
 
+  test('with no earned time left, the timezone stays', () async {
+    expect(controller.strictLock, isNull);
+    expect(controller.earnedLock, 'while no earned time is left');
+    await expectLater(
+      controller.setTimezone('Pacific/Pago_Pago'),
+      throwsA(
+        predicate(
+          (e) => e.toString() == 'Strict mode: you can\'t change the timezone while no earned time is left.',
+        ),
+      ),
+    );
+    expect(controller.timezone, 'UTC');
+    expect(await store.setting('timezone'), 'UTC');
+
+    // Another device's timezone still arrives.
+    final own = (await controller.sharedState.pending()).where(
+      (c) => c.id == 'timezone',
+    );
+    expect(own, isEmpty);
+    await controller.sharedState.receive({
+      'kind': 'setting',
+      'id': 'timezone',
+      'revision': 9,
+      'value': {'timezone': 'Asia/Tokyo'},
+    });
+    await controller.reloadSharedState();
+    expect(controller.timezone, 'Asia/Tokyo');
+
+    // Earning a minute unlocks it.
+    controller.history = [
+      FocusSession(
+        id: 'today',
+        phase: SessionPhase.focus,
+        start: DateTime.utc(2026, 11, 10, 8),
+        end: DateTime.utc(2026, 11, 10, 9),
+      ),
+    ];
+    expect(controller.earnedLock, isNull);
+    await controller.setTimezone('Europe/Paris');
+    expect(controller.timezone, 'Europe/Paris');
+  });
+
+  test(
+    'choosing the timezone already set does nothing, locked or not',
+    () async {
+      var synced = 0;
+      controller.onSharedChange = () => synced++;
+      await controller.setTimezone('UTC');
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      synced = 0;
+      expect(controller.strictLock, isNotNull);
+      await controller.setTimezone('UTC');
+      expect(synced, 0);
+      expect(
+        (await controller.sharedState.pending()).where(
+          (c) => c.id == 'timezone',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
   test('with no earned time left, past use cannot be marked as study', () async {
     await store.putUsage(
       UsageInterval(

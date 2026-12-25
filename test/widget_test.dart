@@ -45,6 +45,14 @@ class _WindowsTracker extends NativeTracker {
   ForegroundApp? foreground() => null;
 }
 
+class _PassAlerts extends CompletionAlerts {
+  _PassAlerts() : super(android: false);
+  final shown = <String>[];
+  @override
+  Future<void> showPass(String name, int minutes, DateTime until) async =>
+      shown.add(name);
+}
+
 class _AndroidTracker extends NativeTracker {
   @override
   bool get isWindows => false;
@@ -1645,6 +1653,101 @@ void main() {
     },
   );
 
+  group('a session finished elsewhere during the calm minute', () {
+    late DateTime now;
+    late AppController controller;
+    final changes = ValueNotifier(0);
+
+    Future<void> lockIn(WidgetTester tester) async {
+      now = DateTime.utc(2026, 11, 10, 10);
+      (controller, _) = await open(clock: () => now);
+      await controller.setPreferredMinutes(SessionPhase.focus, 50);
+      viewport(tester, const Size(390, 844));
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, changes: changes),
+      );
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(find.byType(BreathingScreen), findsOneWidget);
+    }
+
+    Future<void> receive(WidgetTester tester, FocusSession session) async {
+      controller.session = session;
+      controller.history = [session];
+      changes.value++;
+      await tester.pump();
+    }
+
+    FocusSession focus(DateTime start, DateTime end) => FocusSession(
+      id: 'elsewhere',
+      phase: SessionPhase.focus,
+      start: start,
+      end: end,
+    );
+    FocusSession finished() => focus(
+      now.subtract(const Duration(minutes: 51)),
+      now.subtract(const Duration(minutes: 1)),
+    );
+
+    Future<void> neverOffersABreak(WidgetTester tester) async {
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(find.text('Start break'), findsNothing);
+      }
+    }
+
+    void focusing(int minutes) {
+      final session = controller.session!;
+      expect(session.id, isNot('elsewhere'));
+      expect(session.phase, SessionPhase.focus);
+      expect(session.end.difference(session.start), Duration(minutes: minutes));
+    }
+
+    testWidgets('does not turn it into a break', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
+      expect(find.text('Start break'), findsNothing);
+      await neverOffersABreak(tester);
+      focusing(50);
+    });
+
+    testWidgets('does not change what Start now starts', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      await tester.tap(find.text('Start now'));
+      await neverOffersABreak(tester);
+      focusing(50);
+
+      // Once that session is done, the break is offered as usual.
+      now = now.add(const Duration(minutes: 50));
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(find.text('Start break'), findsOneWidget);
+    });
+
+    testWidgets('gives the normal offer after Cancel', (tester) async {
+      await lockIn(tester);
+      await receive(tester, finished());
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(find.text('Start break'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 61));
+      expect(controller.session!.id, 'elsewhere');
+    });
+
+    testWidgets('is left alone when it still runs', (tester) async {
+      await lockIn(tester);
+      await receive(tester, focus(now, now.add(const Duration(minutes: 25))));
+      now = now.add(const Duration(seconds: 60));
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+      expect(controller.session!.id, 'elsewhere');
+      expect(find.text('End session'), findsOneWidget);
+    });
+  });
+
   testWidgets('the calm minute keeps going on other tabs and then starts', (
     tester,
   ) async {
@@ -1885,6 +1988,127 @@ void main() {
       );
     },
   );
+
+  Future<void> openAppPicker(
+    WidgetTester tester,
+    AppController controller,
+  ) async {
+    controller.onboarded = false;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('onboarding-next')));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> chooseAllowance(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('onboarding says picked apps open only on earned time', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    viewport(tester, const Size(390, 844));
+    await openAppPicker(tester, controller);
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They open only on time you earn by focusing: 5 minutes of focus earns 1.',
+      ),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, 'None');
+    expect(
+      find.text('No daily limit. They still open only on time you earn.'),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, '30 min');
+    expect(
+      find.text(
+        'Each app gets at most this much a day, and each group this much for all its apps. Change it later in Rules.',
+      ),
+      findsOneWidget,
+    );
+    expect(controller.earnedTimeEnabled, isTrue);
+
+    await controller.setEarnedTime(enabled: true, focusMinutes: 1);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They open only on time you earn by focusing: 1 minute of focus earns 1.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('onboarding keeps its words when earned time is off', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    await controller.setEarnedTime(enabled: false, focusMinutes: 5);
+    viewport(tester, const Size(390, 844));
+    await openAppPicker(tester, controller);
+    expect(
+      find.text(
+        'Tap the ones that eat your time. They are blocked while you focus.',
+      ),
+      findsOneWidget,
+    );
+    await chooseAllowance(tester, 'None');
+    expect(find.text('Only blocked while you focus.'), findsOneWidget);
+    await chooseAllowance(tester, '30 min');
+    expect(
+      find.text(
+        'Each app gets this much a day, and each group this much for all its apps. Change it later in Rules.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('the app picker fits small screens and larger text', (
+    tester,
+  ) async {
+    final (controller, _) = await open();
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [
+      Size(360, 640),
+      Size(390, 844),
+      Size(840, 640),
+      Size(1280, 800),
+    ]) {
+      for (final scale in const [1.0, 1.3]) {
+        viewport(tester, size);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        await openAppPicker(tester, controller);
+        expect(find.textContaining('of focus earns 1.'), findsOneWidget);
+        for (final (label, detail) in const [
+          ('None', 'No daily limit. They still open only on time you earn.'),
+          ('30 min', 'Each app gets at most this much a day'),
+        ]) {
+          await chooseAllowance(tester, label);
+          await tester.ensureVisible(find.textContaining(detail));
+          await tester.pumpAndSettle();
+          final text = tester.getRect(find.textContaining(detail));
+          expect(text.left, greaterThanOrEqualTo(0));
+          expect(text.right, lessThanOrEqualTo(size.width));
+          // The button is under the list, or beside it in the wide layout.
+          final next = tester.getRect(
+            find.byKey(const ValueKey('onboarding-next')),
+          );
+          expect(
+            text.bottom <= next.top || text.left >= next.right,
+            isTrue,
+            reason: '$size at $scale',
+          );
+          expect(text.bottom, lessThanOrEqualTo(size.height));
+        }
+        expect(tester.takeException(), isNull, reason: '$size at $scale');
+      }
+    }
+  });
 
   testWidgets('onboarding uses a two-column card in wide windows', (
     tester,
@@ -2311,6 +2535,145 @@ void main() {
     },
   );
 
+  group('the open timezone list', () {
+    late AppController controller;
+    final changes = ValueNotifier(0);
+    final menu = find.byType(DropdownMenu<String>);
+    final field = find.descendant(of: menu, matching: find.byType(TextField));
+
+    Future<void> openList(WidgetTester tester) async {
+      (controller, _) = await open();
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, changes: changes),
+      );
+      await navigate(tester, 4);
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> rebuild(WidgetTester tester) async {
+      for (var i = 0; i < 3; i++) {
+        changes.value++;
+        await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      }
+    }
+
+    String shown(WidgetTester tester) =>
+        tester.widget<TextField>(field).controller!.text;
+
+    testWidgets('keeps its scroll position while the app rebuilds', (
+      tester,
+    ) async {
+      await openList(tester);
+      final list = tester
+          .state<ScrollableState>(
+            find
+                .ancestor(
+                  of: find.text('America/New_York').last,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      list.jumpTo(1200);
+      await tester.pumpAndSettle();
+      await rebuild(tester);
+      expect(list.pixels, 1200);
+    });
+
+    testWidgets('keeps its arrow-key position and typed filter', (
+      tester,
+    ) async {
+      await openList(tester);
+      await tester.enterText(field, 'Asia/J');
+      await tester.pumpAndSettle();
+      final matches = find.descendant(
+        of: find.byType(MenuItemButton),
+        matching: find.textContaining('Asia/J', findRichText: true),
+      );
+      expect(matches.hitTestable(), findsWidgets);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final first = shown(tester);
+      await rebuild(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      final second = shown(tester);
+      expect(first, startsWith('Asia/J'));
+      expect(second, startsWith('Asia/J'));
+      expect(second.compareTo(first), greaterThan(0));
+      expect(
+        find.text('America/New_York').hitTestable(),
+        findsNothing,
+        reason: 'The filter still applies',
+      );
+    });
+
+    testWidgets('changes the timezone, and follows another device', (
+      tester,
+    ) async {
+      await openList(tester);
+      final choice = find.text('America/New_York').last;
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(controller.timezone, 'America/New_York');
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(shown(tester), 'America/New_York');
+
+      await controller.sharedState.receive({
+        'kind': 'setting',
+        'id': 'timezone',
+        'revision': 9,
+        'value': {'timezone': 'Asia/Tokyo'},
+      });
+      // Changed here just now, so the other device's value waits its turn.
+      final own = (await controller.sharedState.pending()).singleWhere(
+        (c) => c.id == 'timezone',
+      );
+      await controller.sharedState.accept(
+        own,
+        applied: false,
+        record: {
+          'kind': 'setting',
+          'id': 'timezone',
+          'revision': 9,
+          'value': {'timezone': 'Asia/Tokyo'},
+        },
+      );
+      await controller.reloadSharedState();
+      changes.value++;
+      await tester.pumpAndSettle();
+      expect(shown(tester), 'Asia/Tokyo');
+    });
+
+    testWidgets('shows no message when the same timezone is chosen', (
+      tester,
+    ) async {
+      await openList(tester);
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.setStrictMode(true);
+      await tester.enterText(field, 'UTC');
+      await tester.pumpAndSettle();
+      final choice = find.text('UTC').hitTestable().last;
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+      expect(shown(tester), 'UTC');
+      expect(
+        (await controller.sharedState.pending()).where(
+          (c) => c.id == 'timezone',
+        ),
+        isEmpty,
+      );
+    });
+  });
+
   testWidgets('sub-second usage on Activity page renders without NaN errors', (
     tester,
   ) async {
@@ -2394,13 +2757,113 @@ void main() {
       await tester.tap(find.text('Never mind'));
       await tester.pumpAndSettle();
 
+      var synced = 0;
+      controller.onSharedChange = () => synced++;
       decision.complete((allow: true, message: 'Okay', minutes: 5));
+      await tester.pumpAndSettle();
+      // The yes came too late: nothing opens, and the block screen still works.
+      expect(controller.blockedSource, 'windows:discord.exe');
+      expect(find.text('Not now,\nDiscord.'), findsOneWidget);
+      expect(controller.passes, isEmpty);
+      expect(controller.unlocksToday, isEmpty);
+      expect(await store.aiPasses(), isEmpty);
+      expect(synced, 0);
+      await tester.tap(find.text('Back to work'));
       await tester.pumpAndSettle();
       expect(controller.blockedSource, isNull);
       await tester.pumpWidget(const SizedBox());
       controller.dispose();
     },
   );
+
+  for (final (how, tracker, close) in [
+    (
+      'going back on Android',
+      _AndroidTracker.new,
+      (WidgetTester tester, AppController _) => tester.binding.handlePopRoute(),
+    ),
+    (
+      'the block ending on Windows',
+      _WindowsTracker.new,
+      (WidgetTester _, AppController c) async => c.dismissBlock(),
+    ),
+  ]) {
+    testWidgets('a yes from the AI after $how grants nothing', (tester) async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.channel, (_) async => null);
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(NativeTracker.channel, null),
+      );
+      final store = LocalStore.memory();
+      final alerts = _PassAlerts();
+      final controller = AppController(
+        store: store,
+        tracker: tracker(),
+        completionAlerts: alerts,
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      const source = 'web:game.test';
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: [source]),
+      );
+      final decision =
+          Completer<({bool allow, String message, int? minutes})>();
+      controller.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) => decision.future;
+      viewport(tester, const Size(1120, 900));
+      if (controller.tracker.isWindows) {
+        controller.blockedSource = source;
+        controller.blockMessage = AppController.noEarnedTime;
+      }
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.pumpAndSettle();
+      if (controller.tracker.isWindows) {
+        await tester.tap(find.text('Need it? Ask AI for a few minutes'));
+      } else {
+        controller.requestPassFor(source);
+      }
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Quick check',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.pump();
+      expect(find.text('Asking AI…'), findsOneWidget);
+      await close(tester, controller);
+      await tester.pumpAndSettle();
+      expect(find.text('Why do you need this?'), findsNothing);
+
+      var synced = 0;
+      controller.onSharedChange = () => synced++;
+      decision.complete((allow: true, message: 'Okay', minutes: 5));
+      await tester.pumpAndSettle();
+      expect(controller.passes, isEmpty);
+      expect(controller.unlocksToday, isEmpty);
+      expect(await store.aiPasses(), isEmpty);
+      expect(alerts.shown, isEmpty);
+      expect(synced, 0);
+      expect(
+        controller.restrictionForSource(source),
+        AppController.noEarnedTime,
+      );
+      await tester.pumpWidget(const SizedBox());
+      controller.dispose();
+    });
+  }
 
   testWidgets(
     'BlockScreen handles a zero-length span and short landscape screen without crashing or overflowing',

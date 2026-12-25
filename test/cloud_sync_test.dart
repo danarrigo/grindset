@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:grindset/app.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/app_controller.dart';
@@ -353,6 +355,9 @@ class _CloudServer {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // These tests exercise real loopback HTTP, not a widget fake network.
+  HttpOverrides.global = null;
   setUpAll(tzdata.initializeTimeZones);
   late _CloudServer server;
   late SupabaseClient client;
@@ -1763,6 +1768,347 @@ void main() {
         server.sharedUploads.skip(uploads).where((c) => c['kind'] == 'focus'),
         isEmpty,
       );
+    });
+  });
+  group('a session started after ending a synced pause', () {
+    late DateTime clock;
+    late AppController desktop;
+    late String paused;
+    setUp(() async {
+      server.focusRules = true;
+      // Far enough behind the server's clock for a pause to run out.
+      clock = DateTime.now().toUtc().subtract(const Duration(minutes: 40));
+      desktop = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      await desktop.initialize(poll: false);
+      addTearDown(desktop.dispose);
+    });
+    Future<void> syncDesktop() => sync.synchronize(
+      deviceId: desktop.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+    Future<void> startFocus([Duration length = const Duration(hours: 2)]) =>
+        desktop.startSession(length, SessionPhase.focus);
+    void wait([Duration time = const Duration(seconds: 4)]) =>
+        clock = clock.add(time);
+    Map<String, dynamic> sharedFocus() => Map<String, dynamic>.from(
+      server.sharedRows.singleWhere((r) => r['kind'] == 'focus')['value']
+          as Map,
+    );
+    Future<void> pauseAndSync() async {
+      await startFocus();
+      wait();
+      await desktop.pauseSession();
+      paused = desktop.session!.id;
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['paused_left_ms'], isNotNull);
+      wait();
+    }
+
+    Future<void> expectShared(FocusSession next) async {
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], next.id);
+      expect(sharedFocus()['paused_left_ms'], isNull);
+      expect(desktop.session!.id, next.id);
+      expect(desktop.session!.end, next.end);
+      expect(desktop.session!.running(clock), isTrue);
+      expect(desktop.pausedFocus, isNull);
+      expect(sync.notice ?? '', isEmpty);
+      expect(await desktop.sharedState.pending(focusOnly: true), isEmpty);
+    }
+
+    test('keeps running when the pause was ended by hand', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the pause ended by itself', () async {
+      await pauseAndSync();
+      wait(AppController.pauseLimit);
+      await desktop.refresh();
+      expect(desktop.pausedFocus, isNull);
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the pause was resumed and ended', () async {
+      await pauseAndSync();
+      await desktop.resumeSession();
+      final resumed = desktop.session!.id;
+      wait();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+      expect(
+        server.sharedRows
+            .where((r) => r['kind'] == 'session')
+            .map((r) => r['id']),
+        containsAll([paused, resumed, next.id]),
+      );
+    });
+
+    test('keeps running after more pauses before the next sync', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      wait();
+      await desktop.pauseSession();
+      wait();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      await syncDesktop();
+      await expectShared(next);
+    });
+
+    test('keeps running when the answer to the end is lost', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      final next = desktop.session!;
+      server.loseSharedAcks = 1;
+      await expectLater(syncDesktop(), throwsA(anything));
+      expect(server.loseSharedAcks, 0);
+      expect(sharedFocus()['id'], paused);
+      expect(sharedFocus()['paused_left_ms'], isNull);
+      await syncDesktop();
+      await expectShared(next);
+      expect(
+        server.sharedUploads.where(
+          (c) =>
+              c['kind'] == 'focus' &&
+              (c['value'] as Map)['id'] == paused &&
+              !(c['value'] as Map).containsKey('paused_left_ms'),
+        ),
+        hasLength(1),
+      );
+    });
+
+    test('loses when another device changed the shared session', () async {
+      await pauseAndSync();
+      await desktop.endSession();
+      wait();
+      await startFocus();
+      // Resumed elsewhere since this device last synced.
+      final row = server.sharedRows.singleWhere((r) => r['kind'] == 'focus');
+      row['revision'] = ++server.sharedRevision;
+      row['value'] = FocusSession(
+        id: '$paused+phone',
+        phase: SessionPhase.focus,
+        start: clock,
+        end: clock.add(const Duration(hours: 2)),
+      ).toJson();
+      wait();
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], '$paused+phone');
+      expect(desktop.session!.id, '$paused+phone');
+      expect(sync.notice, contains('another device'));
+      expect(await desktop.sharedState.pending(focusOnly: true), isEmpty);
+    });
+
+    test('cannot replace a pause this device never settled', () async {
+      final elsewhere = FocusSession(
+        id: 'phone',
+        phase: SessionPhase.focus,
+        start: clock.subtract(const Duration(minutes: 5)),
+        end: clock.subtract(const Duration(minutes: 1)),
+      );
+      server.sharedRows.add({
+        'kind': 'focus',
+        'id': 'active',
+        'revision': ++server.sharedRevision,
+        'value': {...elsewhere.toJson(), 'paused_left_ms': 60000},
+      });
+      await syncDesktop();
+      // Started before the app took over what the sync brought.
+      expect(desktop.pausedFocus, isNull);
+      await startFocus();
+      expect(await desktop.sharedState.unsentFocusEnd(), isNull);
+      wait();
+      await syncDesktop();
+      await desktop.reloadSharedState();
+      expect(sharedFocus()['id'], 'phone');
+      expect(sharedFocus()['paused_left_ms'], 60000);
+      expect(desktop.pausedFocus?.id, 'phone');
+      expect(sync.notice, contains('another device'));
+    });
+  });
+
+  group('editing a rule again before its sync has finished', () {
+    late AppController controller;
+    Future<void> open(WidgetTester tester) async {
+      controller = AppController(store: store, tracker: NativeTracker());
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      addTearDown(controller.dispose);
+      await controller.saveRule(
+        ActivityRule(
+          id: 'games',
+          name: 'Games',
+          sources: ['web:game.test'],
+          dailyMinutes: 41,
+        ),
+      );
+      tester.view.physicalSize = const Size(1120, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.tap(find.byKey(const ValueKey('nav-2')));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openEditor(WidgetTester tester) async {
+      await tester.tap(find.text('Games').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Edit rule'), findsOneWidget);
+    }
+
+    Future<void> save(WidgetTester tester, int from, int to) async {
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '$from'),
+        '$to',
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Save rule'));
+      await tester.tap(find.text('Save rule'));
+      await tester.pumpAndSettle();
+      expect(controller.rules.single.dailyMinutes, to);
+    }
+
+    Future<void> edit(WidgetTester tester, int from, int to) async {
+      await openEditor(tester);
+      await save(tester, from, to);
+    }
+
+    Future<void> syncNow() => sync.synchronize(
+      deviceId: controller.deviceId,
+      platform: 'Windows',
+      since: since,
+    );
+
+    // Leaves a sync waiting between the rule upload and its end.
+    late Future<void> running;
+    Future<void> holdSync() async {
+      await store.putUsage(interval('held-${server.uploads}'));
+      server.uploadGate = Completer<void>();
+      server.uploadArrived = Completer<void>();
+      running = syncNow();
+      await server.uploadArrived!.future.timeout(const Duration(seconds: 5));
+    }
+
+    Future<void> finishSync() async {
+      server.uploadGate!.complete();
+      await running;
+      await syncNow();
+      await controller.reloadSharedState();
+    }
+
+    Map<dynamic, dynamic> sharedRule() =>
+        server.sharedRows.singleWhere((r) => r['kind'] == 'rule')['value']
+            as Map;
+
+    testWidgets('keeps the second edit', (tester) async {
+      await open(tester);
+      await tester.runAsync(holdSync);
+      expect(sharedRule()['daily_minutes'], 41);
+      await edit(tester, 41, 42);
+      await tester.runAsync(finishSync);
+      expect(sync.conflicts, isEmpty);
+      expect(sharedRule()['daily_minutes'], 42);
+      expect(controller.rules.single.dailyMinutes, 42);
+      await tester.pumpAndSettle();
+
+      // Again, now that the rule is known here at its confirmed revision.
+      await edit(tester, 42, 43);
+      await tester.runAsync(holdSync);
+      await edit(tester, 43, 44);
+      await edit(tester, 44, 45);
+      await tester.runAsync(finishSync);
+      expect(sync.conflicts, isEmpty);
+      expect(sharedRule()['daily_minutes'], 45);
+      expect(controller.rules.single.dailyMinutes, 45);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('keeps the second edit while the first still waits', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.runAsync(() async {
+        await syncNow();
+        await controller.reloadSharedState();
+      });
+      await tester.pumpAndSettle();
+      await edit(tester, 41, 42);
+      await edit(tester, 42, 43);
+      await tester.runAsync(() async {
+        await syncNow();
+        await controller.reloadSharedState();
+      });
+      expect(sync.conflicts, isEmpty);
+      expect(sharedRule()['daily_minutes'], 43);
+      expect(controller.rules.single.dailyMinutes, 43);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('still conflicts with a change from another device', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.runAsync(() async {
+        await syncNow();
+        await controller.reloadSharedState();
+      });
+      await tester.pumpAndSettle();
+      await openEditor(tester);
+      // It arrives here while the editor is open.
+      final row = server.sharedRows.singleWhere((r) => r['kind'] == 'rule');
+      row['revision'] = ++server.sharedRevision;
+      row['value'] = {...row['value'] as Map, 'daily_minutes': 10};
+      await tester.runAsync(syncNow);
+      await save(tester, 41, 42);
+      await tester.runAsync(() async {
+        await syncNow();
+        await controller.reloadSharedState();
+      });
+      expect(sharedRule()['daily_minutes'], 10);
+      expect(controller.rules.single.dailyMinutes, 10);
+      expect(sync.conflicts.single.change.value!['daily_minutes'], 42);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    test('keeps the second of two quick limits from the browser', () async {
+      controller = AppController(store: store, tracker: NativeTracker());
+      await controller.initialize(poll: false);
+      controller.trackingEnabled = true;
+      addTearDown(controller.dispose);
+      await controller.limitSite('game.test', 41);
+      final id = controller.rules.single.id;
+      await holdSync();
+      await controller.limitSite('game.test', 42, rule: id);
+      await finishSync();
+      expect(sync.conflicts, isEmpty);
+      expect(sharedRule()['daily_minutes'], 42);
+      expect(controller.rules.single.dailyMinutes, 42);
     });
   });
 }
