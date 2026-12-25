@@ -31,10 +31,14 @@ class CloudSync extends ChangeNotifier {
   Future<void>? _inFlight;
   Future<void>? _reloading;
 
-  /// Past days rarely change: the last 7 days are fetched on the first sync
-  /// and hourly after, for weekly insights across devices; today every sync.
+  /// AI passes and study periods of past days rarely change: the last 7 days
+  /// are fetched on the first sync and hourly after; today every sync.
   DateTime? _weekFetchedAt;
   static const _weekRefresh = Duration(hours: 1);
+
+  /// Uploads can commit out of order, so a row may appear on the server a
+  /// little after the time it was stamped with.
+  static const _usageOverlap = Duration(minutes: 2);
   Timer? _timer;
   StreamSubscription<AuthState>? _auth;
   bool _busy = false;
@@ -233,6 +237,12 @@ class CloudSync extends ChangeNotifier {
         await _removedHere();
         return;
       }
+      final serverTime = registered
+          .where((row) => row['id'] == deviceId)
+          .firstOrNull?['last_seen_at'];
+      final serverNow = serverTime is String
+          ? DateTime.tryParse(serverTime)?.toUtc()
+          : null;
       await _synchronizeShared(user.id, deviceId);
       _pendingReload = true;
       await _synchronizeEarnedTime(user.id);
@@ -243,7 +253,7 @@ class CloudSync extends ChangeNotifier {
           _weekFetchedAt == null ||
           DateTime.now().difference(_weekFetchedAt!) >= _weekRefresh;
       final today = canonicalDay.isBefore(since) ? canonicalDay : since;
-      final usageSince = fetchWeek
+      final exemptSince = fetchWeek
           ? today.subtract(const Duration(days: 7))
           : today;
       final pending = <UsageInterval>[];
@@ -275,28 +285,25 @@ class CloudSync extends ChangeNotifier {
           await store.markUploaded(interval);
         }
       }
-      // Supabase's row limit is not a day boundary. Fetch every confirmed page.
-      for (var offset = 0; ; offset += 500) {
-        _checkActive(user.id);
-        final rows = await client
-            .from('usage_intervals')
-            .select()
-            .eq('user_id', user.id)
-            .gt('ended_at', usageSince.toIso8601String())
-            .order('id')
-            .range(offset, offset + 499)
-            .timeout(_requestTimeout);
-        _checkActive(user.id);
-        await store.transaction(() async {
-          for (final row in rows) {
-            await store.putUsage(UsageInterval.fromJson(row), pending: false);
-          }
-        });
-        _pendingReload = true;
-        if (rows.length < 500) break;
+      final changedAfter = DateTime.tryParse(
+        await store.setting('usage_cursor') ?? '',
+      )?.toUtc().subtract(_usageOverlap);
+      if (changedAfter == null) {
+        // A fast device clock must not cut the only full download short.
+        final serverDay = serverNow == null
+            ? today
+            : accountDay(serverNow, zone).$1;
+        await _downloadWeek(
+          user.id,
+          (serverDay.isBefore(today) ? serverDay : today).subtract(
+            const Duration(days: 7),
+          ),
+        );
+      } else {
+        await _downloadChangedUsage(user.id, deviceId, changedAfter);
       }
-      await _downloadPasses(user.id, usageSince);
-      await _downloadStudy(user.id, usageSince);
+      await _downloadPasses(user.id, exemptSince);
+      await _downloadStudy(user.id, exemptSince);
       _pendingReload = true;
       final confirmedDevices = await client
           .from('devices')
@@ -307,6 +314,9 @@ class CloudSync extends ChangeNotifier {
       _checkActive(user.id);
       final completed = DateTime.now().toUtc();
       if (fetchWeek) _weekFetchedAt = completed;
+      if (serverNow != null) {
+        await store.saveSetting('usage_cursor', serverNow.toIso8601String());
+      }
       await store.saveSetting('last_usage_sync', completed.toIso8601String());
       devices = [
         for (final device in confirmedDevices)
@@ -320,6 +330,73 @@ class CloudSync extends ChangeNotifier {
       _busy = false;
       _changed();
     }
+  }
+
+  Future<void> _downloadWeek(String owner, DateTime since) async {
+    // Supabase's row limit is not a day boundary. Fetch every confirmed page.
+    for (var offset = 0; ; offset += 500) {
+      _checkActive(owner);
+      final rows = await client
+          .from('usage_intervals')
+          .select()
+          .eq('user_id', owner)
+          .gt('ended_at', since.toIso8601String())
+          .order('id')
+          .range(offset, offset + 499)
+          .timeout(_requestTimeout);
+      await _storeUsage(owner, rows);
+      if (rows.length < 500) break;
+    }
+  }
+
+  /// Pages by key: a row that changes meanwhile moves to the end, and an
+  /// offset would then skip another one.
+  Future<void> _downloadChangedUsage(
+    String owner,
+    String deviceId,
+    DateTime after,
+  ) async {
+    Map<String, dynamic>? last;
+    while (true) {
+      _checkActive(owner);
+      final changed = client
+          .from('usage_intervals')
+          .select()
+          .eq('user_id', owner)
+          .neq('device_id', deviceId);
+      final rows =
+          await (last == null
+                  ? changed.gt('updated_at', after.toIso8601String())
+                  : changed
+                        .gte('updated_at', last['updated_at'] as String)
+                        .or(
+                          'updated_at.gt.${_quoted(last['updated_at'])},'
+                          'id.gt.${_quoted(last['id'])}',
+                        ))
+              .order('updated_at', ascending: true)
+              .order('id', ascending: true)
+              .limit(500)
+              .timeout(_requestTimeout);
+      await _storeUsage(owner, rows);
+      if (rows.length < 500) break;
+      last = rows.last;
+    }
+  }
+
+  static String _quoted(Object? value) =>
+      '"${'$value'.replaceAll(r'\', r'\\').replaceAll('"', r'\"')}"';
+
+  Future<void> _storeUsage(
+    String owner,
+    List<Map<String, dynamic>> rows,
+  ) async {
+    _checkActive(owner);
+    await store.transaction(() async {
+      for (final row in rows) {
+        await store.putUsage(UsageInterval.fromJson(row), pending: false);
+      }
+    });
+    _pendingReload = true;
   }
 
   /// Set when another device removed this one from the account.

@@ -197,7 +197,7 @@ class SharedState {
       id: 'active',
       mutationId: _uuid.v5(
         Namespace.url.value,
-        'grindset:focus-end:${value['id']}:$revision',
+        'grindset:focus-end:${value['id']}:$revision:${value['ended_at']}',
       ),
       baseRevision: revision,
       value: value,

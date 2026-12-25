@@ -131,6 +131,46 @@ begin
 end;
 $$;
 
+-- A session that is over never blocks the next one; a running or paused one does.
+do $$
+declare
+  owner constant uuid := '11111111-1111-4111-8111-111111111111';
+  c record;
+  result jsonb;
+  stored jsonb;
+  incoming jsonb;
+  version bigint;
+begin
+  for c in select * from (values
+    -- name, stored end, stored extra, incoming id, incoming start, incoming end, base is current, applied
+    ('finished, current revision',          interval '-1 minute',  '{}',                       'next',       interval '0',           interval '25 minutes', true,  true),
+    ('finished, sender is behind',          interval '-1 minute',  '{}',                       'next',       interval '0',           interval '25 minutes', false, true),
+    ('older finished, sender is behind',    interval '-1 minute',  '{}',                       'next',       interval '-9 minutes',  interval '-2 minutes', false, false),
+    ('last minute, over for the sender',    interval '59 seconds', '{}',                       'next',       interval '62 seconds',  interval '25 minutes', true,  true),
+    ('last minute, sender is behind',       interval '59 seconds', '{}',                       'next',       interval '62 seconds',  interval '25 minutes', false, true),
+    ('last minute, not over for the sender',interval '50 seconds', '{}',                       'next',       interval '49 seconds',  interval '25 minutes', true,  false),
+    ('over a minute left',                  interval '61 seconds', '{}',                       'next',       interval '62 seconds',  interval '25 minutes', true,  false),
+    ('over a minute left, sender is behind',interval '61 seconds', '{}',                       'next',       interval '62 seconds',  interval '25 minutes', false, false),
+    ('paused, other session',               interval '-1 minute',  '{"paused_left_ms":60000}', 'next',       interval '0',           interval '25 minutes', true,  false),
+    ('paused, other session, behind',       interval '-1 minute',  '{"paused_left_ms":60000}', 'next',       interval '0',           interval '25 minutes', false, false),
+    ('paused, resumed by a fast clock',     interval '5 seconds',  '{"paused_left_ms":60000}', 'shared+2',   interval '10 seconds',  interval '25 minutes', true,  true)
+  ) as cases(name, stored_end, extra, id, started, ended, current, applied) loop
+    select revision into version from public.shared_state where kind='focus' and id='active';
+    perform public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',version,'value',null)),owner);
+    stored := jsonb_build_object('id','shared','phase','focus','started_at',clock_timestamp()-interval '10 minutes','ended_at',clock_timestamp()+c.stored_end,'label','Shared') || c.extra::jsonb;
+    result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(select revision from public.shared_state where kind='focus' and id='active'),'value',stored)),owner);
+    if result->0->'applied'<>'true'::jsonb then raise exception 'Could not prepare: %', c.name; end if;
+    version := (result->0->'record'->>'revision')::bigint;
+    incoming := jsonb_build_object('id',c.id,'phase','focus','started_at',clock_timestamp()+c.started,'ended_at',clock_timestamp()+c.ended,'label','Next');
+    result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',case when c.current then version else version-1 end,'value',incoming)),owner);
+    if (result->0->>'applied')::boolean<>c.applied
+       or (select value from public.shared_state where kind='focus' and id='active')<>(case when c.applied then incoming else stored end) then
+      raise exception 'Wrong answer for a next session: %', c.name;
+    end if;
+  end loop;
+end;
+$$;
+
 -- A second authenticated user sees none of the first user's rows and cannot
 -- use the first user's device as an authenticated mutation identity.
 select set_config('request.jwt.claim.sub','22222222-2222-4222-8222-222222222222',false);
