@@ -1,8 +1,6 @@
 import latest from "@/latest.json";
 import { releasesPage, windowsInstaller, windowsInstallerForVersion } from "@/lib/release";
 
-export const revalidate = 300;
-
 const cacheControl = "public, s-maxage=300, stale-while-revalidate=3600";
 
 function redirect(location: string) {
@@ -24,7 +22,7 @@ export async function GET() {
     const response = await fetch("https://api.github.com/repos/danarrigo/grindset-releases/releases/latest", {
       headers,
       signal: AbortSignal.timeout(4000),
-      next: { revalidate: 300 },
+      cache: "no-store",
     });
     if (response.ok) {
       const installer = windowsInstaller(await response.json());
