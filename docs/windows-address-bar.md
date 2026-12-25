@@ -3,7 +3,7 @@
 When the Grindset extension is not reporting from the browser in front, Windows reads the site from the browser's address bar through UI Automation. The code is `activityState` with `browser: true` in `windows/runner/activity_probe.cpp`. It reads these elements:
 
 - Chromium browsers such as Chrome, Edge, Brave and Opera: the element with class `OmniboxViewViews`.
-- Browsers based on Firefox, such as Firefox and Zen: the element with id `urlbar-input`.
+- Browsers based on Firefox, such as Firefox and Zen: the element with id `urlbar-input`. Zen's little windows have no address bar, so Grindset can't read sites there.
 
 Native code returns only the host and drops paths and queries. While the address bar has keyboard focus, someone may be typing, so Grindset keeps the last site and never returns the text:
 

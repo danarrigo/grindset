@@ -223,7 +223,8 @@ winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, H
     CONTROLTYPEID type = 0;
     if (FAILED(element->get_CurrentControlType(&type))) continue;
     if (type == UIA_DocumentControlTypeId) continue;
-    if (type == UIA_EditControlTypeId && MatchesAddressBar(element.get(), engine)) {
+    if ((type == UIA_EditControlTypeId || type == UIA_ComboBoxControlTypeId) &&
+        MatchesAddressBar(element.get(), engine)) {
       return element;
     }
     if (depth >= kMaxDepth) continue;
@@ -275,9 +276,15 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   if (window != state.window || pid != state.pid) {
     state = AddressBar{state.automation, window, pid};
   }
+  const auto engine = EngineForWindow(window);
+  // Zen rebuilds its bar when Ctrl+T opens it, and the old one stays empty.
+  if (state.bar && !MatchesAddressBar(state.bar.get(), engine)) {
+    state.bar = nullptr;
+    state.searched_at = 0;
+  }
   if (!state.bar && now - state.searched_at >= 5000) {
     state.searched_at = now;
-    state.bar = FindAddressBar(state.automation.get(), window, EngineForWindow(window));
+    state.bar = FindAddressBar(state.automation.get(), window, engine);
   }
   if (!state.bar) {
     state.host.reset();
