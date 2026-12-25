@@ -68,7 +68,11 @@ class BrowserBridge {
   final _requests = <Future<void>>{};
   final _random = Random.secure();
   String _token = '';
-  final _tokens = <String, String>{};
+
+  /// Every browser that loads the extension from the same folder sends the
+  /// same origin, so each origin keeps a token per pairing, oldest first.
+  final _tokens = <String, List<String>>{};
+  static const _maxTokensPerOrigin = 10;
   String? _pairing;
   DateTime? _pairingUntil;
   int _attempts = 0;
@@ -159,11 +163,17 @@ class BrowserBridge {
     if (savedTokens != null) {
       try {
         for (final entry in (jsonDecode(savedTokens) as Map).entries) {
-          if (entry.key is String &&
-              entry.value is String &&
-              _extensionOrigin.hasMatch(entry.key as String)) {
-            _tokens[entry.key as String] = entry.value as String;
+          if (entry.key is! String ||
+              !_extensionOrigin.hasMatch(entry.key as String)) {
+            continue;
           }
+          // Up to 1.14.0 an origin had one token, saved as a string.
+          final saved = switch (entry.value) {
+            final List<dynamic> tokens => tokens,
+            final token => [token],
+          };
+          final tokens = saved.whereType<String>().toList();
+          if (tokens.isNotEmpty) _tokens[entry.key as String] = tokens;
         }
       } on Object {
         // Ignore corrupt token map; legacy token remains usable.
@@ -211,10 +221,12 @@ class BrowserBridge {
     if (candidate.isEmpty) return false;
     if (origin != null) {
       final bound = _tokens[origin];
-      if (bound != null) return _sameSecret(candidate, bound);
+      if (bound != null) {
+        return bound.any((token) => _sameSecret(candidate, token));
+      }
       return _sameSecret(candidate, _token);
     }
-    for (final token in _tokens.values) {
+    for (final token in _tokens.values.expand((tokens) => tokens)) {
       if (_sameSecret(candidate, token)) return true;
     }
     return _sameSecret(candidate, _token);
@@ -317,7 +329,8 @@ class BrowserBridge {
         }
         _pairing = null;
         final issued = _newToken();
-        _tokens[origin!] = issued;
+        final tokens = _tokens.putIfAbsent(origin!, () => [])..add(issued);
+        if (tokens.length > _maxTokensPerOrigin) tokens.removeAt(0);
         await store.saveSetting('browser_pair_tokens', jsonEncode(_tokens));
         _reply(request, 200, {'token': issued});
         return;
