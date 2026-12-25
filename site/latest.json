@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.14.0",
-  "notes": "A rule can have a separate limit for Saturday and Sunday: in a rule with a daily limit, tick Different on weekends. Update Grindset on all your devices together. An older version uses the weekday limit on weekends too, and removes the weekend limit when you edit that rule there."
+  "version": "1.15.0",
+  "notes": "Fixes: a new focus session no longer gets lost after a pause, pairing a second browser keeps the first one connected, and Never mind really cancels a question to the AI. Update Grindset on all your devices together: with strict mode on, an older version can still change the timezone for all of them."
 }
