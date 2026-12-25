@@ -1,4 +1,4 @@
-import {hostFromUrl, websiteHost, buildRules, restrictionForHost, badge, MAX_DYNAMIC_RULES} from "./policy.js";
+import {hostFromUrl, websiteHost, buildRules, restrictionForHost, badge, sameRules, rulesCover, NOT_RUNNING, MAX_DYNAMIC_RULES} from "./policy.js";
 
 const base = "http://127.0.0.1:47831/v1";
 const DISCONNECT_FAILURES = 3;
@@ -19,6 +19,19 @@ let policyUpdate = Promise.resolve();
 let failures;
 let instanceId;
 let lastMedia = {tabId: null, domain: null, playing: false};
+
+// Only errors made here carry words for people; the browser's own never reach them.
+function plain(message, details) {
+  return Object.assign(new Error(message), {plain: true, ...details});
+}
+
+function notRunning() {
+  return plain(NOT_RUNNING, {offline: true});
+}
+
+function errorText(error) {
+  return error?.plain ? error.message : "Something went wrong. Open Grindset and try again.";
+}
 
 async function getInstanceId() {
   if (instanceId) return instanceId;
@@ -50,19 +63,22 @@ async function ensureInit() {
 async function request(path, body, paired = true, timeout = 4000) {
   const {token} = await chrome.storage.local.get("token");
   if (paired && !token) {
-    const error = new Error("Pair this browser with Grindset first.");
-    error.unpaired = true;
-    throw error;
+    throw plain("Pair this browser with Grindset first.", {unpaired: true});
   }
-  const response = await fetch(base + path, {
-    method: body === undefined ? "GET" : "POST",
-    headers: {"Content-Type": "application/json", ...(paired ? {Authorization: `Bearer ${token}`} : {})},
-    body: body === undefined ? undefined : JSON.stringify(body),
-    cache: "no-store", signal: AbortSignal.timeout(timeout),
-  });
+  let response;
+  try {
+    response = await fetch(base + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: {"Content-Type": "application/json", ...(paired ? {Authorization: `Bearer ${token}`} : {})},
+      body: body === undefined ? undefined : JSON.stringify(body),
+      cache: "no-store", signal: AbortSignal.timeout(timeout),
+    });
+  } catch {
+    throw notRunning();
+  }
   if (response.status === 401) await chrome.storage.local.remove("token");
   if (!response.ok) {
-    const error = new Error(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
+    const error = plain(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
     if (response.status === 401) error.unpaired = true;
     error.status = response.status;
     if (response.status === 409) {
@@ -72,7 +88,9 @@ async function request(path, body, paired = true, timeout = 4000) {
     }
     throw error;
   }
-  return response.json();
+  return response.json().catch(error => {
+    throw error instanceof SyntaxError ? error : notRunning();
+  });
 }
 
 function dynamicRuleLimit() {
@@ -89,7 +107,9 @@ function apply(config) {
   policyUpdate = policyUpdate.catch(() => {}).then(async () => {
     const previous = await chrome.declarativeNetRequest.getDynamicRules();
     const rules = buildRules(config, chrome.runtime.getURL("blocked.html"), Date.now(), dynamicRuleLimit());
-    await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: previous.map(rule => rule.id), addRules: rules});
+    if (!sameRules(previous, rules)) {
+      await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: previous.map(rule => rule.id), addRules: rules});
+    }
     const icon = badge(config);
     await chrome.action.setBadgeBackgroundColor({color: icon.color});
     await chrome.action.setBadgeText({text: icon.text});
@@ -229,7 +249,7 @@ async function siteStatus(domain) {
 
 async function limitSite(message) {
   const domain = websiteHost(message.domain);
-  if (!domain) throw new Error("Open a website to limit it.");
+  if (!domain) throw plain("Open a website to limit it.");
   const rule = typeof message.rule === "string" ? message.rule : null;
   const status = await request("/limit", {domain, minutes: message.minutes, rule});
   await syncing?.catch(() => {});
@@ -238,7 +258,17 @@ async function limitSite(message) {
 }
 
 function popupFailure(error) {
-  return {ok: false, error: error.message, unpaired: Boolean(error.unpaired), offline: !error.status, unlockPause: Boolean(error.unlockPause)};
+  return {ok: false, error: errorText(error), unpaired: Boolean(error.unpaired), offline: Boolean(error.offline), unlockPause: Boolean(error.unlockPause)};
+}
+
+// After a failed refresh the rules stay for the grace period, and with them the block.
+async function blockedPageRefresh(domain) {
+  try {
+    return {ok: true, config: await refresh()};
+  } catch (error) {
+    const open = await chrome.declarativeNetRequest.getDynamicRules().then(rules => !rulesCover(rules, websiteHost(domain)), () => false);
+    return {ok: false, error: errorText(error), offline: Boolean(error.offline), open};
+  }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
@@ -249,7 +279,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   (async () => {
     if (message.type === "heartbeat" && sender.tab) { await report(sender, message); return {ok: true}; }
     if (message.type === "pair" && sender.url === chrome.runtime.getURL("setup.html")) {
-      if (!/^\d{6}$/.test(message.code)) throw new Error("Enter the six-digit code shown by Grindset.");
+      if (!/^\d{6}$/.test(message.code)) throw plain("Enter the six-digit code shown by Grindset.");
       const {token} = await request("/pair", {code: message.code}, false);
       await chrome.storage.local.set({token});
       await ensureInit();
@@ -258,7 +288,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return {ok: true};
     }
     if (sender.url?.startsWith(chrome.runtime.getURL("blocked.html")) && message.type === "refresh") {
-      return {ok: true, config: await refresh()};
+      return blockedPageRefresh(message.domain);
     }
     if (sender.url?.startsWith(chrome.runtime.getURL("blocked.html")) && message.type === "close" && sender.tab) {
       await chrome.tabs.remove(sender.tab.id);
@@ -272,8 +302,8 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       }
       return {ok: true, verdict};
     }
-    throw new Error("Unsupported Grindset request.");
-  })().then(reply, error => reply({ok: false, error: error.message}));
+    throw plain("Unsupported Grindset request.");
+  })().then(reply, error => reply({ok: false, error: errorText(error)}));
   return true;
 });
 

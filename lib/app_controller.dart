@@ -300,19 +300,36 @@ class AppController extends ChangeNotifier {
   /// What blocks [source] now and from when until when, for its block
   /// screen. [from] is null for a daily limit, which ends at midnight. Null
   /// when nothing does, or when it is strict mode's own lock.
-  ({String label, DateTime? from, DateTime until})? blockSpan(String source) {
-    (DateTime, DateTime)? latest(Iterable<ScheduleWindow> windows) {
-      (DateTime, DateTime)? found;
-      for (final window in windows) {
-        final span = window.span(now, location);
-        if (span != null && (found == null || span.$2.isAfter(found.$2))) {
-          found = span;
+  ({String label, DateTime? from, DateTime until})? blockSpan(String source) =>
+      _spanFor(source, restrictionForSource(source), {});
+
+  /// [blockSpan] for an already decided [reason]. [spans] remembers each
+  /// rule's current window, and Lock hours' under null, across calls made at
+  /// the same moment.
+  ({String label, DateTime? from, DateTime until})? _spanFor(
+    String source,
+    String? reason,
+    Map<ActivityRule?, (DateTime, DateTime)?> spans,
+  ) {
+    (DateTime, DateTime)? latest(Iterable<(DateTime, DateTime)?> found) {
+      (DateTime, DateTime)? last;
+      for (final span in found) {
+        if (span != null && (last == null || span.$2.isAfter(last.$2))) {
+          last = span;
         }
       }
-      return found;
+      return last;
     }
 
-    switch (restrictionForSource(source)) {
+    (DateTime, DateTime)? windowNow(
+      ActivityRule? rule,
+      Iterable<ScheduleWindow> windows,
+    ) => spans.putIfAbsent(
+      rule,
+      () => latest(windows.map((w) => w.span(now, location))),
+    );
+
+    switch (reason) {
       case 'Focus session in progress':
         final current = session;
         // Paused, it has no end yet.
@@ -323,14 +340,14 @@ class AppController extends ChangeNotifier {
           until: current.end,
         );
       case 'Lock hours':
-        final span = latest(focusHours);
+        final span = windowNow(null, focusHours);
         if (span == null) return null;
         return (label: 'Lock hours', from: span.$1, until: span.$2);
       case 'Scheduled restriction':
         final span = latest([
           for (final rule in rules)
             if (rule.sources.any((s) => matchesSource(s, source)))
-              ...rule.schedules,
+              windowNow(rule, rule.schedules),
         ]);
         if (span == null) return null;
         return (label: 'Scheduled block', from: span.$1, until: span.$2);
@@ -2987,6 +3004,7 @@ class AppController extends ChangeNotifier {
     final blocked = <Map<String, String>>[];
     // Hundreds of sites share a few rules: decide each rule once.
     final reasons = <ActivityRule, String?>{};
+    final spans = <ActivityRule?, (DateTime, DateTime)?>{};
     for (final source
         in rules
             .expand((rule) => rule.sources)
@@ -2996,7 +3014,7 @@ class AppController extends ChangeNotifier {
       if (host == null) continue;
       final reason = restrictionForSource('web:$host', reasons: reasons);
       if (trackingEnabled && reason != null) {
-        final span = blockSpan('web:$host');
+        final span = _spanFor('web:$host', reason, spans);
         blocked.add({
           'domain': host,
           'reason': reason,

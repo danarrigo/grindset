@@ -506,3 +506,139 @@ test("failed polls keep counting across a service worker restart", async () => {
     Date.now = realNow;
   }
 });
+
+function fakeExtension({rules = [], tabs = [], token = "paired"} = {}) {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  const browser = {listeners, rules, writes: 0, redirected: [], token};
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token: browser.token}), set: async () => {}, remove: async () => { browser.token = undefined; }}},
+    declarativeNetRequest: {
+      getDynamicRules: async () => browser.rules,
+      updateDynamicRules: async ({addRules}) => { browser.writes++; browser.rules = addRules; },
+    },
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}},
+    tabs: {query: async () => tabs, update: async id => { browser.redirected.push(id); }, onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {get: async () => ({focused: true}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  browser.send = (message, page) => new Promise(resolve => {
+    listeners.message(message, {url: `chrome-extension://fixture/${page}`, tab: {id: 1}}, resolve);
+  });
+  return browser;
+}
+
+const answer = body => async () => ({ok: true, status: 200, json: async () => body});
+const NOT_RUNNING = "Grindset isn't running on this PC. Open it and try again.";
+
+// What a browser may hand back: other key order, and unset fields spelled out.
+function asReturned(rule) {
+  return {
+    condition: {...Object.fromEntries(Object.entries(rule.condition).reverse()), urlFilter: null, isUrlFilterCaseSensitive: false, initiatorDomains: [], tabIds: undefined},
+    action: {redirect: {...rule.action.redirect, url: null, transform: {}}, type: rule.action.type},
+    priority: rule.priority,
+    id: rule.id,
+  };
+}
+
+test("rules are written only when they differ from what the browser has", async () => {
+  let blocked = [{domain: "youtube.com"}, {domain: "reddit.com"}];
+  const browser = fakeExtension({tabs: [{id: 4, url: "https://youtube.com/"}]});
+  globalThis.fetch = async () => ({ok: true, status: 200, json: async () => ({enabled: true, blocked})});
+  await import(`./background.js?case=writes-${Date.now()}`);
+
+  await browser.listeners.alarm();
+  assert.equal(browser.writes, 1);
+  browser.rules = browser.rules.map(asReturned).reverse();
+  browser.redirected.length = 0;
+  await browser.listeners.alarm();
+  assert.equal(browser.writes, 1);
+  assert.ok(browser.redirected.includes(4), "blocked tabs are still redirected");
+
+  browser.rules = [];
+  await browser.listeners.alarm();
+  assert.equal(browser.writes, 2, "lost rules are restored");
+  assert.equal(browser.rules.length, 2);
+
+  blocked = [{domain: "youtube.com"}];
+  await browser.listeners.alarm();
+  assert.equal(browser.writes, 3);
+  assert.equal(browser.rules.length, 1);
+});
+
+test("a refused connection or a timeout is put in plain words on every page", async () => {
+  const failures = [
+    new TypeError("Failed to fetch"),
+    new TypeError("NetworkError when attempting to fetch resource."),
+    new DOMException("signal timed out", "TimeoutError"),
+  ];
+  const browser = fakeExtension();
+  globalThis.fetch = answer({enabled: false});
+  await import(`./background.js?case=plain-${Date.now()}`);
+  for (const failure of failures) {
+    for (const thrower of [async () => { throw failure; }, async () => ({ok: true, status: 200, json: async () => { throw failure; }})]) {
+      globalThis.fetch = thrower;
+      assert.equal((await browser.send({type: "pair", code: "123456"}, "setup.html")).error, NOT_RUNNING);
+      assert.equal((await browser.send({type: "status", domain: "youtube.com"}, "popup.html")).error, NOT_RUNNING);
+      assert.equal((await browser.send({type: "refresh", domain: "youtube.com"}, "blocked.html")).error, NOT_RUNNING);
+      assert.equal((await browser.send({type: "pass", domain: "youtube.com", reason: "x"}, "blocked.html")).error, NOT_RUNNING);
+    }
+  }
+});
+
+test("other browser and JavaScript errors never reach a person", async () => {
+  const browser = fakeExtension();
+  globalThis.fetch = async () => ({ok: true, status: 200, json: async () => { throw new SyntaxError("Unexpected token < in JSON"); }});
+  await import(`./background.js?case=internal-${Date.now()}`);
+  const generic = "Something went wrong. Open Grindset and try again.";
+  assert.equal((await browser.send({type: "pair", code: "123456"}, "setup.html")).error, generic);
+  chrome.storage.local.get = async () => { throw new Error("IO error: .../LOCK: File currently in use."); };
+  assert.equal((await browser.send({type: "status", domain: "youtube.com"}, "popup.html")).error, generic);
+  assert.equal((await browser.send({type: "refresh", domain: "youtube.com"}, "blocked.html")).error, generic);
+
+  chrome.storage.local.get = async () => ({token: "paired"});
+  globalThis.fetch = async () => ({ok: false, status: 403, json: async () => ({})});
+  assert.equal((await browser.send({type: "pair", code: "000000"}, "setup.html")).error, "Open Grindset and check the local connection or pairing code.");
+  chrome.storage.local.get = async () => ({});
+  assert.equal((await browser.send({type: "status", domain: "youtube.com"}, "popup.html")).error, "Pair this browser with Grindset first.");
+});
+
+test("the blocked page is told the site is open only once its rules are lifted", async () => {
+  const realNow = Date.now;
+  let clock = 3_000_000;
+  Date.now = () => clock;
+  try {
+    const browser = fakeExtension();
+    // The block ends ten seconds in, but only the app could lift its rule.
+    const until = new Date(clock + 10000).toISOString();
+    globalThis.fetch = answer({enabled: true, blocked: [{domain: "youtube.com", until}]});
+    await import(`./background.js?case=open-${realNow()}`);
+    const ask = domain => browser.send({type: "refresh", domain}, "blocked.html");
+    assert.equal((await ask("youtube.com")).ok, true);
+
+    globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
+    for (const wait of [0, 15000, 14000]) {
+      clock += wait;
+      const held = await ask("m.youtube.com");
+      assert.deepEqual([held.ok, held.offline, held.open], [false, true, false]);
+      assert.equal((await ask("example.com")).open, true, "no rule covers it");
+    }
+    clock += 2000;
+    assert.equal((await ask("youtube.com")).open, true);
+    assert.deepEqual(browser.rules, []);
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("a lost pairing lifts the rules, so the blocked page may open the site", async () => {
+  const browser = fakeExtension();
+  globalThis.fetch = answer({enabled: true, blocked: [{domain: "youtube.com"}]});
+  await import(`./background.js?case=unpaired-${Date.now()}`);
+  await browser.send({type: "refresh", domain: "youtube.com"}, "blocked.html");
+  globalThis.fetch = async () => ({ok: false, status: 401, json: async () => ({})});
+  const lost = await browser.send({type: "refresh", domain: "youtube.com"}, "blocked.html");
+  assert.deepEqual(lost, {ok: false, error: "Pair this browser with Grindset again.", offline: false, open: true});
+});

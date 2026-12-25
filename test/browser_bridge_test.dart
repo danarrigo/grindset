@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,25 @@ import 'package:grindset/platform/native_tracker.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 const _origin = 'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+/// Counts how often the whole list is read from its start.
+class _CountingList extends ListBase<UsageInterval> {
+  _CountingList(this._items);
+  final List<UsageInterval> _items;
+  int passes = 0;
+  @override
+  int get length => _items.length;
+  @override
+  set length(int value) => _items.length = value;
+  @override
+  UsageInterval operator [](int index) {
+    if (index == 0) passes++;
+    return _items[index];
+  }
+
+  @override
+  void operator []=(int index, UsageInterval value) => _items[index] = value;
+}
 
 class _Windows extends NativeTracker {
   _Windows(this.source);
@@ -250,6 +270,68 @@ void main() {
     expect((await request('/v1/rules')).$2['blocked'], isEmpty);
     now = now.add(const Duration(minutes: 20));
     expect((await request('/v1/rules')).$2['blocked'], hasLength(1));
+  });
+
+  test('the rules answer reads the day once per limit, not once per site', () async {
+    controller.trackingEnabled = true;
+    ScheduleWindow daily(int start, int end) => ScheduleWindow(
+      weekdays: [1, 2, 3, 4, 5, 6, 7],
+      startMinute: start,
+      endMinute: end,
+    );
+    final minute = now.hour * 60 + now.minute;
+    controller.timezone = 'UTC';
+    controller.rules = [
+      ActivityRule(
+        id: 'video',
+        name: 'Video',
+        sources: [for (var i = 0; i < 20; i++) 'web:video$i.test'],
+        dailyMinutes: 1,
+      ),
+      ActivityRule(
+        id: 'social',
+        name: 'Social',
+        sources: ['web:social.test', 'web:both.test'],
+        schedules: [daily((minute + 1430) % 1440, (minute + 30) % 1440)],
+      ),
+      ActivityRule(
+        id: 'late',
+        name: 'Late',
+        sources: ['web:both.test'],
+        schedules: [daily((minute + 1420) % 1440, (minute + 90) % 1440)],
+      ),
+    ];
+    final usage = _CountingList([
+      UsageInterval(
+        id: 'u',
+        deviceId: 'phone',
+        source: 'web:video0.test',
+        start: now.subtract(const Duration(minutes: 2)),
+        end: now,
+      ),
+    ]);
+    controller.usage = usage;
+
+    final blocked = controller.websiteRestrictions()['blocked'] as List;
+    expect(blocked, hasLength(22));
+    // Once for the daily limit and once for the earned minutes.
+    expect(usage.passes, lessThanOrEqualTo(2));
+    for (final entry in blocked.cast<Map<String, String>>()) {
+      final span = controller.blockSpan('web:${entry['domain']}')!;
+      expect(
+        (entry['label'], entry['from'], entry['until']),
+        (
+          span.label,
+          span.from?.toIso8601String(),
+          span.until.toIso8601String(),
+        ),
+      );
+    }
+    String until(String domain) =>
+        (blocked.firstWhere((e) => (e as Map)['domain'] == domain)
+                as Map)['until']
+            as String;
+    expect(until('both.test'), isNot(until('social.test')));
   });
 
   group('AI time on an address that only leads to another site', () {

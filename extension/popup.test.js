@@ -61,7 +61,7 @@ test("a limit shared with other apps names its rule and has no button", () => {
 
 test("not paired, app closed, tracking off and an older app each say so", () => {
   assert.deepEqual(popupView({ok: false, unpaired: true}, "youtube.com").message, {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair browser extension.", pair: true});
-  assert.equal(popupView({ok: false, offline: true}, "youtube.com").message.text, "Open Grindset on this PC.");
+  assert.equal(popupView({ok: false, offline: true}, "youtube.com").message.text, "Grindset isn't running on this PC. Open it and try again.");
   const off = popupView(ok({enabled: false}), "youtube.com");
   assert.equal(off.message.text, "Tracking is off in Grindset, so nothing is blocked.");
   assert.equal(off.site, null);
@@ -171,8 +171,11 @@ test("the popup asks about the host only, and an older app still gives earned ti
 
 test("a saved limit applies at once, and a refusal keeps the app's words", async () => {
   let limit = reply(200, {enabled: true, site: {name: "YouTube", limit: {rule: "r", name: "YouTube", minutes: 30, left: 30, own: true}}});
-  const browser = fakeBrowser(path => path === "/v1/limit" ? limit : reply(200, {enabled: true, blocked: []}));
+  let blocked = [];
+  const browser = fakeBrowser(path => path === "/v1/limit" ? limit : reply(200, {enabled: true, blocked}));
   await import(`./background.js?limit=${Date.now()}`);
+  await browser.send({type: "status", domain: "youtube.com"});
+  blocked = [{domain: "youtube.com"}];
   const before = browser.updates();
   const saved = await browser.send({type: "limit", domain: "youtube.com", minutes: 30, rule: null});
   assert.equal(saved.ok, true);
@@ -188,5 +191,5 @@ test("a saved limit applies at once, and a refusal keeps the app's words", async
   assert.equal((await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"})).unlockPause, true);
 
   globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
-  assert.equal(refusalMessage(await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"})), "Open Grindset on this PC.");
+  assert.equal(refusalMessage(await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"})), "Grindset isn't running on this PC. Open it and try again.");
 });

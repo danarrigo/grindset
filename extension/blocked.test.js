@@ -59,14 +59,36 @@ test("nothing is drawn before the first answer, so the block never seems over", 
   assert.equal($("back").textContent, "Back to work");
 });
 
-test("when Grindset can't be reached, the button opens the site", async () => {
-  const {$, replaced, sent} = page([{ok: false, error: "Open Grindset and check the local connection or pairing code."}]);
+const unreachable = open => ({ok: false, error: "Grindset isn't running on this PC. Open it and try again.", offline: true, open});
+
+test("once the rules are lifted without Grindset, the button opens the site", async () => {
+  const {$, replaced, sent} = page([unreachable(true)]);
   await load("unavailable");
-  assert.equal($("status").textContent, "Open Grindset and check the local connection or pairing code.");
+  assert.equal($("status").textContent, "Grindset isn't running on this PC, so nothing is blocked. Open it to turn your rules back on.");
   assert.equal($("back").textContent, "Open the site");
+  assert.deepEqual(sent[0], {type: "refresh", domain: "youtube.com"});
   $("back").listeners.click();
   assert.deepEqual(replaced, ["https://youtube.com/watch?v=1"]);
   assert.ok(!sent.some(message => message.type === "close"));
+});
+
+test("while the rules still hold without Grindset, the button does not offer the site", async () => {
+  const {$, replaced, sent} = page([unreachable(false)]);
+  await load("grace");
+  assert.equal($("status").textContent, "Grindset isn't running on this PC. This site opens again shortly. Open Grindset to keep your rules on.");
+  assert.equal($("back").textContent, "Back to work");
+  $("back").listeners.click();
+  assert.deepEqual(replaced, []);
+  assert.ok(sent.some(message => message.type === "close"));
+});
+
+test("a failed question to the AI never shows the browser's own words", async () => {
+  const {$} = page([{ok: true, config: {...blocking.config, askAi: true}}]);
+  await load("ask");
+  globalThis.chrome.runtime.sendMessage = async () => { throw new Error("Could not establish connection. Receiving end does not exist."); };
+  $("why").value = "Lecture";
+  await $("ask").listeners.submit({preventDefault() {}});
+  assert.equal($("verdict").textContent, "Could not ask. Try again.");
 });
 
 test("while the block holds, the button goes back to work", async () => {
