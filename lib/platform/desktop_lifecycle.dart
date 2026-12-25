@@ -8,6 +8,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 
 import 'native_tracker.dart';
+import 'windows_startup.dart';
 
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:tray_manager/legacy.dart';
@@ -19,12 +20,16 @@ class DesktopLifecycle with WindowListener, TrayListener {
     required this.quit,
     this.manageStartup = true,
     LaunchAtStartup? startup,
+    bool Function(String name)? turnedOff,
     TrayManager? tray,
   }) : _startup = startup ?? launchAtStartup,
+       _turnedOff = turnedOff ?? startupTurnedOff,
        _tray = tray ?? trayManager;
+  static const _startupName = 'Grindset';
   final Future<void> Function() quit;
   final bool manageStartup;
   final LaunchAtStartup _startup;
+  final bool Function(String name) _turnedOff;
   final TrayManager _tray;
   Future<void> _restrictionWork = Future.value();
   int _restrictionEpoch = 0;
@@ -39,7 +44,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
     await windowManager.ensureInitialized();
     if (manageStartup) {
       _startup.setup(
-        appName: 'Grindset',
+        appName: _startupName,
         appPath: Platform.resolvedExecutable,
         args: ['--background'],
       );
@@ -88,6 +93,12 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   Future<void> enableStartup() async {
     if (manageStartup) await _startup.enable();
+  }
+
+  /// Puts back a startup entry that was lost, as after a reinstall. One that
+  /// was turned off in Task Manager or Windows Settings stays off.
+  Future<void> restoreStartup() async {
+    if (manageStartup && !_turnedOff(_startupName)) await _startup.enable();
   }
 
   Future<void> disableStartup() async {

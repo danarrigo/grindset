@@ -82,7 +82,7 @@ export default function Home() {
                     </h1>
                     <div>
                       <p className="lede">
-                        Grindset blocks the apps and sites that eat your day. To loosen a block you explain why, and an
+                        Grindset blocks the apps and sites that eat your day. To open one anyway, you explain why, and an
                         AI decides if it’s a real need or just an urge.
                       </p>
                       <div className="hero-actions">

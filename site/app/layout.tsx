@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://grindset.now"),
   title: { default: "Grindset: you can't talk your way out of focus", template: "%s · Grindset" },
   description:
-    "A free focus timer and blocker for Windows and your browser. No override button: to loosen a block you explain why, and an AI decides if it's a real need.",
+    "A free focus timer and blocker for Windows and your browser. No override button: to open a blocked app or site, you explain why, and an AI decides if it's a real need.",
   icons: { icon: "/icon.svg" },
   openGraph: { siteName: "Grindset", type: "website" },
 };

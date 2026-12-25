@@ -16,7 +16,7 @@ vi.mock("lenis", () => ({
 test("SmoothScroll starts Lenis once with native touch and reduced motion respected, and stops it on unmount", async () => {
   const { SmoothScroll } = await import("@/components/smooth-scroll");
   const view = render(<SmoothScroll />);
-  expect(created).toEqual([{ autoRaf: true, anchors: true, lerp: 0.1 }]);
+  expect(created).toEqual([{ autoRaf: true, anchors: true, lerp: 0.1, stopInertiaOnNavigate: true }]);
   const options = created[0] as Record<string, unknown>;
   expect(options.syncTouch).toBeUndefined();
   expect(options.respectReducedMotion).toBeUndefined();
