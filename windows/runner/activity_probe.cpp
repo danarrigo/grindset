@@ -1,4 +1,5 @@
 #include "activity_probe.h"
+#include "address_text.h"
 #include "windows_apps.h"
 
 #include <windows.h>
@@ -35,7 +36,7 @@ struct PendingActivity {
 
 // What a browser's address bar says about the tab in front.
 struct BarReading {
-  // The site; empty on a new tab, unset when the bar can't tell.
+  // The site; empty when no website is open, unset when the bar can't tell.
   std::optional<std::string> host;
   // Another address is being typed, so the site may not be in front any more.
   bool typing = false;
@@ -67,13 +68,6 @@ struct ActivityProbeState {
 };
 
 namespace {
-std::wstring Lower(std::wstring text) {
-  std::transform(text.begin(), text.end(), text.begin(), [](wchar_t c) {
-    return static_cast<wchar_t>(std::towlower(c));
-  });
-  return text;
-}
-
 bool HasActiveAudio(DWORD pid) {
   winrt::com_ptr<IMMDeviceEnumerator> devices;
   if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -151,40 +145,12 @@ struct AddressBar {
 
 enum class BrowserEngine { kUnknown, kChromium, kGecko };
 
-std::wstring WindowExecutable(HWND window) {
-  DWORD pid = 0;
-  GetWindowThreadProcessId(window, &pid);
-  if (pid == 0) return L"";
-  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
-  if (!process) return L"";
-  wchar_t image[32768];
-  DWORD size = static_cast<DWORD>(std::size(image));
-  std::wstring executable;
-  if (QueryFullProcessImageNameW(process, 0, image, &size)) {
-    executable = Lower(std::wstring(image, size));
-    executable = executable.substr(executable.find_last_of(L"\\/") + 1);
-  }
-  CloseHandle(process);
-  return executable;
-}
-
+// By window class, so browsers based on Chromium or Firefox need no list.
 BrowserEngine EngineForWindow(HWND window) {
-  const auto exe = WindowExecutable(window);
-  if (exe.empty()) return BrowserEngine::kUnknown;
-  static const wchar_t* gecko[] = {
-    L"firefox.exe", L"zen.exe", L"librewolf.exe", L"floorp.exe", L"waterfox.exe",
-    L"palemoon.exe", L"tor.exe",
-  };
-  for (const auto* name : gecko) {
-    if (exe == name) return BrowserEngine::kGecko;
-  }
-  static const wchar_t* chromium[] = {
-    L"chrome.exe", L"msedge.exe", L"brave.exe", L"vivaldi.exe", L"opera.exe",
-    L"chromium.exe", L"arc.exe", L"thorium.exe",
-  };
-  for (const auto* name : chromium) {
-    if (exe == name) return BrowserEngine::kChromium;
-  }
+  wchar_t name[64]{};
+  GetClassNameW(window, name, static_cast<int>(std::size(name)));
+  if (wcscmp(name, L"MozillaWindowClass") == 0) return BrowserEngine::kGecko;
+  if (wcsncmp(name, L"Chrome_WidgetWin_", 17) == 0) return BrowserEngine::kChromium;
   return BrowserEngine::kUnknown;
 }
 
@@ -240,26 +206,6 @@ winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, H
   return nullptr;
 }
 
-std::wstring HostOf(std::wstring text) {
-  if (text.empty()) return L"";
-  const auto delim = text.find_first_of(L"/?#");
-  const auto scheme = text.find(L"://");
-  if (scheme != std::wstring::npos && (delim == std::wstring::npos || scheme < delim)) {
-    const auto name = Lower(text.substr(0, scheme));
-    if (name != L"http" && name != L"https") return L"";
-    text = text.substr(scheme + 3);
-  }
-  text = text.substr(0, text.find_first_of(L"/?#"));
-  if (text.empty() || text.find_first_of(L" \t\r\n") != std::wstring::npos) return L"";
-  if (const auto at = text.rfind(L'@'); at != std::wstring::npos) text = text.substr(at + 1);
-  text = Lower(text.substr(0, text.find(L':')));
-  if (text.size() > 253 || text.find(L'.') == std::wstring::npos) return L"";
-  for (const auto c : text) {
-    if (!(std::iswalnum(c) || c == L'.' || c == L'-')) return L"";
-  }
-  return text;
-}
-
 bool SameSite(const std::wstring& a, const std::wstring& b) {
   const auto bare = [](const std::wstring& host) { return host.rfind(L"www.", 0) == 0 ? host.substr(4) : host; };
   return bare(a) == bare(b);
@@ -308,13 +254,12 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   VariantClear(&value);
   const auto shown = HostOf(text);
   if (!has_focus) {
-    state.host.reset();
-    if (!shown.empty()) state.host = shown;
+    state.host = shown;
   } else if (text.empty()) {
     state.host = L"";
   } else {
     // While the bar has focus its value is typed text, so keep the site read before.
-    state.typing = state.host && !state.host->empty() && !SameSite(shown, *state.host);
+    state.typing = state.host && !state.host->empty() && !(shown && SameSite(*shown, *state.host));
   }
 }
 

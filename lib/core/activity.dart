@@ -33,24 +33,38 @@ bool syncableSource(String source) {
   return trimmed.split('.').every(_hostLabel.hasMatch);
 }
 
-const _windowsCompanions = {
+const _companions = {
   'windows:steam.exe': 'windows:steamwebhelper.exe',
   'windows:xboxpcapp.exe': 'windows:xboxpcappce.exe',
+  'windows:riotclientservices.exe': 'windows:riot client.exe',
+  'windows:leagueclient.exe': 'windows:leagueclientux.exe',
+  'windows:minecraftlauncher.exe': 'windows:minecraft.exe',
+  // Minecraft's own Java counts as Minecraft (NativeTracker.windowsExecutable).
+  'windows:javaw.exe': 'windows:minecraft.exe',
+  'web:copilot.microsoft.com': 'web:copilot.com',
+  'web:office.com': 'web:m365.cloud.microsoft',
+  'android:com.microsoft.copilot': 'android:com.microsoft.office.officehubrow',
 };
 
-/// The app a companion process belongs to, otherwise [source] itself.
+/// What a rule for [source] covers besides it: the process that owns the
+/// app's window, or the address or app it moved to.
+String? companionOf(String source) => _companions[source
+        .startsWith('windows:')
+    ? source.toLowerCase()
+    : source];
+
+/// The app a companion belongs to, otherwise [source] itself.
 String primarySource(String source) {
   final lower = source.toLowerCase();
-  for (final MapEntry(:key, :value) in _windowsCompanions.entries) {
+  for (final MapEntry(:key, :value) in _companions.entries) {
     if (value == lower) return key;
   }
   return source;
 }
 
-/// Whether [sources] has [source], or the app it is a companion process of.
+/// Whether [sources] has [source], or the app it is a companion of.
 bool namesSource(Set<String> sources, String source) =>
-    sources.contains(source) ||
-    sources.any((s) => _windowsCompanions[s.toLowerCase()] == source);
+    sources.contains(source) || sources.any((s) => companionOf(s) == source);
 
 const _redirects = {
   'youtu.be': 'youtube.com',
@@ -58,6 +72,11 @@ const _redirects = {
   'twitter.com': 'x.com',
   'threads.net': 'threads.com',
   'gmail.com': 'mail.google.com',
+  'chat.openai.com': 'chatgpt.com',
+  'max.com': 'hbomax.com',
+  'copilot.microsoft.com': 'copilot.com',
+  'office.com': 'm365.cloud.microsoft',
+  'microsoft365.com': 'm365.cloud.microsoft',
 };
 
 /// The source a pass asked for [source] opens: the site a redirecting address
@@ -89,11 +108,15 @@ bool matchesSource(String ruleSource, String observedSource) {
 }
 
 bool _matchesSource(String ruleSource, String observedSource) {
+  final companion = companionOf(ruleSource);
+  return _covers(ruleSource, observedSource) ||
+      (companion != null && _covers(companion, observedSource));
+}
+
+bool _covers(String ruleSource, String observedSource) {
   if (ruleSource.startsWith('windows:') &&
       observedSource.startsWith('windows:')) {
-    final rule = ruleSource.toLowerCase();
-    final observed = observedSource.toLowerCase();
-    return rule == observed || _windowsCompanions[rule] == observed;
+    return ruleSource.toLowerCase() == observedSource.toLowerCase();
   }
   if (!ruleSource.startsWith('web:') || !observedSource.startsWith('web:')) {
     return ruleSource == observedSource;

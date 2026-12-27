@@ -59,6 +59,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+      - run: g++ -std=c++17 -Wall -Wextra -Iwindows/runner test/native/address_text_test.cpp -o "$RUNNER_TEMP/address_text_test" && "$RUNNER_TEMP/address_text_test"
       - run: node --test extension/*.test.js test/site/*.test.mjs test/tool/*.test.mjs
 
   hosted-migrations:

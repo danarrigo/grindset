@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart';
 
 import '../core/activity.dart';
+import 'windows_browsers.dart';
 
 class AndroidTrackingStatus {
   const AndroidTrackingStatus({
@@ -176,6 +177,24 @@ class NativeTracker {
     }
   }
 
+  /// The browsers Windows lists as installed.
+  Set<String> installedBrowsers() =>
+      Platform.isWindows ? windowsBrowsers() : const {};
+
+  /// The program at [path], by its file name. Minecraft runs in the Java its
+  /// launcher brings along, so that Java is Minecraft. Other Java apps are not.
+  /// Executable in restriction_window.cpp must agree.
+  @visibleForTesting
+  static String windowsExecutable(String path) {
+    final lower = path.toLowerCase();
+    final name = p.windows.basename(lower);
+    return name == 'javaw.exe' && _minecraftJava.hasMatch(lower)
+        ? 'minecraft.exe'
+        : name;
+  }
+
+  static final _minecraftJava = RegExp('java-runtime-|jre-legacy|minecraft');
+
   static String? _processExecutableName(int processId) {
     final size = calloc<Uint32>()..value = 32768;
     final buffer = wsalloc(32768);
@@ -186,7 +205,7 @@ class NativeTracker {
           QueryFullProcessImageName(process, 0, buffer, size) == 0) {
         return null;
       }
-      return p.windows.basename(buffer.toDartString()).toLowerCase();
+      return windowsExecutable(buffer.toDartString());
     } finally {
       if (process != 0) CloseHandle(process);
       calloc.free(size);
@@ -238,7 +257,7 @@ class NativeTracker {
   }) {
     final source = hostedName ?? name;
     if (['lockapp.exe', 'logonui.exe'].contains(source)) return null;
-    // Never read or store window titles or executable paths.
+    // Window titles are never read, and executable paths never leave here.
     return ForegroundApp(
       'windows:$source',
       source.replaceFirst(RegExp(r'\.exe$'), ''),

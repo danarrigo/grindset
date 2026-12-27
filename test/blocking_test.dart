@@ -30,6 +30,8 @@ class _ForegroundFixture extends NativeTracker {
   final askedForHost = <bool>[];
   var closedTabs = 0;
   @override
+  Set<String> installedBrowsers() => const {'windows:new-browser.exe'};
+  @override
   Future<WindowsActivityStatus> windowsActivity(
     int processId, {
     bool browser = false,
@@ -160,6 +162,53 @@ void main() {
         expect(controller.blockedSource, isNull);
       },
     );
+
+    for (final browser in ['vivaldi', 'arc', 'comet', 'new-browser']) {
+      test('a blocked site is closed in $browser too', () async {
+        tracker.source = 'windows:$browser.exe';
+        await controller.startSession(
+          const Duration(minutes: 25),
+          SessionPhase.focus,
+        );
+        await controller.refresh();
+        expect(tracker.askedForHost.last, isTrue);
+        expect(tracker.closedTabs, 1);
+      });
+    }
+
+    test('an app that is no browser is never asked for a site', () async {
+      tracker.source = 'windows:discord.exe';
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.refresh();
+      expect(tracker.askedForHost.last, isFalse);
+      expect(tracker.closedTabs, 0);
+    });
+
+    test('a rule covers the address a site moved to', () async {
+      await controller.saveRule(
+        ActivityRule(
+          id: 'ai',
+          name: 'AI',
+          sources: ['web:copilot.microsoft.com'],
+        ),
+      );
+      tracker.host = 'copilot.com';
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      expect(
+        (controller.websiteRestrictions()['blocked'] as List).map(
+          (site) => (site as Map)['domain'],
+        ),
+        containsAll(['copilot.microsoft.com', 'copilot.com']),
+      );
+      await controller.refresh();
+      expect(tracker.closedTabs, 1);
+    });
 
     Future<Duration> videoTime() async {
       await controller.reloadUsage();

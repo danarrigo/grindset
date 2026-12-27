@@ -1,7 +1,47 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/platform/windows_browsers.dart';
 
 void main() {
+  test("Minecraft's own Java is Minecraft, other Java apps are not", () {
+    for (final path in [
+      r'C:\Users\Me\AppData\Local\Packages\Microsoft.4297127D64EC6_8wekyb3d8bbwe\LocalCache\Local\runtime\java-runtime-delta\windows-x64\java-runtime-delta\bin\javaw.exe',
+      r'C:\Users\Me\AppData\Roaming\PrismLauncher\java\java-runtime-epsilon\bin\javaw.exe',
+      r'C:\Users\Me\AppData\Roaming\.minecraft\runtime\jre-legacy\windows-x64\jre-legacy\bin\JavaW.exe',
+      r'C:\XboxGames\Minecraft Launcher\Content\Minecraft.exe',
+    ]) {
+      expect(NativeTracker.windowsExecutable(path), 'minecraft.exe');
+    }
+    for (final (path, name) in [
+      (r'C:\Program Files\Archi\jre\bin\javaw.exe', 'javaw.exe'),
+      (r'C:\Program Files\Java\jdk-21\bin\javaw.exe', 'javaw.exe'),
+      (r'C:\Minecraft\tools\Editor.exe', 'editor.exe'),
+    ]) {
+      expect(NativeTracker.windowsExecutable(path), name);
+    }
+  });
+
+  test('a browser is read from its registry command', () {
+    expect(
+      browserSource(r'"C:\Program Files\Vivaldi\Application\vivaldi.exe"'),
+      'windows:vivaldi.exe',
+    );
+    expect(
+      browserSource(r'"C:\My Browser\Some.Browser.EXE" --start "x.exe"'),
+      'windows:some.browser.exe',
+    );
+    expect(
+      browserSource(r'C:\Program Files\Internet Explorer\iexplore.exe'),
+      'windows:iexplore.exe',
+    );
+    expect(browserSource(r'C:\Tools\open.cmd'), isNull);
+    expect(browserSource(''), isNull);
+  });
+
+  test('Windows lists its installed browsers', () {
+    expect(windowsBrowsers(), contains('windows:iexplore.exe'));
+  }, testOn: 'windows');
+
   test(
     'a Store app is named after the hosted app but keeps the frame host pid',
     () {

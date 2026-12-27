@@ -216,6 +216,13 @@ class AppController extends ChangeNotifier {
   String? _foregroundSource;
   DateTime _foregroundSince = DateTime.utc(0);
 
+  /// The browsers Windows lists as installed, also those the catalog lacks.
+  Set<String> _installedBrowsers = const {};
+
+  bool _isBrowser(String source) =>
+      serviceFor(source)?.category == 'Whole browser' ||
+      _installedBrowsers.contains(source);
+
   /// A browser in front whose Grindset extension has not reported since it
   /// came to the front, while websites are blocked. Switching to a browser
   /// makes a running extension report within a moment, so this allows a few
@@ -225,7 +232,7 @@ class AppController extends ChangeNotifier {
     if (bridge == null ||
         _addressBar?.source == source ||
         !source.startsWith('windows:') ||
-        serviceFor(source)?.category != 'Whole browser' ||
+        !_isBrowser(source) ||
         (websiteRestrictions()['blocked'] as List).isEmpty) {
       return false;
     }
@@ -2754,6 +2761,7 @@ class AppController extends ChangeNotifier {
           if (current?.source != _foregroundSource) {
             _foregroundSource = current?.source;
             _foregroundSince = now;
+            _installedBrowsers = tracker.installedBrowsers();
           }
           if (current == null && blockedSource != null && !_holdingWindowsBlock) {
             dismissBlock();
@@ -2766,7 +2774,7 @@ class AppController extends ChangeNotifier {
           if (current != null) {
             // Without the extension, the site comes from the address bar.
             final browser =
-                serviceFor(current.source)?.category == 'Whole browser' &&
+                _isBrowser(current.source) &&
                 browserBridge?.observationFor(current.source) == null;
             final activity = await tracker.windowsActivity(
               current.processId,
@@ -3024,6 +3032,7 @@ class AppController extends ChangeNotifier {
     for (final source
         in rules
             .expand((rule) => rule.sources)
+            .expand((source) => [source, ?companionOf(source)])
             .toSet()
             .where((source) => source.startsWith('web:'))) {
       final host = websiteHost(source.substring(4));

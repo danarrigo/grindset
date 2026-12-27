@@ -15,9 +15,15 @@ std::wstring Executable(DWORD pid) {
   const bool queried = QueryFullProcessImageNameW(process, 0, buffer.data(), &length) != FALSE;
   CloseHandle(process);
   if (!queried) return L"";
-  std::wstring executable(buffer.data(), length);
-  executable = executable.substr(executable.find_last_of(L"\\/") + 1);
-  std::transform(executable.begin(), executable.end(), executable.begin(), towlower);
+  std::wstring path(buffer.data(), length);
+  std::transform(path.begin(), path.end(), path.begin(), towlower);
+  const auto executable = path.substr(path.find_last_of(L"\\/") + 1);
+  // Minecraft's own Java. NativeTracker.windowsExecutable must agree.
+  if (executable == L"javaw.exe") {
+    for (const auto* folder : {L"java-runtime-", L"jre-legacy", L"minecraft"}) {
+      if (path.find(folder) != std::wstring::npos) return L"minecraft.exe";
+    }
+  }
   return executable;
 }
 
