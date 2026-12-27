@@ -1344,7 +1344,13 @@ class _HomeState extends State<_Home> {
 
   void _beginBreathing() {
     setState(() => _breathingSince = c.now);
-    _breathingTimer = Timer(_calmMinute, _endBreathing);
+    // The timer stands still while a phone sleeps, the clock does not.
+    _breathingTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      final due = _breathingSince!.add(_calmMinute);
+      if (timer.tick >= _calmMinute.inSeconds || !c.now.isBefore(due)) {
+        _endBreathing();
+      }
+    });
     c.tracker.keepAndroidAwake(_calmMinute + _awakeAfter);
   }
 

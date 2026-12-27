@@ -1815,6 +1815,20 @@ void main() {
       expect(find.text('End session'), findsOneWidget);
     });
 
+    testWidgets('has long passed when the phone wakes: no more waiting', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      await tester.pump(const Duration(seconds: 10));
+      now = pressed.add(const Duration(minutes: 20));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.session?.start, due);
+      expect(find.byType(BreathingScreen), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('End session'), findsOneWidget);
+    });
+
     testWidgets('ends after the whole session: it is saved as finished', (
       tester,
     ) async {
