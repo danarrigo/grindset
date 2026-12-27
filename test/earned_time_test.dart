@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/earned_balance.dart';
+import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
@@ -52,7 +53,7 @@ void main() {
   }
 
   setUp(() async {
-    now = DateTime.utc(2026, 11, 10, 10);
+    now = DateTime.utc(2026, 11, 9, 10);
     store = LocalStore.memory();
     c = AppController(store: store, tracker: NativeTracker(), clock: () => now);
     await c.initialize(poll: false);
@@ -73,6 +74,8 @@ void main() {
         focusBlock: false,
       ),
     );
+    // Added the day before, so all of today counts.
+    now = DateTime.utc(2026, 11, 10, 10);
   });
   tearDown(() async {
     c.dispose();
@@ -560,5 +563,251 @@ void main() {
       ).enabledAt,
       at,
     );
+  });
+
+  // Source: "someone with 20 earned minutes left adds a rule for Instagram,
+  // which they used for an hour this morning. The 20 minutes are gone at once".
+  group('only use from the moment an app was added counts:', () {
+    ActivityRule rule(String id, List<String> sources, {int? minutes = 600}) =>
+        ActivityRule(
+          id: id,
+          name: id,
+          sources: sources,
+          focusBlock: false,
+          dailyMinutes: minutes,
+        );
+    ActivityRule saved(String id) => c.rules.singleWhere((r) => r.id == id);
+    void at(int hour, [int minute = 0]) =>
+        now = DateTime.utc(2026, 11, 10, hour, minute);
+    Future<void> restart() async {
+      c.dispose();
+      c = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      final history = [
+        FocusSession(
+          id: 'again',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 1),
+          end: DateTime.utc(2026, 11, 10, 3, 30),
+        ),
+      ];
+      await c.initialize(poll: false);
+      c.history = history;
+    }
+
+    // 30 earned minutes, 10 of them used on YouTube: 20 left.
+    setUp(() async {
+      focused(150);
+      await use('web:youtube.com', 8 * 60, 10);
+      expect(c.earnedLeft, 20);
+    });
+
+    test('a starter for an app used for an hour takes no minutes', () async {
+      await use('android:com.instagram.android', 7 * 60, 60);
+      await c.addStarterRule('Instagram', {
+        'web:instagram.com',
+        'android:com.instagram.android',
+      }, null);
+      expect(c.earnedLeft, 20);
+      expect(c.restrictionForSource('web:youtube.com'), isNull);
+      expect(c.restrictionForSource('web:instagram.com'), isNull);
+      at(10, 30);
+      await use('web:instagram.com', 10 * 60 + 5, 5);
+      expect(c.earnedLeft, 15);
+    });
+
+    test('its daily limit still counts the whole day', () async {
+      await use('web:instagram.com', 7 * 60, 60);
+      await c.saveRule(rule('insta', ['web:instagram.com'], minutes: 60));
+      expect(c.earnedLeft, 20);
+      expect(
+        c.restrictionForSource('web:instagram.com'),
+        'Daily budget reached',
+      );
+      expect(c.restrictionForSource('web:youtube.com'), isNull);
+    });
+
+    test('a limit set from the browser', () async {
+      c.trackingEnabled = true;
+      await use('web:game.test', 7 * 60, 60);
+      await c.limitSite('game.test', 90);
+      expect(c.earnedLeft, 20);
+      at(10, 30);
+      await use('web:game.test', 10 * 60, 5);
+      expect(c.earnedLeft, 15);
+      await c.limitSite('game.test', 80, rule: c.rules.last.id);
+      expect(c.earnedLeft, 15);
+    });
+
+    test('an app added to an existing rule', () async {
+      await use('web:instagram.com', 7 * 60, 60);
+      await c.saveRule(
+        rule('video', [...saved('video').sources, 'web:instagram.com']),
+      );
+      expect(c.earnedLeft, 20, reason: 'YouTube keeps counting all of today');
+      at(10, 30);
+      await use('web:instagram.com', 10 * 60, 4);
+      expect(c.earnedLeft, 16);
+      await use('web:youtube.com', 9 * 60, 6);
+      expect(c.earnedLeft, 10);
+    });
+
+    test('a rule that only tracked and starts to need minutes', () async {
+      await use('web:docs.test', 7 * 60, 60);
+      expect(saved('work').countedFrom, isEmpty);
+      await c.saveRule(rule('work', ['web:docs.test']));
+      expect(c.earnedLeft, 20);
+      at(10, 30);
+      await use('web:docs.test', 10 * 60, 5);
+      expect(c.earnedLeft, 15);
+      // Only tracking again, and back: from the newest moment.
+      await c.saveRule(rule('work', ['web:docs.test'], minutes: null));
+      expect(saved('work').countedFrom, isEmpty);
+      expect(c.earnedLeft, 20);
+      await c.saveRule(rule('work', ['web:docs.test']));
+      expect(c.earnedLeft, 20);
+    });
+
+    test('of several rules on one app, the earliest', () async {
+      await c.saveRule(rule('one', ['web:game.test']));
+      at(11);
+      await use('web:game.test', 10 * 60 + 30, 5);
+      expect(c.earnedLeft, 15);
+      await c.saveRule(rule('two', ['web:game.test']));
+      expect(c.earnedLeft, 15);
+      // A rule that only tracks says nothing about earned minutes.
+      await c.saveRule(rule('three', ['web:chat.test'], minutes: null));
+      await use('web:chat.test', 7 * 60, 60);
+      at(12);
+      await c.saveRule(rule('four', ['web:chat.test']));
+      expect(c.earnedLeft, 15);
+      // A new rule for an app that already counts all day changes nothing.
+      await c.saveRule(rule('five', ['web:youtube.com']));
+      expect(c.earnedLeft, 15);
+    });
+
+    test('a page of a site that was already covered stays covered', () async {
+      await use('web:m.youtube.com', 9 * 60, 5);
+      expect(c.earnedLeft, 15);
+      await c.saveRule(
+        rule('video', [...saved('video').sources, 'web:m.youtube.com']),
+      );
+      expect(c.earnedLeft, 15);
+      final moments = saved('video').countedFrom;
+      expect(moments['web:m.youtube.com'], moments['web:youtube.com']);
+    });
+
+    test('an app removed and added again, from the new moment', () async {
+      final sources = saved('video').sources;
+      await c.saveRule(rule('video', [...sources, 'web:game.test']));
+      at(11);
+      await use('web:game.test', 10 * 60 + 30, 5);
+      expect(c.earnedLeft, 15);
+      await c.saveRule(rule('video', [...sources]));
+      expect(c.earnedLeft, 20);
+      await c.saveRule(rule('video', [...sources, 'web:game.test']));
+      expect(c.earnedLeft, 20);
+      expect(saved('video').countedFrom['web:game.test'], now);
+      at(11, 30);
+      await use('web:game.test', 11 * 60 + 10, 3);
+      expect(c.earnedLeft, 17);
+    });
+
+    test('an app in use across the moment, only after it', () async {
+      await use('web:game.test', 9 * 60 + 50, 10);
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(c.earnedLeft, 20);
+      at(10, 15);
+      await use('web:game.test', 9 * 60 + 50, 17);
+      await store.putUsage(
+        UsageInterval(
+          id: 'longer',
+          deviceId: 'phone',
+          source: 'web:game.test',
+          start: DateTime.utc(2026, 11, 10, 9, 50),
+          end: DateTime.utc(2026, 11, 10, 10, 8),
+        ),
+      );
+      await c.reloadUsage();
+      expect(c.earnedLeft, 12);
+    });
+
+    test('after a restart, and all of the next day', () async {
+      await use('web:game.test', 7 * 60, 60);
+      await c.saveRule(rule('game', ['web:game.test']));
+      final moment = now;
+      at(10, 30);
+      await restart();
+      expect(saved('game').countedFrom, {'web:game.test': moment});
+      expect(c.earnedLeft, 20);
+      now = DateTime.utc(2026, 11, 11, 0, 20);
+      final midnight = DateTime.utc(2026, 11, 11);
+      await store.putUsage(
+        UsageInterval(
+          id: 'next-day',
+          deviceId: 'pc',
+          source: 'web:game.test',
+          start: midnight,
+          end: midnight.add(const Duration(minutes: 7)),
+        ),
+      );
+      await c.reloadUsage();
+      c.history = [
+        FocusSession(
+          id: 'next-focus',
+          phase: SessionPhase.focus,
+          start: midnight,
+          end: midnight.add(const Duration(minutes: 20)),
+        ),
+      ];
+      expect(c.earnedToday, 4);
+      expect(c.earnedBalance!.nextIn, 20);
+    });
+
+    test('new names, limits, times and focus profiles keep it, and it is '
+        'dropped after two days', () async {
+      await c.saveRule(rule('game', ['web:game.test']));
+      final moment = {'web:game.test': now};
+      at(10, 30);
+      await c.saveRule(
+        ActivityRule(
+          id: 'game',
+          name: 'Renamed',
+          sources: ['web:game.test'],
+          dailyMinutes: 45,
+          schedules: [
+            ScheduleWindow(weekdays: [6], startMinute: 60, endMinute: 120),
+          ],
+        ),
+      );
+      expect(saved('game').countedFrom, moment);
+      await c.saveFocusProfile(
+        FocusProfile(id: 'p', name: 'P', ruleIds: ['video']),
+      );
+      await c.applyFocusProfile('p');
+      expect(saved('game').countedFrom, moment);
+      now = now.add(const Duration(days: 2));
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(saved('game').countedFrom, isEmpty);
+    });
+
+    test('a moment in the future, once the clock is right, is now', () async {
+      now = DateTime.utc(2026, 11, 13, 10);
+      await c.saveRule(rule('game', ['web:game.test']));
+      at(10);
+      await use('web:game.test', 7 * 60, 60);
+      expect(c.earnedLeft, 20);
+      await c.refresh();
+      expect(saved('game').countedFrom, {'web:game.test': now});
+      expect(c.earnedLeft, 20);
+      at(10, 30);
+      await use('web:game.test', 10 * 60 + 5, 5);
+      expect(c.earnedLeft, 15);
+      await c.refresh();
+      expect(c.earnedLeft, 15);
+    });
   });
 }

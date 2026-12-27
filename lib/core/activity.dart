@@ -395,8 +395,10 @@ class ActivityRule {
     this.weekendMinutes,
     Iterable<ScheduleWindow> schedules = const [],
     this.earnedBlock,
+    Map<String, DateTime> countedFrom = const {},
   }) : sources = Set.unmodifiable(sources),
-       schedules = List.unmodifiable(schedules) {
+       schedules = List.unmodifiable(schedules),
+       countedFrom = Map.unmodifiable(countedFrom) {
     if (name.trim().isEmpty ||
         this.sources.isEmpty ||
         (dailyMinutes != null && dailyMinutes! <= 0) ||
@@ -417,6 +419,11 @@ class ActivityRule {
   final int? weekendMinutes;
   final List<ScheduleWindow> schedules;
   final bool? earnedBlock;
+
+  /// When each of [sources] was added, or started to need earned minutes. Use
+  /// before then does not count against them. One without a moment counts the
+  /// whole day.
+  final Map<String, DateTime> countedFrom;
 
   /// Whether anything blocks it on this device, rather than only tracking it.
   bool get blocks =>
@@ -440,6 +447,12 @@ class ActivityRule {
     if (weekendMinutes != null) 'weekend_minutes': weekendMinutes,
     'schedules': schedules.map((s) => s.toJson()).toList(),
     if (earnedBlock != null) 'earned_block': earnedBlock,
+    if (countedFrom.isNotEmpty)
+      'counted_from': {
+        for (final source in sources)
+          if (countedFrom[source] case final from?)
+            source: from.toUtc().toIso8601String(),
+      },
   };
   factory ActivityRule.fromJson(Map<String, dynamic> json) => ActivityRule(
     id: json['id'] as String,
@@ -452,6 +465,11 @@ class ActivityRule {
       (s) => ScheduleWindow.fromJson(Map<String, dynamic>.from(s as Map)),
     ),
     earnedBlock: json['earned_block'] as bool?,
+    countedFrom: {
+      for (final MapEntry(:key, :value)
+          in (json['counted_from'] as Map? ?? const {}).entries)
+        key as String: DateTime.parse(value as String).toUtc(),
+    },
   );
   String encode() => jsonEncode(toJson());
 }
@@ -469,6 +487,94 @@ Iterable<UsageInterval> usageOf(
     ),
   );
 }
+
+final _wholeDay = DateTime.utc(0);
+
+/// When use of [source] starts to count against earned minutes: the earliest
+/// moment among the [rules] that need them and cover it, [_wholeDay] when one
+/// has none, or null when none covers it.
+DateTime? _countedFrom(Iterable<ActivityRule> rules, String source) {
+  DateTime? earliest;
+  for (final rule in rules) {
+    if (!rule.gatesEarnedTime) continue;
+    for (final own in rule.sources) {
+      if (!matchesSource(own, source)) continue;
+      final from = rule.countedFrom[own] ?? _wholeDay;
+      if (earliest == null || from.isBefore(earliest)) earliest = from;
+    }
+  }
+  return earliest;
+}
+
+/// The part of [intervals] that counts against earned minutes under [rules].
+Iterable<UsageInterval> countedUsage(
+  Iterable<ActivityRule> rules,
+  Iterable<UsageInterval> intervals,
+) sync* {
+  final starts = <String, DateTime?>{};
+  for (final interval in intervals) {
+    final from = starts.putIfAbsent(
+      interval.source,
+      () => _countedFrom(rules, interval.source),
+    );
+    if (from == null || !interval.end.isAfter(from)) continue;
+    yield interval.start.isBefore(from)
+        ? UsageInterval(
+            id: interval.id,
+            deviceId: interval.deviceId,
+            source: interval.source,
+            start: from,
+            end: interval.end,
+          )
+        : interval;
+  }
+}
+
+/// The [ActivityRule.countedFrom] of [rule] when it replaces [previous] at
+/// [now]. What [previous] already counted keeps its moment.
+Map<String, DateTime> countedFromAfter(
+  ActivityRule rule,
+  ActivityRule? previous,
+  DateTime now,
+) {
+  if (!rule.gatesEarnedTime) return const {};
+  final counted = previous != null && previous.gatesEarnedTime
+      ? previous
+      : null;
+  final moments = <String, DateTime>{};
+  for (final source in rule.sources) {
+    final from = counted == null
+        ? now
+        : counted.sources.contains(source)
+        ? counted.countedFrom[source]
+        : _countedFrom([counted], source) ?? now;
+    if (from != null && from != _wholeDay) moments[source] = from;
+  }
+  return moments;
+}
+
+/// [moments] without those too old to fall on today in any timezone.
+Map<String, DateTime> recentMoments(
+  Map<String, DateTime> moments,
+  DateTime now,
+) {
+  final oldest = now.subtract(const Duration(days: 2));
+  return {
+    for (final MapEntry(:key, :value) in moments.entries)
+      if (value.isAfter(oldest)) key: value,
+  };
+}
+
+ActivityRule withCountedFrom(
+  ActivityRule rule,
+  Map<String, DateTime> moments,
+) => ActivityRule.fromJson({
+  ...rule.toJson(),
+  'counted_from': {
+    for (final MapEntry(:key, :value) in moments.entries)
+      key: value.toIso8601String(),
+  },
+});
 
 /// Call for each rule matching the foreground source. No rule lifts another.
 /// Time in [study] periods does not count toward the daily limit.

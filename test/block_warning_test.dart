@@ -391,7 +391,9 @@ void main() {
       end: DateTime.utc(2026, 12, 16, hour).add(Duration(minutes: minutes)),
     );
 
+    // Added the day before, so all of today counts.
     Future<void> rules() async {
+      now = start.subtract(const Duration(days: 1));
       await controller.saveRule(
         ActivityRule(
           id: 'player',
@@ -410,6 +412,7 @@ void main() {
           dailyMinutes: 120,
         ),
       );
+      now = start;
     }
 
     test('earned minutes: once per approach, also across apps that share '

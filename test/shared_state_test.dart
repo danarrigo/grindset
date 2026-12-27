@@ -162,6 +162,174 @@ void main() {
     expect((await shared.pending()).single.value!['weekend_minutes'], 45);
   });
 
+  group('the moment an app was added', () {
+    const added = '2026-11-11T12:00:00.000Z';
+    const earlier = '2026-11-11T08:00:00.000Z';
+    ActivityRule edit(List<String> sources, {int minutes = 30}) => ActivityRule(
+      id: 'video',
+      name: 'Video',
+      sources: sources,
+      dailyMinutes: minutes,
+    );
+    Future<Map<String, dynamic>> pendingValue() async =>
+        (await shared.pending()).single.value!;
+
+    test('goes up with the rule and is taken over from the account', () async {
+      await controller.saveRule(edit(['web:example.com']));
+      expect((await pendingValue())['counted_from'], {
+        'web:example.com': added,
+      });
+      final change = (await shared.pending()).single;
+      await shared.accept(
+        change,
+        applied: true,
+        record: record('rule', 'video', 1, change.value),
+      );
+      await shared.receive(
+        record('rule', 'video', 2, {
+          ...rule('Video'),
+          'counted_from': {'web:example.com': earlier},
+        }),
+      );
+      expect((await store.rules()).single.countedFrom, {
+        'web:example.com': DateTime.parse(earlier),
+      });
+    });
+
+    test('older than two days is not sent any more', () async {
+      await shared.receive(
+        record('rule', 'video', 1, {
+          ...rule('Video'),
+          'sources': ['web:example.com', 'web:new.test'],
+          'counted_from': {
+            'web:example.com': '2026-11-09T11:59:00.000Z',
+            'web:new.test': earlier,
+          },
+        }),
+      );
+      await controller.reloadSharedState();
+      await controller.saveRule(edit(['web:example.com', 'web:new.test'], minutes: 40));
+      expect((await pendingValue())['counted_from'], {'web:new.test': earlier});
+    });
+
+    test('alone never makes a device-only change an upload', () async {
+      await shared.receive(
+        record('rule', 'video', 1, {
+          ...rule('Video'),
+          'sources': ['web:example.com', 'web:new.test'],
+          'earned_block': true,
+          // PostgreSQL sorts keys its own way.
+          'counted_from': {
+            'web:new.test': earlier,
+            'web:example.com': '2026-11-01T08:00:00.000Z',
+          },
+        }),
+      );
+      await controller.reloadSharedState();
+      await controller.saveRule(
+        ActivityRule.fromJson({
+          ...controller.rules.single.toJson(),
+          'focus_block': false,
+        }),
+      );
+      expect(controller.rules.single.focusBlock, isFalse);
+      expect(await shared.pending(), isEmpty);
+    });
+
+    test('is dropped by version 1.17.0, and all of the day counts again '
+        'without a conflict', () async {
+      await controller.saveRule(edit(['web:example.com']));
+      final change = (await shared.pending()).single;
+      await shared.accept(
+        change,
+        applied: true,
+        record: record('rule', 'video', 1, change.value),
+      );
+      await controller.reloadSharedState();
+      await shared.receive(
+        record('rule', 'video', 2, {
+          ...change.value!,
+          'name': 'Renamed there',
+        }..remove('counted_from')),
+      );
+      await controller.reloadSharedState();
+      expect(controller.rules.single.name, 'Renamed there');
+      expect(controller.rules.single.countedFrom, isEmpty);
+      expect(await shared.pending(), isEmpty);
+      expect(await shared.conflicts(), isEmpty);
+      // Saving here keeps counting the whole day; only a new app gets one.
+      final opened = controller.rules.single;
+      await controller.saveRule(
+        edit(['web:example.com', 'web:new.test']),
+        opened: opened,
+        baseRevision: controller.ruleRevision('video'),
+      );
+      expect((await pendingValue())['counted_from'], {'web:new.test': added});
+      expect((await shared.pending()).single.baseRevision, 2);
+    });
+
+    test('is now for what a saved edit adds when it is used', () async {
+      await shared.receive(
+        record('rule', 'video', 1, {
+          ...rule('Video'),
+          'counted_from': {'web:example.com': earlier},
+        }),
+      );
+      await shared.queue('rule', 'video', {
+        ...rule('Offline'),
+        'sources': ['web:example.com', 'web:new.test'],
+        'counted_from': {
+          'web:example.com': earlier,
+          'web:new.test': '2026-11-11T09:00:00.000Z',
+        },
+      }, baseRevision: 0);
+      await shared.accept(
+        (await shared.pending()).single,
+        applied: false,
+        record: record('rule', 'video', 1, {
+          ...rule('Video'),
+          'counted_from': {'web:example.com': earlier},
+        }),
+      );
+      final conflict = (await shared.conflicts()).single;
+      await shared.resolveConflict(conflict.change.mutationId, retry: true);
+      const moments = {'web:example.com': earlier, 'web:new.test': added};
+      expect((await pendingValue())['counted_from'], moments);
+      expect((await store.rules()).single.toJson()['counted_from'], moments);
+    });
+
+    test('moved by a wrong clock does not turn an edit into a conflict', () async {
+      await shared.receive(
+        record('rule', 'video', 1, {
+          ...rule('Video'),
+          'earned_block': true,
+          'counted_from': {'web:example.com': '2026-11-12T12:00:00.000Z'},
+        }),
+      );
+      await controller.reloadSharedState();
+      final opened = controller.rules.single;
+      await store.saveSetting('cloud_owner', 'someone');
+      expect(await shared.settleMoments(), isFalse);
+      expect(await shared.settleMoments(serverNow: now), isTrue);
+      final settled = (await shared.pending()).single;
+      expect(settled.value!['counted_from'], {'web:example.com': added});
+      expect(settled.bootstrap, isTrue);
+      await shared.accept(
+        settled,
+        applied: true,
+        record: record('rule', 'video', 2, settled.value),
+      );
+      await controller.saveRule(
+        edit(['web:example.com'], minutes: 45),
+        opened: opened,
+        baseRevision: 1,
+      );
+      final change = (await shared.pending()).single;
+      expect(change.baseRevision, 2);
+      expect(change.value!['counted_from'], {'web:example.com': added});
+    });
+  });
+
   test('an acknowledgement cannot erase an edit made while the old upload was in flight', () async {
     await shared.queue('rule', 'video', rule('First'));
     final old = (await shared.pending()).single;

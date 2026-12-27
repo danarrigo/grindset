@@ -101,7 +101,8 @@ class SharedState {
   /// based on. [openedRevision] can be behind: a sync confirms a rule before
   /// the app reloads its revision. When neither what is confirmed nor what
   /// waits here is what was opened, another device changed it, and the old
-  /// revision keeps the edit as a conflict.
+  /// revision keeps the edit as a conflict. A moment alone is no such change:
+  /// saving takes the newest ones.
   Future<int> editRevision(ActivityRule opened, int openedRevision) async {
     for (final (table, column) in const [
       ('sync_entities', 'revision'),
@@ -115,8 +116,8 @@ class SharedState {
           .getSingleOrNull();
       if (row != null &&
           _sameJson(
-            _decode(row.readNullable<String>('value')),
-            sharedRule(opened),
+            _decode(row.readNullable<String>('value'))?..remove('counted_from'),
+            sharedRule(opened)..remove('counted_from'),
           )) {
         return row.read<int>('revision');
       }
@@ -334,6 +335,52 @@ class SharedState {
     ...Map<String, dynamic>.from(rule.toJson())..remove('focus_block'),
     'earned_block': rule.gatesEarnedTime,
   };
+
+  /// Moves moments a wrong clock put in the future to now, for every device.
+  /// With an account that takes [serverNow]: a slow clock here must not move
+  /// a right moment. A device whose own clock is still fast keeps its moments,
+  /// as they fit the times it records. Returns whether any moved.
+  Future<bool> settleMoments({DateTime? serverNow}) => store.transaction(
+    () async {
+      final now = serverNow != null && serverNow.isAfter(_now)
+          ? serverNow
+          : _now;
+      final latest = now.add(_allowedAhead);
+      bool wrong(DateTime moment) => moment.isAfter(latest);
+      final rules = await store.rules();
+      if (!rules.any((r) => r.countedFrom.values.any(wrong)) ||
+          (serverNow == null && await store.setting('cloud_owner') != null)) {
+        return false;
+      }
+      final next = <ActivityRule>[];
+      for (final rule in rules) {
+        if (!rule.countedFrom.values.any(wrong)) {
+          next.add(rule);
+          continue;
+        }
+        final settled = withCountedFrom(rule, {
+          for (final MapEntry(:key, :value) in rule.countedFrom.entries)
+            key: wrong(value) ? now : value,
+        });
+        next.add(settled);
+        final waiting = (await pending())
+            .where((c) => c.kind == 'rule' && c.id == rule.id)
+            .firstOrNull;
+        // Nobody edited anything, so losing to another device needs no review.
+        await queue(
+          'rule',
+          rule.id,
+          sharedRule(settled),
+          bootstrap: waiting?.bootstrap ?? true,
+          baseRevision: waiting?.baseRevision,
+        );
+      }
+      await store.saveRules(next);
+      return true;
+    },
+  );
+
+  static const _allowedAhead = Duration(minutes: 1);
 
   /// Whether this device has joined its account's shared state yet.
   Future<bool> seeded() async => await store.setting('shared_seeded') == 'true';
@@ -724,17 +771,38 @@ class SharedState {
     if (conflict == null) return;
     if (retry) {
       final change = conflict.change;
+      final value = change.kind == 'rule'
+          ? await _countedFromNow(change.value)
+          : change.value;
       await queue(
         change.kind,
         change.id,
-        change.value,
+        value,
         baseRevision: baseRevision ?? conflict.confirmedRevision,
       );
-      await _apply(change.kind, change.id, change.value);
+      await _apply(change.kind, change.id, value);
     }
     await store.customStatement(
       'DELETE FROM sync_conflicts WHERE mutation_id=?',
       [mutationId],
     );
   });
+
+  /// A saved edit applies from now: what it adds to the rule in use counts
+  /// from now too.
+  Future<Map<String, dynamic>?> _countedFromNow(
+    Map<String, dynamic>? value,
+  ) async {
+    if (value == null) return null;
+    final edit = ActivityRule.fromJson({...value, 'focus_block': true});
+    final inUse = (await store.rules())
+        .where((r) => r.id == edit.id)
+        .firstOrNull;
+    final moments = countedFromAfter(edit, inUse, _now);
+    return {
+      ...value..remove('counted_from'),
+      if (moments.isNotEmpty)
+        'counted_from': withCountedFrom(edit, moments).toJson()['counted_from'],
+    };
+  }
 }

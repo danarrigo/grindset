@@ -647,6 +647,7 @@ class CloudSync extends ChangeNotifier {
           ? const []
           : await _accountRules(owner),
     );
+    if (serverNow != null) await _shared.settleMoments(serverNow: serverNow);
     Future<void> upload(List<SharedChange> changes) async {
       if (changes.isEmpty) return;
       _checkActive(owner);

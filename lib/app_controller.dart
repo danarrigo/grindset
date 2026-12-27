@@ -569,16 +569,8 @@ class AppController extends ChangeNotifier {
       final start = enabledAt != null && enabledAt.isAfter(dayStart)
           ? enabledAt
           : dayStart;
-      final covered = <String, bool>{};
       used = combinedUsage(
-        outsidePasses(
-          usage.where(
-            (i) => covered[i.source] ??= gating.any(
-              (r) => r.sources.any((s) => matchesSource(s, i.source)),
-            ),
-          ),
-          [...aiPasses, ...study],
-        ),
+        outsidePasses(countedUsage(gating, usage), [...aiPasses, ...study]),
         from: start,
         until: at.isBefore(end) ? at : end,
       );
@@ -2439,18 +2431,23 @@ class AppController extends ChangeNotifier {
           ? requireEarnedUnlocked('loosen a rule')
           : requireUnlocked('loosen a rule');
     }
-    final saved = ActivityRule.fromJson({
+    var saved = ActivityRule.fromJson({
       ...rule.toJson(),
       'earned_block': rule.gatesEarnedTime,
     });
     await store.transaction(() async {
       final current = await store.rules();
       final previous = current.where((r) => r.id == saved.id).firstOrNull;
+      final moments = countedFromAfter(saved, previous, now);
+      saved = withCountedFrom(saved, moments);
+      final changed =
+          previous == null ||
+          jsonEncode(SharedState.sharedRule(previous)) !=
+              jsonEncode(SharedState.sharedRule(saved));
+      if (changed) saved = withCountedFrom(saved, recentMoments(moments, now));
       await store.saveRules([...current.where((r) => r.id != saved.id), saved]);
       await sharedState.rememberFocusFlag(saved);
-      if (previous == null ||
-          jsonEncode(SharedState.sharedRule(previous)) !=
-              jsonEncode(SharedState.sharedRule(saved))) {
+      if (changed) {
         await sharedState.queue(
           'rule',
           saved.id,
@@ -2729,6 +2726,11 @@ class AppController extends ChangeNotifier {
       final tick = _ticks++;
       await _endFinishedStudy();
       await _endLongPause();
+      if (rules.any((r) => r.countedFrom.values.any(now.isBefore)) &&
+          await sharedState.settleMoments()) {
+        rules = await store.rules();
+        _changed();
+      }
       AndroidTrackingStatus? android;
       if (tracker.isAndroid) {
         final title = earnedBalance?.title;

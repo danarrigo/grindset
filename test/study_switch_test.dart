@@ -138,7 +138,7 @@ void main() {
     late AppController controller;
     late DateTime now;
     setUp(() async {
-      now = ten.add(const Duration(minutes: 30));
+      now = ten.subtract(const Duration(days: 1));
       store = LocalStore.memory();
       controller = AppController(
         store: store,
@@ -147,6 +147,7 @@ void main() {
       );
       await controller.initialize(poll: false);
       await controller.saveRule(rule);
+      now = ten.add(const Duration(minutes: 30));
       await store.putUsage(
         _use(
           'u',
@@ -1470,7 +1471,7 @@ void main() {
     );
 
     setUp(() async {
-      now = t(11, 0);
+      now = t(-13, 0);
       store = LocalStore.memory();
       controller = AppController(
         store: store,
@@ -1496,6 +1497,7 @@ void main() {
           focusBlock: false,
         ),
       );
+      now = t(11, 0);
       for (final use in [
         _use('y', me, _video, t(-1, 50), const Duration(minutes: 20)),
         _use('a1', me, _video, t(10, 0), const Duration(minutes: 10)),
