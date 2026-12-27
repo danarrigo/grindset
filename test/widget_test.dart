@@ -65,6 +65,15 @@ class _AndroidTracker extends NativeTracker {
   bool get isAndroid => true;
 }
 
+class _PlatformTracker extends NativeTracker {
+  _PlatformTracker({required this.android});
+  final bool android;
+  @override
+  bool get isAndroid => android;
+  @override
+  bool get isWindows => !android;
+}
+
 class _SteamTracker extends _WindowsTracker {
   @override
   Future<Map<String, ({String label, Uint8List icon})>> windowsAppDetails(
@@ -1766,6 +1775,233 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.session!.id, 'elsewhere');
       expect(find.text('End session'), findsOneWidget);
+    });
+  });
+
+  group('a calm minute on a sleeping phone', () {
+    final pressed = DateTime.utc(2026, 11, 10, 10);
+    final due = pressed.add(const Duration(minutes: 1));
+    late DateTime now;
+    late AppController controller;
+    late LocalStore store;
+
+    Future<void> lockIn(WidgetTester tester, {int minutes = 25}) async {
+      now = pressed;
+      (controller, store) = await open(clock: () => now);
+      await controller.setPreferredMinutes(SessionPhase.focus, minutes);
+      viewport(tester, const Size(390, 844));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(find.byType(BreathingScreen), findsOneWidget);
+    }
+
+    /// The minute's timer ends when the clock is [after] past the press.
+    Future<void> endMinute(WidgetTester tester, Duration after) async {
+      now = pressed.add(after);
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('ends late: the session counts from when it was due', (
+      tester,
+    ) async {
+      await lockIn(tester, minutes: 50);
+      await endMinute(tester, const Duration(minutes: 26));
+      final session = controller.session!;
+      expect(session.start, due);
+      expect(session.end, due.add(const Duration(minutes: 50)));
+      expect(session.remaining(now), const Duration(minutes: 25));
+      expect(find.text('End session'), findsOneWidget);
+    });
+
+    testWidgets('has long passed when the phone wakes: no more waiting', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      await tester.pump(const Duration(seconds: 10));
+      now = pressed.add(const Duration(minutes: 20));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.session?.start, due);
+      expect(find.byType(BreathingScreen), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('End session'), findsOneWidget);
+    });
+
+    testWidgets('ends after the whole session: it is saved as finished', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      await endMinute(tester, const Duration(hours: 2));
+      final session = controller.session!;
+      expect(session.start, due);
+      expect(session.end, due.add(const Duration(minutes: 25)));
+      expect(controller.history.single.id, session.id);
+      expect(
+        await tester.runAsync(
+          () => store.customSelect('SELECT id FROM sessions').get(),
+        ),
+        hasLength(1),
+      );
+      expect(controller.focusedToday, const Duration(minutes: 25));
+      expect(
+        controller.earnedToday,
+        25 ~/ controller.focusPerEarnedMinute,
+      );
+      expect(controller.earnedToday, greaterThan(0));
+      expect(find.text('Focus done'), findsOneWidget);
+      expect(find.text('Start break'), findsOneWidget);
+      expect(find.text('End session'), findsNothing);
+    });
+
+    testWidgets('ends on time: the session starts then', (tester) async {
+      await lockIn(tester);
+      await endMinute(tester, const Duration(minutes: 1));
+      expect(controller.session!.start, due);
+      expect(controller.session!.remaining(now), const Duration(minutes: 25));
+    });
+
+    testWidgets('Start now starts at once', (tester) async {
+      await lockIn(tester);
+      now = pressed.add(const Duration(seconds: 10));
+      await tester.tap(find.text('Start now'));
+      await tester.pumpAndSettle();
+      expect(controller.session!.start, now);
+      expect(controller.session!.remaining(now), const Duration(minutes: 25));
+    });
+
+    testWidgets('never starts in the future when the clock goes back', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      await endMinute(tester, const Duration(hours: -1));
+      expect(controller.session!.start, now);
+      expect(controller.session!.focusing(now), isTrue);
+    });
+
+    testWidgets('ends late: a session running elsewhere is left alone', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      final elsewhere = FocusSession(
+        id: 'elsewhere',
+        phase: SessionPhase.focus,
+        start: pressed.add(const Duration(minutes: 20)),
+        end: pressed.add(const Duration(minutes: 45)),
+      );
+      controller.session = elsewhere;
+      controller.history = [elsewhere];
+      await endMinute(tester, const Duration(minutes: 26));
+      expect(controller.session, elsewhere);
+      expect(controller.history, [elsewhere]);
+    });
+
+    testWidgets('a break starts now, also after a late Lock in', (
+      tester,
+    ) async {
+      await lockIn(tester);
+      await endMinute(tester, const Duration(hours: 2));
+      now = now.add(const Duration(minutes: 3));
+      await tester.tap(find.text('Start break'));
+      await tester.pumpAndSettle();
+      expect(controller.session!.phase, SessionPhase.rest);
+      expect(controller.session!.start, now);
+    });
+  });
+
+  group('keeping the phone awake for the calm minute', () {
+    late List<MethodCall> calls;
+    late AppController controller;
+
+    Future<void> show(
+      WidgetTester tester, {
+      required bool android,
+      bool fails = false,
+    }) async {
+      calls = [];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(NativeTracker.channel, (call) async {
+        if (call.method != 'keepAwake' && call.method != 'letSleep') return null;
+        calls.add(call);
+        if (fails) throw PlatformException(code: 'ANDROID_RUNTIME_FAILED');
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(NativeTracker.channel, null),
+      );
+      final store = LocalStore.memory();
+      controller = AppController(
+        store: store,
+        tracker: _PlatformTracker(android: android),
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      controller.onboarded = true;
+      viewport(tester, const Size(390, 844));
+      await tester.pumpWidget(GrindsetApp(controller: controller));
+    }
+
+    List<String> methods() => [for (final call in calls) call.method];
+
+    testWidgets('Android is asked once per Lock in, with a limit', (
+      tester,
+    ) async {
+      await show(tester, android: true);
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(methods(), ['keepAwake']);
+      expect(calls.single.arguments, {'ms': 90000});
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+      expect(controller.session, isNotNull);
+      expect(methods(), ['keepAwake']);
+    });
+
+    testWidgets('Cancel starts nothing and lets the phone sleep again', (
+      tester,
+    ) async {
+      await show(tester, android: true);
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      expect(methods(), ['keepAwake', 'letSleep']);
+      await tester.pump(const Duration(seconds: 61));
+      expect(controller.session, isNull);
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(methods(), ['keepAwake', 'letSleep', 'keepAwake']);
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+    });
+
+    testWidgets('Windows is never asked', (tester) async {
+      await show(tester, android: false);
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      await tester.tap(find.text('Cancel'));
+      await tester.pump();
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+      expect(controller.session, isNotNull);
+      expect(calls, isEmpty);
+    });
+
+    testWidgets('Lock in works when Android refuses', (tester) async {
+      await show(tester, android: true, fails: true);
+      await tester.tap(find.text('Lock in'));
+      await tester.pump();
+      expect(calls, hasLength(1));
+      await tester.pump(const Duration(seconds: 60));
+      await tester.pumpAndSettle();
+      expect(controller.session?.focusing(controller.now), isTrue);
+      expect(find.byType(SnackBar), findsNothing);
     });
   });
 

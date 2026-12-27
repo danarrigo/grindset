@@ -425,6 +425,21 @@ class NativeTracker {
     'start': start,
   });
 
+  /// Keeps the phone from sleeping for at most [limit]. Best effort: without
+  /// it, the calm minute can only end late.
+  Future<void> keepAndroidAwake(Duration limit) =>
+      _awake('keepAwake', {'ms': limit.inMilliseconds});
+  Future<void> letAndroidSleep() => _awake('letSleep');
+
+  Future<void> _awake(String method, [Map<String, Object>? arguments]) async {
+    if (!isAndroid) return;
+    try {
+      await channel.invokeMethod<void>(method, arguments);
+    } catch (error) {
+      debugPrint('Could not change whether the phone may sleep: $error');
+    }
+  }
+
   Future<String?> androidForegroundSource() => channel
       .invokeMethod<String>('foregroundSource')
       .timeout(const Duration(seconds: 20));

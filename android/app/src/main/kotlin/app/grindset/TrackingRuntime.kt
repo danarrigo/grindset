@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
@@ -29,6 +30,7 @@ object TrackingRuntime {
     private val metadataExecutor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var stoppingEngine = false
+    private var awake: PowerManager.WakeLock? = null
     @Volatile private var cachedInstantAvailable: Boolean? = null
 
     val hasEngine: Boolean get() = cachedEngine != null
@@ -241,6 +243,15 @@ object TrackingRuntime {
         }
     }
 
+    /** Holds one lock at most: asking again only moves its limit. */
+    private fun keepAwake(context: Context, millis: Long) {
+        val lock = awake ?: context.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grindset:lock-in")
+            .apply { setReferenceCounted(false) }
+            .also { awake = it }
+        lock.acquire(millis)
+    }
+
     private fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
         try {
             when (call.method) {
@@ -299,6 +310,14 @@ object TrackingRuntime {
                     } catch (_: android.content.ActivityNotFoundException) {
                         host.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
                     }
+                    result.success(null)
+                }
+                "keepAwake" -> {
+                    keepAwake(context, checkNotNull(call.argument<Number>("ms")).toLong())
+                    result.success(null)
+                }
+                "letSleep" -> {
+                    awake?.release()
                     result.success(null)
                 }
                 "setEarnedTitle" -> {

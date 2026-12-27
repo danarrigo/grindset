@@ -2144,7 +2144,13 @@ class AppController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> startSession(Duration duration, SessionPhase phase) async {
+  /// Starts a session now, or at [due] when that has already passed. One that
+  /// would be over by now is saved as finished.
+  Future<void> startSession(
+    Duration duration,
+    SessionPhase phase, {
+    DateTime? due,
+  }) async {
     if (duration <= Duration.zero || duration > const Duration(days: 1)) {
       throw ArgumentError('Choose a duration between one second and 24 hours.');
     }
@@ -2154,7 +2160,8 @@ class AppController extends ChangeNotifier {
     if (pausedFocus != null) {
       throw StateError('Resume or end the paused session first.');
     }
-    final started = now;
+    final current = now;
+    final started = due != null && due.isBefore(current) ? due : current;
     final next = FocusSession(
       id: _uuid.v4(),
       phase: phase,
