@@ -30,7 +30,7 @@ Reset affects only this device:
 
 Reset does not delete cloud records, exports saved elsewhere, backups, or the usage history and permissions the OS keeps. Android cannot fill in the previous account's system usage for new collection windows. Deleting SQLite rows does not guarantee the data is unrecoverable from an SSD or an external backup.
 
-If reset fails, Grindset shows only a recovery screen with a close button, never a half-reset account screen. Some steps may already be done. Close and reopen the app before you retry. Grindset never tries to delete anything in the cloud.
+If reset fails, Grindset shows only a recovery screen with a close button, never a half-reset account screen. Some steps may already be done. Close and reopen the app before you retry. A reset never tries to delete anything in the cloud.
 
 ## Verification
 

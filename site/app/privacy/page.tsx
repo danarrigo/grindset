@@ -7,7 +7,7 @@ export default function Privacy() {
   return (
     <DocPage title="Privacy policy">
       <>
-    <p>Last updated 25 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
+    <p>Last updated 27 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
 
     <h2>The short version</h2>
     <ul>
@@ -28,7 +28,7 @@ export default function Privacy() {
     </ul>
 
     <h2>Optional account and sync</h2>
-    <p>If you create an account, Grindset stores your email address and a password. The sign-in service handles the password, and Grindset never sees it. Grindset also syncs this data between your devices: rules, focus and break history, app and website identifiers with usage times, which app or website each AI pass opened and for which period, which app or website you marked as study and when, your time zone, your settings for Lock hours, strict mode and earned time, and, for each device, a label such as "Android device" and when it last synced. This data is stored with <a href="https://supabase.com/privacy">Supabase</a>, in Sydney, Australia, and sent encrypted. Only your account can read it.</p>
+    <p>If you create an account, Grindset stores your email address and a password. The sign-in service handles the password, and Grindset never sees it. Grindset also syncs this data between your devices: rules, focus and break history, app and website identifiers with usage times, which app or website each AI pass opened and for which period, which app or website you marked as study and when, your time zone, your settings for Lock hours, strict mode and earned time, and, for each device, a label such as "Android device" and when it last synced. This data is stored with <a href="https://supabase.com/privacy">Supabase</a>, in Sydney, Australia, and sent encrypted. Only your account can read it. Usage times are deleted from the server after 30 days, and each device keeps its own copy.</p>
 
     <h2>Asking AI for a few minutes, optional</h2>
     <p>The block screen of an app or website lets you ask an AI for a few minutes in it. Grindset sends anything only when you tap Ask AI for a few minutes and send a reason. It then sends that reason to <a href="https://www.deepseek.com/">DeepSeek</a>, an AI service in China, which decides whether to open the app or site and for how many minutes, up to 60. The request also includes the app or website&apos;s name, such as "open linkedin.com for a few minutes", why it is blocked, such as "during Lock hours", your local time and how many times you unlocked today. Grindset does not send your account email, activity or rules. Grindset does not store your reasons on its server. For each check it keeps only the time, whether it was allowed, for how many minutes and which AI pass used it. This limits how many checks an account can make and makes sure each pass was allowed. DeepSeek&apos;s <a href="https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html">privacy policy</a> covers what it receives. If you never ask, nothing is sent.</p>
