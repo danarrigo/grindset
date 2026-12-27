@@ -1331,6 +1331,10 @@ class _HomeState extends State<_Home> {
   /// A focus session first gets a calm minute (see [BreathingScreen]). It
   /// runs here, not in the screen, so it keeps going on other tabs.
   static const _calmMinute = Duration(seconds: 60);
+
+  /// How long the phone stays awake after the calm minute, to save and sync
+  /// the new session.
+  static const _awakeAfter = Duration(seconds: 30);
   DateTime? _breathingSince;
   Timer? _breathingTimer;
 
@@ -1341,31 +1345,36 @@ class _HomeState extends State<_Home> {
   void _beginBreathing() {
     setState(() => _breathingSince = c.now);
     _breathingTimer = Timer(_calmMinute, _endBreathing);
+    c.tracker.keepAndroidAwake(_calmMinute + _awakeAfter);
   }
 
   void _cancelBreathing() {
     _breathingTimer?.cancel();
+    c.tracker.letAndroidSleep();
     setState(() => _breathingSince = _lockInMinutes = null);
   }
 
   void _endBreathing() {
     _breathingTimer?.cancel();
-    if (_breathingSince == null || !mounted) return;
+    final since = _breathingSince;
+    if (since == null || !mounted) return;
     setState(() => _breathingSince = null);
     // A session started meanwhile (e.g. on another device) is left alone.
     if (c.session?.running(c.now) ?? false) {
       _lockInMinutes = null;
     } else {
-      _start();
+      _start(since.add(_calmMinute));
     }
   }
 
-  void _start() => _run(() async {
+  /// With [due], a session that starts later than that counts from then.
+  void _start([DateTime? due]) => _run(() async {
     final lockIn = _lockInMinutes;
     try {
       await c.startSession(
         Duration(minutes: lockIn ?? _minutes),
         lockIn == null ? _phase : SessionPhase.focus,
+        due: due,
       );
       if (mounted) setState(() => _configuringNext = false);
     } finally {
