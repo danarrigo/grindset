@@ -533,6 +533,10 @@ class _HomeState extends State<_Home> {
   static final _rowAction = TextButton.styleFrom(
     minimumSize: const Size(72, 40),
   );
+  static final _phoneRowAction = TextButton.styleFrom(
+    minimumSize: const Size(56, 40),
+    alignment: Alignment.centerRight,
+  );
 
   Future<void> _editFocusHours() async {
     final windows = await showDialog<List<ScheduleWindow>>(

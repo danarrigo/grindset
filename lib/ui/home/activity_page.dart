@@ -166,74 +166,82 @@ extension _ActivityPage on _HomeState {
             'No activity yet',
             'Enable tracking to see time spent in foreground apps.',
           ),
-        for (final item in totals) _activityRow(item, longest, device),
+        Table(
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          defaultColumnWidth: const IntrinsicColumnWidth(),
+          columnWidths: const {0: FlexColumnWidth()},
+          children: [
+            for (final item in totals) _activityRow(item, longest, device),
+          ],
+        ),
       ],
     );
   }
 
-  Widget _activityRow(
+  TableRow _activityRow(
     ({String source, Set<String> sources, String? name, Duration used}) item,
     Duration longest,
     String? device,
   ) {
     // On a phone, buttons beside the name leave it no room.
     final narrow = MediaQuery.sizeOf(context).width < 600;
+    final style = narrow ? _HomeState._phoneRowAction : _HomeState._rowAction;
     final name = item.name ?? displayName(c, item.source);
-    final actions = [
-      if ((device == null || device == c.deviceId) &&
-          c.studySessions(item.sources).isNotEmpty)
-        Tooltip(
-          message: 'Sessions in $name today',
-          child: TextButton(
-            key: ValueKey('study-sessions-${item.source}'),
-            style: _HomeState._rowAction,
-            onPressed: () => _studySessions(item.sources.toList(), name),
-            child: const Text('Sessions'),
-          ),
-        ),
-      if (c.rules
-              .where(
-                (rule) => rule.sources.any(
-                  (source) => item.sources.any((s) => matchesSource(source, s)),
-                ),
-              )
-              .firstOrNull
-          case final rule?)
-        Tooltip(
-          message: 'Edit ${rule.name}',
-          child: TextButton(
-            style: _HomeState._rowAction,
-            onPressed: () => _editRule(rule: rule),
-            child: const Text('Edit'),
+    final time = Text(
+      durationLabel(item.used),
+      style: Theme.of(context).textTheme.bodyMedium,
+    );
+    final sessions =
+        (device == null || device == c.deviceId) &&
+            c.studySessions(item.sources).isNotEmpty
+        ? Tooltip(
+            message: 'Sessions in $name today',
+            child: TextButton(
+              key: ValueKey('study-sessions-${item.source}'),
+              style: style,
+              onPressed: () => _studySessions(item.sources.toList(), name),
+              child: const Text('Sessions'),
+            ),
+          )
+        : null;
+    final rule = c.rules
+        .where(
+          (rule) => rule.sources.any(
+            (source) => item.sources.any((s) => matchesSource(source, s)),
           ),
         )
-      else if ({
-        ...?serviceFor(item.source)?.sources,
-        ...item.sources,
-      }.any(syncableSource))
-        Tooltip(
-          message: 'Limit ${displayName(c, item.source)}',
-          child: TextButton(
-            style: _HomeState._rowAction,
-            onPressed: () => _editRule(
-              preset: RulePreset(
-                serviceFor(item.source)?.name ?? displayName(c, item.source),
-                {
-                  ...?serviceFor(item.source)?.sources,
-                  ...item.sources,
-                }.where(syncableSource).toSet(),
-              ),
+        .firstOrNull;
+    final limitable = {
+      ...?serviceFor(item.source)?.sources,
+      ...item.sources,
+    }.where(syncableSource).toSet();
+    final limit = rule != null
+        ? Tooltip(
+            message: 'Edit ${rule.name}',
+            child: TextButton(
+              style: style,
+              onPressed: () => _editRule(rule: rule),
+              child: const Text('Edit'),
             ),
-            child: const Text('Limit'),
-          ),
-        ),
-    ];
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 12),
+          )
+        : limitable.isNotEmpty
+        ? Tooltip(
+            message: 'Limit ${displayName(c, item.source)}',
+            child: TextButton(
+              style: style,
+              onPressed: () => _editRule(
+                preset: RulePreset(
+                  serviceFor(item.source)?.name ?? displayName(c, item.source),
+                  limitable,
+                ),
+              ),
+              child: const Text('Limit'),
+            ),
+          )
+        : null;
+    final row = Padding(
+      padding: EdgeInsets.symmetric(vertical: narrow ? 0 : 12),
       child: Row(
-        crossAxisAlignment: narrow
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
         children: [
           SourceIcon(
             controller: c,
@@ -246,6 +254,7 @@ extension _ActivityPage on _HomeState {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (narrow) const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
@@ -256,11 +265,7 @@ extension _ActivityPage on _HomeState {
                         style: Theme.of(context).textTheme.bodyLarge,
                       ),
                     ),
-                    const SizedBox(width: 12),
-                    Text(
-                      durationLabel(item.used),
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
+                    if (!narrow) ...[const SizedBox(width: 12), time],
                   ],
                 ),
                 const SizedBox(height: 6),
@@ -275,23 +280,45 @@ extension _ActivityPage on _HomeState {
                     color: colors.primary,
                   ),
                 ),
-                if (narrow && actions.isNotEmpty)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Wrap(
-                      alignment: WrapAlignment.end,
-                      spacing: 8,
-                      children: actions,
-                    ),
+                if (narrow)
+                  OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: time,
+                      ),
+                      // Shifted by the buttons' own padding, so their text
+                      // ends where the bar does.
+                      if (sessions != null || limit != null)
+                        Transform.translate(
+                          offset: const Offset(10, 0),
+                          child: Wrap(
+                            alignment: WrapAlignment.end,
+                            children: [?sessions, ?limit],
+                          ),
+                        ),
+                    ],
                   ),
               ],
             ),
           ),
-          if (!narrow)
-            for (final action in actions)
-              Padding(padding: const EdgeInsets.only(left: 8), child: action),
         ],
       ),
+    );
+    return TableRow(
+      children: [
+        row,
+        if (!narrow)
+          for (final action in [sessions, limit])
+            action == null
+                ? const SizedBox()
+                : Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 12, 0, 12),
+                    child: action,
+                  ),
+      ],
     );
   }
 
