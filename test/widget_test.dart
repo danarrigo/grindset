@@ -2034,6 +2034,7 @@ void main() {
       for (final (source, minutes) in [
         ('web:youtube.com', 95),
         ('web:instagram.com', 72),
+        ('windows:setup.tmp', 30),
       ]) {
         await store.putUsage(
           UsageInterval(
@@ -2068,39 +2069,56 @@ void main() {
 
     for (final width in [320.0, 360.0, 390.0, 599.0]) {
       for (final text in [1.0, 2.0]) {
-        testWidgets('put the buttons below the name at ${width.toInt()} px '
+        testWidgets('line up with the bar at ${width.toInt()} px '
             'with ${(text * 100).toInt()}% text', (tester) async {
           await showActivity(tester, Size(width, 800), text: text);
           expect(tester.takeException(), isNull);
           for (final tooltip in tooltips) {
             final size = tester.getSize(button(tooltip));
-            expect(size.width, greaterThanOrEqualTo(72));
-            expect(size.height, greaterThanOrEqualTo(40));
+            expect(size.width, greaterThanOrEqualTo(48));
+            expect(size.height, greaterThanOrEqualTo(48));
           }
           final bar = tester.getRect(find.byType(LinearProgressIndicator).first);
-          expect(
-            tester.getTopLeft(button('Edit Video')).dy,
-            greaterThanOrEqualTo(bar.bottom),
-          );
-          // The time ends where the row does, so nothing sits beside it.
-          final time = tester.getRect(find.text('1 hr 35 min').last);
-          expect(time.right, closeTo(bar.right, .01));
           expect(bar.width, greaterThan(width - 100));
-          if (text == 1) {
-            for (final name in ['YouTube', 'Instagram']) {
-              expect(
-                tester
-                    .renderObject<RenderParagraph>(
-                      find.descendant(
-                        of: find.text(name),
-                        matching: find.byType(RichText),
-                      ),
-                    )
-                    .didExceedMaxLines,
-                isFalse,
-              );
-            }
+          for (final label in ['Edit', 'Limit']) {
+            expect(
+              tester.getRect(find.text(label)).right,
+              closeTo(bar.right, .01),
+            );
           }
+          final time = tester.getRect(find.text('1 hr 35 min').last);
+          expect(time.top, greaterThan(bar.bottom));
+          if (text == 1) {
+            final name = tester.getRect(find.text('YouTube'));
+            expect(time.left, closeTo(bar.left, .01));
+            expect(name.left, closeTo(bar.left, .01));
+            expect(
+              time.center.dy,
+              closeTo(tester.getRect(find.text('Edit')).center.dy, 1),
+            );
+            expect(
+              tester.getRect(find.byType(SourceIcon).first).center.dy,
+              closeTo((name.center.dy + time.center.dy) / 2, 2),
+            );
+          }
+          for (final name in ['YouTube', 'Instagram']) {
+            expect(
+              tester
+                  .renderObject<RenderParagraph>(
+                    find.descendant(
+                      of: find.text(name),
+                      matching: find.byType(RichText),
+                    ),
+                  )
+                  .didExceedMaxLines,
+              isFalse,
+            );
+          }
+          await tester.tapAt(
+            tester.getRect(find.text('Edit')).centerRight - const Offset(1, 0),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Edit rule'), findsOneWidget);
         });
       }
     }
@@ -2113,6 +2131,13 @@ void main() {
       final edit = tester.getRect(button('Edit Video'));
       expect(edit.left, greaterThan(bar.right));
       expect(edit.top, lessThan(bar.top));
+      // Two buttons, one and none: every bar ends at the same place.
+      final bars = find.byType(LinearProgressIndicator);
+      expect(bars, findsNWidgets(3));
+      for (var i = 1; i < 3; i++) {
+        expect(tester.getRect(bars.at(i)).right, closeTo(bar.right, .01));
+      }
+      expect(tester.getRect(button('Limit Instagram')).left, edit.left);
     });
   });
 
