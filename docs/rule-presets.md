@@ -2,7 +2,7 @@
 
 Rules offers nine category starters, built from the app catalog in `lib/core/service_catalog.dart`. The categories are Social media, Messaging, Video and streaming, Games, Shopping, News and reading, AI chat, Dating, and Music and audio. Rules also offers 17 single-app starters: Instagram, YouTube, TikTok, Reddit, X, Facebook, Snapchat, Twitch, Discord, WhatsApp, Telegram, Signal, Messenger, LinkedIn, Pinterest, Threads and Bluesky. A category rule covers the catalog's services in that category. It does not cover every service or unofficial client. Browsers, work apps and everyday tools have no category starter.
 
-Select a starter and review its sources, the suggested **30 minutes per day** and **Block during focus**, then save. Grindset saves and enforces nothing by itself. Tracking and OS permissions stay opt-in. Each single-app rule has its own budget. A category rule has one combined budget, and overlapping usage across its sources and devices counts once. Single-app restrictions that already exist still apply next to it. No repeating schedule is set by default. Focus block flags stay on each device, and daily budgets and schedules sync.
+Select a starter and review its sources, the suggested **30 minutes per day** and **While I'm focusing**, then save. Grindset saves and enforces nothing by itself. Tracking and OS permissions stay opt-in. Each single-app rule has its own budget. A category rule has one combined budget, and overlapping usage across its sources and devices counts once. Single-app restrictions that already exist still apply next to it. No repeating schedule is set by default. Focus block flags stay on each device, and daily budgets and schedules sync.
 
 ## Choosing apps and websites
 
@@ -31,7 +31,7 @@ The known Windows names were checked against [Discord testing clients](https://s
 
 ## Websites and Android
 
-Website rules include subdomains and need the paired browser extension on Windows. On Android, blocking needs tracking and the optional Display over other apps permission. A starter does not claim an app is installed. It does not invent usage, grant permissions or look at page or screen contents. The catalog ships with the app. While you choose suggestions, the only network requests are to the listed websites, for their logos.
+Website rules include subdomains. On Windows they work with the paired browser extension or, without it, through [the browser's address bar](windows-address-bar.md). On Android, blocking needs tracking and the optional Display over other apps permission. A starter does not claim an app is installed. It does not invent usage, grant permissions or look at page or screen contents. The catalog ships with the app. While you choose suggestions, the only network requests are to the listed websites, for their logos.
 
 The identifiers in [`lib/core/rule_presets.dart`](../lib/core/rule_presets.dart) are the source of truth. The main Android packages were checked against the publishers' Google Play listings:
 

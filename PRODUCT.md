@@ -22,7 +22,7 @@ Grindset is a free, local-first focus and activity tracker and blocker. People s
 
 ## Positioning
 
-No single feature is unique, so the claim is the combination: there is no override button; loosening a block means explaining why, and an AI judges whether the reason is real (an urge is refused, a genuine need gets a few minutes). Earned time backs it up (five focused minutes earn one minute in blocked apps), and rules, budgets and usage sync across Windows and the browser. Lead with the AI unlock check: you can't talk your way out of focus.
+No single feature is unique, so the claim is the combination: there is no override button; opening a blocked app or site anyway means explaining why, and an AI judges whether the reason is real (an urge is refused, a genuine need gets a few minutes). Earned time backs it up (five focused minutes earn one minute in blocked apps), and rules, budgets and usage sync across Windows and the browser. Lead with the AI unlock check: you can't talk your way out of focus.
 
 ## Operating Context
 
