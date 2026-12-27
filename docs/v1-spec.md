@@ -1,5 +1,7 @@
 # Grindset v1
 
+This is the scope approved for the first version, in November 2026, kept as a record. Later versions changed parts of it: an AI can open a blocked app for a few minutes, the Focus screen follows the light or dark appearance, and it shows more than the timer. The README describes the current app.
+
 Approved scope: a personal focus product for Windows and Android that may become commercial later. It uses Flutter and Dart, Kotlin for Android integrations, Win32 through Dart FFI, local SQLite through Drift, Supabase Auth and Postgres under the owner's account, and a Chrome and Edge extension on Windows.
 
 ## Behavior

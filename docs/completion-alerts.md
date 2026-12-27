@@ -1,6 +1,6 @@
 # Completion alerts
 
-You turn alerts on in Settings, and they work whether or not tracking is on. Grindset keeps one OS schedule, ID 4302, and replaces or cancels it when a timer changes or alerts are turned off. You still start the next phase yourself. Grindset rounds UTC deadlines up to the next whole second, because the notification SDK stores whole seconds. An alert must never announce the end before the real deadline.
+Alerts are on by default, and Settings turns them off. They work whether or not tracking is on. On Android, the first **Lock in** asks once for the permissions they need. Grindset keeps one OS schedule, ID 4302, and replaces or cancels it when a timer changes or alerts are turned off. You still start the next phase yourself, in the app or with a button on the alert. Grindset rounds UTC deadlines up to the next whole second, because the notification SDK stores whole seconds. An alert must never announce the end before the real deadline.
 
 Android uses the platform notification and alarm APIs. Exact alarms need a separate permission. If that permission is denied, Grindset schedules an inexact alarm, and the app warns that the alert can arrive late. Windows uses scheduled toasts. Turned-off OS notifications, battery management from the phone maker, force-stop and other OS policies can stop an alert from arriving. A Windows install without a package can cancel a pending schedule. Removing a toast that already arrived needs a package identity.
 

@@ -1,6 +1,6 @@
 # Install and update packages
 
-Grindset releases are distributed for personal use. They are not a Play Store submission, and no Windows trust certificate signs them. A package that builds does not prove native enforcement or cloud behavior.
+This page covers the Windows installer and the APK from the website. The [Google Play edition](play-store.md) is separate. Releases are distributed for personal use, and no Windows trust certificate signs them. A package that builds does not prove native enforcement or cloud behavior.
 
 ## Windows
 
@@ -22,7 +22,7 @@ The packaging script needs Inno Setup 6.4 or newer and the Visual C++ redistribu
 - Uninstalling keeps app data. To clear local data and sign out, use Settings > Reset this device first. Uninstalling removes the startup entry only when it points at this installation.
 - The installer is **unsigned**, so SmartScreen and trust warnings can appear. No publisher certificate has been bought or set up.
 
-The Verify workflow builds the installer on a temporary Windows runner. It installs it silently, runs the existing native checks for startup and closing to the tray against the installed executable, and uninstalls it. It uploads `grindset-windows-installer-unsigned` next to the portable bundle `grindset-windows-unsigned`. A quick check on a runner does not certify a clean physical machine.
+The Verify workflow builds the installer on a temporary Windows runner. It installs it silently, runs the existing native checks for startup and closing to the tray against the installed executable, and uninstalls it. Release runs and runs started by hand put the installer and the portable bundle, `grindset-windows-unsigned.zip`, on a temporary draft release. A quick check on a runner does not certify a clean physical machine.
 
 For native acceptance without an account, use `--data-dir=<owned-test-folder> --local-only --no-alerts`. `--local-only` skips starting the cloud client and reusing auth. `--no-alerts` leaves the normal installation's completion notification schedule alone. `--data-dir` previews use the journals you point them at. They do not register for start at Windows sign-in, and their reset does not remove the normal installation's startup entry. Their tracking disclosure says so. Installing the app does not import those folders or change the account. Keep or export an old preview's data before you decide how to move it.
 
@@ -45,7 +45,7 @@ For a local release, copy `android/key.properties.example` to `android/key.prope
 
 Keep the keystore out of git and keep an offline backup. Use the same key and package ID for every update. Raise the build number for each new release. Losing the signing key can make it impossible to update an existing installation.
 
-Running **Verify and build** by hand calls the reusable **Build signed Android APK** workflow. This also works on a feature branch without merging `main`. Builds from pushes and pull requests cannot read the signing secrets. The signed job expects these repository secrets:
+A release, or running **Verify and build** by hand on `main`, calls the reusable **Build signed Android APK** workflow. All other runs, such as those for pull requests, never use the signing secrets. The signed job expects these repository secrets:
 
 | Secret | Value |
 | --- | --- |

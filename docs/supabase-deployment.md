@@ -12,14 +12,36 @@ The developer MCP URLs in `.mcp.json`, which git ignores, point at this project 
 
 ## Applied migrations
 
-Applied in this order through the signed-in Supabase MCP migration tool:
+Applied through the signed-in Supabase MCP migration tool or the Management API. The release workflow checks with `tool/hosted_migrations.mjs` that none is missing:
 
 | Repository source | Hosted migration version | Hosted name |
 | --- | --- | --- |
 | `202611100001_usage.sql` | `20261113004427` | `usage` |
 | `202611110001_shared_state.sql` | `20261113004545` | `shared_state` |
 | `202611130001_function_grants.sql` | `20261113005118` | `function_grants` |
-| `202611180001_delete_account.sql` | applied 2026-11-18 | `delete_account` |
+| `202611180001_delete_account.sql` | `20261118133837` | `delete_account` |
+| `202611200001_focus_hours.sql` | `20261120114433` | `focus_hours` |
+| `202611200002_strict_mode.sql` | `20261120123717` | `strict_mode` |
+| `202611230001_focus_hours_saved.sql` | `20261126063616` | `focus_hours_saved` |
+| `202611250001_unlock_checks.sql` | `20261125152251` | `unlock_checks` |
+| `202612020001_ai_passes.sql` | `20261202105237` | `ai_passes` |
+| `202612110001_earned_time.sql` | `20261211093533` | `earned_time` |
+| `202612110002_revoke_device.sql` | `20261211093546` | `revoke_device` |
+| `202612140001_revoke_device_hardening.sql` | `20261214115118` | `revoke_device_hardening` |
+| `202612160001_earned_time_enabled_at.sql` | `20261216053503` | `earned_time_enabled_at` |
+| `202612160002_study_periods.sql` | `20261216073038` | `study_periods` |
+| `202612160003_study_periods_delete.sql` | `20261216104836` | `study_periods_delete` |
+| `202612180001_audit_hardening.sql` | `20261218030634` | `audit_hardening` |
+| `202612180002_device_takeover.sql` | `20261218114307` | `device_takeover` |
+| `202612190001_ai_pass_grants.sql` | `20261219071153` | `ai_pass_grants` |
+| `202612190002_longer_ai_passes.sql` | `20261219110442` | `longer_ai_passes` |
+| `202612210001_pass_retry.sql` | `20261221095355` | `pass_retry` |
+| `202612210002_takeover_session_and_pass_owner.sql` | `20261221120644` | `takeover_session_and_pass_owner` |
+| `202612220001_weekend_limits.sql` | `20261222134114` | `weekend_limits` |
+| `202612250001_usage_updated_at.sql` | `20261225092143` | `usage_updated_at` |
+| `202612250002_finished_focus.sql` | `20261225092201` | `finished_focus` |
+| `202612270001_rule_counted_from.sql` | `20261227100625` | `rule_counted_from` |
+| `202612270002_delete_old_usage.sql` | `20261227100631` | `delete_old_usage` |
 
 MCP gives each migration a deployment timestamp and does not keep the version from the local filename. Before you use the CLI's `db push`, match the migration history against this table. Do not replay DDL that is already applied. The deployment seeded no application rows or Auth users.
 

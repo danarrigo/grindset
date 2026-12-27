@@ -11,7 +11,7 @@ Release builds of Firefox, and Zen, install only extensions Mozilla has signed. 
 ## Pairing
 
 1. Open `chrome://extensions` or `edge://extensions`, turn on Developer Mode and load the repository's `extension/` folder. In Firefox or Zen, open the release's `grindset-<version>-firefox.xpi` and confirm the install.
-2. In Grindset Settings, select **Pair browser extension**.
+2. In Grindset, open **Settings > Tracking** and press **Pair** next to Browser extension.
 3. Open the extension's options and enter the six-digit code. The code expires after five minutes and allows five wrong attempts. If you use both Chrome and Edge, pair each one.
 4. Turn on tracking in Grindset. Add website sources such as `web:youtube.com` in Rules. A host rule includes its subdomains. Do not enter a full URL, a path or a wildcard.
 
@@ -25,7 +25,7 @@ The extension takes the host of the active tab from Chrome's API and normalizes 
 
 A heartbeat counts only when the native foreground process is the matching browser. A website interval ends at the last confirmed heartbeat and expires after 12 seconds without an update. Grindset never extends it across a disconnection or a period with tracking off. Browser app intervals and website intervals overlap, so device totals take their union instead of adding both. The native idle probe and the playback state of the foreground page keep video in the foreground counted.
 
-Policy refreshes use the real Dart evaluator for focus, budgets and schedules. Declarative navigation rules and checks on the active tab interrupt restricted domains. This also covers pages already loaded when a rule starts. The interruption page has no override, so the site stays blocked until its rule ends. It never stores the original path or query.
+Policy refreshes use the real Dart evaluator for focus, budgets and schedules. Declarative navigation rules and checks on the active tab interrupt restricted domains. This also covers pages already loaded when a rule starts. The interruption page has no override, so the site stays blocked until its rule ends, unless the person asks an AI for a few minutes there and gets them. It never stores the original path or query.
 
 While a rule blocks something, the app sends the earned minutes left with the policy, and the toolbar badge shows them in grey. During an AI pass, the badge shows the pass's minutes in green instead. The badge changes when the policy refreshes.
 
@@ -34,6 +34,8 @@ If the native app disconnects, the extension keeps its last policy while the app
 ## Verification
 
 `node --test extension/*.test.js` checks parsing the host only, matching domains, compiling the declarative policy, the toolbar badge, and that the extension ignores an old app's override list. `flutter test test/browser_bridge_test.dart` runs the real loopback HTTP server and pairing. It also covers rejecting metadata, the real controller and SQLite journal, stale observations, native foreground checks and accounting across stop and resume. Windows activity tests mock the OS channel but not the policy or the journal.
+
+The five-minute override in the tests below was removed on 2026-11-19.
 
 ### Native evidence, Windows build `bc929b5`
 

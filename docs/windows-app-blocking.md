@@ -1,5 +1,7 @@
 # Windows app restriction acceptance
 
+These are dated test records. The five-minute override and the **Use other apps** button they mention were removed later in November 2026.
+
 ## v1.3.1 escape path regression, 2026-11-14
 
 Candidate `c88d541` replaces the warning-only approach. It minimizes the app in the foreground, checks that this worked, and shows a borderless explanation the size of the monitor that stays on top. A Windows foreground event listener runs only while tracking is on, and polling remains as a fallback. Before acting, native methods check the real foreground PID, executable and user session. Grindset never acts on itself or on desktop, security or recovery processes. Closing, minimizing or moving the active frame cannot uncover the same restricted app. Grindset restores the normal window placement and styles without pulling an allowed app out of the foreground. It checks for expired policies even while Grindset itself is in the foreground. Enforcement does not depend on how idle time is counted.
