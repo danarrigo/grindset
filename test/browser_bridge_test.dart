@@ -44,6 +44,8 @@ class _Windows extends NativeTracker {
   @override
   ForegroundApp foreground() =>
       ForegroundApp(source(), 'Browser', processId: 42);
+  @override
+  Set<String> installedBrowsers() => const {'windows:new-browser.exe'};
 }
 
 void main() {
@@ -1504,6 +1506,23 @@ void main() {
         controller.restrictionForSource(source),
         contains('turn on the Grindset extension'),
       );
+      // The extension can't run in these. The last one only Windows knows.
+      for (final browser in ['vivaldi', 'arc', 'comet', 'new-browser']) {
+        source = 'windows:$browser.exe';
+        await controller.refresh();
+        now = now.add(const Duration(seconds: 11));
+        await controller.refresh();
+        expect(
+          controller.restrictionForSource(source),
+          contains('Use Chrome, Edge, Firefox or Zen'),
+        );
+      }
+      source = 'windows:discord.exe';
+      await controller.refresh();
+      now = now.add(const Duration(seconds: 11));
+      await controller.refresh();
+      expect(controller.restrictionForSource(source), isNull);
+      source = 'windows:brave.exe';
       // Once the session is over, browsers are left alone again.
       now = now.add(const Duration(minutes: 30));
       expect(controller.restrictionForSource(source), isNull);

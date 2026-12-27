@@ -10,6 +10,7 @@ class CatalogService {
     this.sources, {
     this.aliases = const [],
     this.logo,
+    this.retired = false,
   });
   final String name;
   final String category;
@@ -20,6 +21,9 @@ class CatalogService {
 
   /// The site to take the logo from when [sources] has no website.
   final String? logo;
+
+  /// Shut down: no longer offered, but still named in the rules that have it.
+  final bool retired;
 }
 
 /// A company's services offered as one choice, each part removable.
@@ -92,7 +96,8 @@ final List<RulePreset> categoryPresets = List.unmodifiable([
   ])
     RulePreset(name, {
       for (final service in catalogServices)
-        if (service.category == category) ...service.sources,
+        if (service.category == category && !service.retired)
+          ...service.sources,
     }, isCategory: true),
 ]);
 
@@ -232,7 +237,7 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     {
       'web:office.com',
       'web:microsoft365.com',
-      'android:com.microsoft.office.officehubrow',
+      'web:m365.cloud.microsoft',
     },
     aliases: ['office'],
   ),
@@ -264,7 +269,12 @@ final List<CatalogService> catalogServices = List.unmodifiable([
   const CatalogService(
     'Copilot',
     _ai,
-    {'web:copilot.microsoft.com', 'android:com.microsoft.copilot'},
+    {
+      'web:copilot.com',
+      'web:copilot.microsoft.com',
+      'android:com.microsoft.office.officehubrow',
+      'android:com.microsoft.copilot',
+    },
     aliases: ['microsoft copilot'],
   ),
   const CatalogService('Xbox', _games, {
@@ -277,12 +287,13 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     'web:skype.com',
     'android:com.skype.raider',
     'windows:skype.exe',
-  }),
+  }, retired: true),
   const CatalogService('Minecraft', _games, {
     'web:minecraft.net',
     'android:com.mojang.minecraftpe',
     'windows:minecraft.windows.exe',
     'windows:minecraftlauncher.exe',
+    'windows:minecraft.exe',
   }),
   // Amazon
   const CatalogService(
@@ -549,6 +560,7 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     {
       'web:leagueoflegends.com',
       'windows:leagueclient.exe',
+      'windows:leagueclientux.exe',
       'windows:league of legends.exe',
     },
     aliases: ['lol', 'league'],
@@ -560,7 +572,7 @@ final List<CatalogService> catalogServices = List.unmodifiable([
   const CatalogService(
     'Riot Client',
     _games,
-    {'windows:riotclientservices.exe'},
+    {'windows:riotclientservices.exe', 'windows:riot client.exe'},
     aliases: ['riot'],
     logo: 'riotgames.com',
   ),
@@ -916,6 +928,27 @@ final List<CatalogService> catalogServices = List.unmodifiable([
     logo: 'opera.com',
   ),
   const CatalogService(
+    'Vivaldi',
+    _browser,
+    {'android:com.vivaldi.browser', 'windows:vivaldi.exe'},
+    aliases: ['browser'],
+    logo: 'vivaldi.com',
+  ),
+  const CatalogService(
+    'Arc',
+    _browser,
+    {'windows:arc.exe'},
+    aliases: ['browser'],
+    logo: 'arc.net',
+  ),
+  const CatalogService(
+    'Comet',
+    _browser,
+    {'android:ai.perplexity.comet', 'windows:comet.exe'},
+    aliases: ['perplexity browser', 'browser'],
+    logo: 'perplexity.ai',
+  ),
+  const CatalogService(
     'Samsung Internet',
     _browser,
     {'android:com.sec.android.app.sbrowser'},
@@ -958,7 +991,6 @@ const catalogFamilies = [
       'OneDrive',
       'Copilot',
       'Xbox',
-      'Skype',
       'LinkedIn',
       'Minecraft',
     ],
@@ -1053,7 +1085,7 @@ List<Object> searchCatalog(String query) {
     final score = _score(query, family.name, family.aliases, const {});
     if (score != null) scored.add((score, 0, family));
   }
-  for (final service in catalogServices) {
+  for (final service in catalogServices.where((s) => !s.retired)) {
     final score = _score(query, service.name, service.aliases, service.sources);
     if (score != null) scored.add((score, 1, service));
   }

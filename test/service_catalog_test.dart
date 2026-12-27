@@ -91,6 +91,17 @@ void main() {
   for (final (name, app, helper) in const [
     ('Steam', 'windows:steam.exe', 'windows:steamwebhelper.exe'),
     ('Xbox', 'windows:xboxpcapp.exe', 'windows:xboxpcappce.exe'),
+    (
+      'Riot Client',
+      'windows:riotclientservices.exe',
+      'windows:riot client.exe',
+    ),
+    (
+      'League of Legends',
+      'windows:leagueclient.exe',
+      'windows:leagueclientux.exe',
+    ),
+    ('Minecraft', 'windows:minecraftlauncher.exe', 'windows:minecraft.exe'),
   ]) {
     test('$name covers the process that draws its window', () {
       expect(serviceNamed(name)!.sources, containsAll([app, helper]));
@@ -141,6 +152,68 @@ void main() {
       expect(controller.rules.single.sources, {app});
     });
   }
+
+  test('rules cover the address and app a service moved to', () {
+    for (final (name, old, moved) in const [
+      ('Copilot', 'web:copilot.microsoft.com', 'web:copilot.com'),
+      ('Microsoft 365', 'web:office.com', 'web:m365.cloud.microsoft'),
+      (
+        'Copilot',
+        'android:com.microsoft.copilot',
+        'android:com.microsoft.office.officehubrow',
+      ),
+    ]) {
+      expect(serviceNamed(name)!.sources, containsAll([old, moved]));
+      expect(sourceName(moved), name);
+      expect(matchesSource(old, moved), isTrue);
+      expect(matchesSource(moved, old), isFalse);
+      expect(namesSource({old}, moved), isTrue);
+    }
+    expect(
+      matchesSource('web:copilot.microsoft.com', 'web:www.copilot.com'),
+      isTrue,
+    );
+    expect(matchesSource('web:microsoft.com', 'web:copilot.com'), isFalse);
+    expect(passTarget('web:chat.openai.com'), 'web:chatgpt.com');
+    expect(passTarget('web:www.max.com'), 'web:hbomax.com');
+    expect(passTarget('web:copilot.microsoft.com'), 'web:copilot.com');
+    expect(passTarget('web:office.com'), 'web:m365.cloud.microsoft');
+  });
+
+  test('a rule for javaw.exe still covers Minecraft, not the other way', () {
+    expect(matchesSource('windows:javaw.exe', 'windows:minecraft.exe'), isTrue);
+    expect(matchesSource('windows:minecraft.exe', 'windows:javaw.exe'), isFalse);
+    expect(
+      serviceNamed('Minecraft')!.sources.any(
+        (s) => matchesSource(s, 'windows:javaw.exe'),
+      ),
+      isFalse,
+    );
+    expect(primarySource('windows:minecraft.exe'), 'windows:minecraftlauncher.exe');
+  });
+
+  test('Skype is no longer offered, but old rules still name it', () {
+    expect(searchCatalog('skype'), isEmpty);
+    for (final preset in categoryPresets) {
+      expect(preset.sources, isNot(contains('windows:skype.exe')));
+    }
+    for (final family in catalogFamilies) {
+      expect(family.sources, isNot(contains('windows:skype.exe')));
+    }
+    expect(sourceName('windows:skype.exe'), 'Skype');
+    expect(sourceName('android:com.skype.raider'), 'Skype');
+  });
+
+  test('Vivaldi, Arc and Comet are whole browsers', () {
+    for (final browser in ['vivaldi', 'arc', 'comet']) {
+      final service = serviceFor('windows:$browser.exe');
+      expect(service?.category, 'Whole browser', reason: browser);
+      expect(
+        searchCatalog(browser).whereType<CatalogService>(),
+        contains(service),
+      );
+    }
+  });
 
   test('Meet, Calendar and Classroom are their own services', () {
     for (final (name, host, app) in const [
