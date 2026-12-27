@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.17.0",
-  "notes": "Fixes: sync no longer stops on a device with a fast clock, Grindset stays off at startup if you turned it off in Task Manager, and typing mygame.exe in a rule now blocks the game. Update Grindset on all your devices together: on a device with a fast clock, an older version still stops syncing after every new session."
+  "version": "1.18.0",
+  "notes": "Fixes: Lock in starts on time when you put your phone down, strict mode no longer blocks Chrome or Edge on a PDF or a new tab, and a Minecraft rule now blocks Java Edition. New rules use up earned minutes only from when you add them. Update Grindset on all your devices together, or they can show different earned minutes."
 }
