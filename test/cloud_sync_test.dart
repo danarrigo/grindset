@@ -2790,6 +2790,220 @@ void main() {
     });
   });
 
+  group('use counts from when an app was added, on two devices', () {
+    late DateTime time;
+    late AppController desktop;
+    late AppController phone;
+    late CloudSync phoneSync;
+    var phoneAhead = Duration.zero;
+    final ten = since.add(const Duration(hours: 10));
+    final focus = FocusSession(
+      id: 'earned',
+      phase: SessionPhase.focus,
+      start: since.add(const Duration(hours: 1)),
+      end: since.add(const Duration(hours: 3, minutes: 30)),
+    );
+
+    setUp(() async {
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+      );
+      time = ten;
+      phoneAhead = Duration.zero;
+      server.clock = () => time;
+      deviceClock = () => time;
+      DateTime phoneNow() => time.add(phoneAhead);
+      final phoneStore = LocalStore.memory();
+      desktop = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => time,
+      );
+      phone = AppController(
+        store: phoneStore,
+        tracker: NativeTracker(),
+        clock: phoneNow,
+      );
+      phoneSync = CloudSync(client: client, store: phoneStore, clock: phoneNow);
+      await desktop.initialize(poll: false);
+      await phone.initialize(poll: false);
+      addTearDown(() async {
+        desktop.dispose();
+        phone.dispose();
+        await phoneSync.close();
+        await phoneStore.close();
+      });
+      // 30 earned minutes on the account.
+      for (final device in [desktop, phone]) {
+        await device.sharedState.queue('session', focus.id, focus.toJson());
+      }
+    });
+
+    Future<void> syncDesktop() async {
+      await sync.synchronize(
+        deviceId: desktop.deviceId,
+        platform: 'Windows',
+        since: since,
+      );
+      await desktop.reloadSharedState();
+    }
+
+    Future<void> syncPhone() async {
+      await phoneSync.synchronize(
+        deviceId: phone.deviceId,
+        platform: 'Android',
+        since: since,
+      );
+      await phone.reloadSharedState();
+    }
+
+    Future<void> syncBoth() async {
+      await syncDesktop();
+      await syncPhone();
+      await syncDesktop();
+    }
+
+    Future<void> use(
+      AppController device,
+      String source,
+      DateTime start,
+      int minutes,
+    ) async {
+      await device.store.putUsage(
+        UsageInterval(
+          id: '$source-$start',
+          deviceId: device.deviceId,
+          source: source,
+          start: start,
+          end: start.add(Duration(minutes: minutes)),
+        ),
+      );
+      await device.reloadUsage();
+    }
+
+    ActivityRule game([String name = 'Game']) => ActivityRule(
+      id: 'game',
+      name: name,
+      sources: ['web:game.test'],
+      dailyMinutes: 300,
+    );
+    Map<dynamic, dynamic> sharedRule() =>
+        server.sharedRows.singleWhere((r) => r['kind'] == 'rule')['value']
+            as Map;
+    DateTime at(int hour, [int minute = 0]) =>
+        since.add(Duration(hours: hour, minutes: minute));
+
+    test('both show the same minutes left', () async {
+      await use(phone, 'web:game.test', at(8), 60);
+      await syncPhone();
+      await desktop.saveRule(game());
+      await syncBoth();
+      expect(desktop.earnedLeft, 30);
+      expect(phone.earnedLeft, 30);
+      time = at(10, 30);
+      await use(phone, 'web:game.test', at(10, 5), 7);
+      await syncPhone();
+      await syncBoth();
+      expect(desktop.earnedLeft, 23);
+      expect(phone.earnedLeft, 23);
+      expect(sync.conflicts, isEmpty);
+      expect(phoneSync.conflicts, isEmpty);
+    });
+
+    test('also when the app was added offline', () async {
+      await use(desktop, 'web:game.test', at(8), 60);
+      await syncBoth();
+      // The phone adds it at 10:00 and only syncs at 12:00.
+      await phone.saveRule(game());
+      time = at(12);
+      await use(desktop, 'web:game.test', at(11), 6);
+      await use(phone, 'web:game.test', at(10, 30), 4);
+      expect(phone.earnedLeft, 26);
+      await syncDesktop();
+      expect(desktop.earnedLeft, 30);
+      await syncPhone();
+      await syncBoth();
+      expect(desktop.earnedLeft, 20);
+      expect(phone.earnedLeft, 20);
+      expect(phoneSync.conflicts, isEmpty);
+    });
+
+    test('version 1.17.0 drops it, and both count the whole day', () async {
+      await use(desktop, 'web:game.test', at(8), 12);
+      await desktop.saveRule(game());
+      await syncBoth();
+      expect(phone.earnedLeft, 30);
+      // Renamed there: the same rule without the key it does not know.
+      await phone.sharedState.queue('rule', 'game', {
+        ...sharedRule().cast<String, dynamic>(),
+        'name': 'Renamed',
+      }..remove('counted_from'));
+      await syncPhone();
+      await syncBoth();
+      expect(sharedRule(), isNot(contains('counted_from')));
+      expect(desktop.rules.single.name, 'Renamed');
+      expect(desktop.earnedLeft, 18);
+      expect(phone.earnedLeft, 18);
+      await desktop.saveRule(
+        game('Again'),
+        opened: desktop.rules.single,
+        baseRevision: desktop.ruleRevision('game'),
+      );
+      await syncBoth();
+      expect(phone.rules.single.name, 'Again');
+      expect(sync.conflicts, isEmpty);
+      expect(phoneSync.conflicts, isEmpty);
+      expect(sync.lastError, isNull);
+    });
+
+    test('a moment from a clock a day ahead becomes now for both', () async {
+      await use(desktop, 'web:game.test', at(8), 12);
+      phoneAhead = const Duration(days: 1);
+      await phone.saveRule(game());
+      await syncPhone();
+      expect(
+        DateTime.parse(
+          (sharedRule()['counted_from'] as Map).values.single as String,
+        ),
+        at(34),
+        reason: 'the phone keeps what fits its own clock',
+      );
+      await syncDesktop();
+      await syncDesktop();
+      phoneAhead = Duration.zero;
+      await syncPhone();
+      expect(sharedRule()['counted_from'], {
+        'web:game.test': ten.toIso8601String(),
+      });
+      time = at(10, 30);
+      await use(desktop, 'web:game.test', at(10, 5), 5);
+      await syncBoth();
+      expect(desktop.earnedLeft, 25);
+      expect(phone.earnedLeft, 25);
+      final uploads = server.sharedUploads.length;
+      await syncBoth();
+      expect(server.sharedUploads, hasLength(uploads));
+      expect(sync.conflicts, isEmpty);
+      expect(phoneSync.conflicts, isEmpty);
+    });
+
+    test('a slow clock does not move a right moment', () async {
+      await desktop.saveRule(game());
+      await syncDesktop();
+      phoneAhead = const Duration(hours: -3);
+      await syncPhone();
+      await syncPhone();
+      expect(phone.earnedLeft, 30);
+      await syncDesktop();
+      expect(sharedRule()['counted_from'], {
+        'web:game.test': ten.toIso8601String(),
+      });
+      expect(await phone.sharedState.pending(), isEmpty);
+    });
+  });
+
   group("while this device's clock is fast", () {
     late DateTime time;
     late Duration ahead;

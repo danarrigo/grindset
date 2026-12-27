@@ -12,8 +12,10 @@ void main() {
   setUpAll(tzdata.initializeTimeZones);
   late LocalStore store;
   late AppController c;
-  final at = DateTime.utc(2026, 11, 16, 12);
+  final noon = DateTime.utc(2026, 11, 16, 12);
+  late DateTime at;
   setUp(() async {
+    at = noon;
     store = LocalStore.memory();
     c = AppController(store: store, tracker: NativeTracker(), clock: () => at);
     await c.initialize(poll: false);
@@ -152,6 +154,15 @@ void main() {
     },
   );
 
+  // Added the day before, so all of today counts.
+  Future<void> addGames() async {
+    at = noon.subtract(const Duration(days: 1));
+    await c.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    at = noon;
+  }
+
   Future<void> play(AppController on, int minutes) async {
     await on.store.putUsage(
       UsageInterval(
@@ -170,8 +181,8 @@ void main() {
   final focused = FocusSession(
     id: 'earlier',
     phase: SessionPhase.focus,
-    start: at.subtract(const Duration(minutes: 100)),
-    end: at,
+    start: noon.subtract(const Duration(minutes: 100)),
+    end: noon,
   );
 
   test('after a profile on one device, both still show the same earned time', () async {
@@ -186,9 +197,7 @@ void main() {
       await otherStore.close();
     });
     await other.initialize(poll: false);
-    await c.saveRule(
-      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-    );
+    await addGames();
     final here = SharedState(store);
     final there = SharedState(otherStore);
     var revision = 0;
@@ -218,9 +227,7 @@ void main() {
   });
 
   test('an app a profile leaves out opens during focus, on earned minutes', () async {
-    await c.saveRule(
-      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-    );
+    await addGames();
     await c.saveFocusProfile(
       FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),
     );

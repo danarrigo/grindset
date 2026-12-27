@@ -128,6 +128,52 @@ begin
     if not denied then raise exception 'A bad weekend budget was not refused as one: %', malformed; end if;
   end loop;
   if exists(select 1 from public.shared_state where kind='rule' and id='weekend-bad') then raise exception 'A bad weekend budget was stored'; end if;
+  -- An optional counted_from: since when each source counts, never compared
+  -- with the server's clock.
+  for malformed in select value from jsonb_array_elements(jsonb_build_array(
+    '{"counted_from":{"web:example.com":"2026-12-27T09:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-12-27T09:25:00.123456Z","android:com.example.app":"2026-12-26T09:25:00Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2099-01-01T00:00:00.000Z"}}'::jsonb,
+    '{"counted_from":{}}'::jsonb,
+    '{}'::jsonb
+  )) loop
+    result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','counted-ok','mutation_id',gen_random_uuid(),'base_revision',coalesce((select revision from public.shared_state where kind='rule' and id='counted-ok'),0),'value','{"id":"counted-ok","name":"Video","sources":["web:example.com","android:com.example.app"],"schedules":[]}'::jsonb || malformed)));
+    if result->0->'applied'<>'true'::jsonb or result->0->'record'->'value'<>'{"id":"counted-ok","name":"Video","sources":["web:example.com","android:com.example.app"],"schedules":[]}'::jsonb || malformed then raise exception 'Valid counted moments were rejected: %', malformed; end if;
+  end loop;
+  -- As many moments as a rule may have sources.
+  select jsonb_build_object('id','counted-many','name','Many','schedules','[]'::jsonb,'sources',jsonb_agg('web:s'||n||'.example.com'),'counted_from',jsonb_object_agg('web:s'||n||'.example.com','2026-12-27T09:25:00.000Z')) into change from generate_series(1,256) n;
+  result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','counted-many','mutation_id',gen_random_uuid(),'base_revision',0,'value',change)));
+  if result->0->'applied'<>'true'::jsonb then raise exception 'Moments for every source were rejected'; end if;
+  for malformed in select value from jsonb_array_elements(jsonb_build_array(
+    '{"counted_from":{"web:other.com":"2026-12-27T09:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-12-27T09:25:00.000Z","web:other.com":"2026-12-27T09:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-13-27T09:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-02-30T09:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-12-27T25:25:00.000Z"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-12-27T09:25:00.000+07:00"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"2026-12-27"}}'::jsonb,
+    '{"counted_from":{"web:example.com":"now"}}'::jsonb,
+    '{"counted_from":{"web:example.com":""}}'::jsonb,
+    '{"counted_from":{"web:example.com":1798363500}}'::jsonb,
+    '{"counted_from":{"web:example.com":null}}'::jsonb,
+    '{"counted_from":{"web:example.com":{"at":"2026-12-27T09:25:00.000Z"}}}'::jsonb,
+    '{"counted_from":null}'::jsonb,
+    '{"counted_from":[]}'::jsonb,
+    '{"counted_from":["web:example.com"]}'::jsonb,
+    '{"counted_from":"2026-12-27T09:25:00.000Z"}'::jsonb
+  )) loop
+    denied := false;
+    begin
+      perform public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','counted-bad','mutation_id',gen_random_uuid(),'base_revision',0,'value','{"id":"counted-bad","name":"Video","sources":["web:example.com"],"schedules":[]}'::jsonb || malformed)));
+    exception when raise_exception then denied := sqlerrm='Invalid counted moments'; end;
+    if not denied then raise exception 'Bad counted moments were not refused as such: %', malformed; end if;
+  end loop;
+  denied := false;
+  begin
+    perform public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','rule','id','counted-bad','mutation_id',gen_random_uuid(),'base_revision',0,'value','{"id":"counted-bad","name":"Video","sources":["web:example.com"],"schedules":[],"added_at":"2026-12-27T09:25:00.000Z"}'::jsonb)));
+  exception when raise_exception then denied := sqlerrm='Invalid shared rule'; end;
+  if not denied then raise exception 'Another new rule key was accepted'; end if;
+  if exists(select 1 from public.shared_state where kind='rule' and id='counted-bad') then raise exception 'Bad counted moments were stored'; end if;
 end;
 $$;
 
