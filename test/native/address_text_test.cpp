@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <vector>
 
 int main() {
   const std::optional<std::wstring> unknown;
@@ -51,5 +52,40 @@ int main() {
     std::printf("%ls: got %ls\n", text, !got ? L"unknown" : got->empty() ? L"no site" : got->c_str());
   }
   std::printf("%zu addresses, %d failed\n", sizeof(cases) / sizeof(cases[0]), failed);
+
+  const std::optional<std::wstring> youtube = L"youtube.com";
+  const std::optional<std::wstring> example = L"example.com";
+  const std::wstring on_example = L"https://example.com/a?b=youtube.com";
+  const struct {
+    const char* what;
+    std::optional<std::wstring> shown;
+    std::optional<std::wstring> before;
+    std::vector<std::wstring> pages;
+    std::optional<std::wstring> site;
+  } looks[] = {
+      {"an address typed and left behind", youtube, example, {on_example}, example},
+      {"the same after coming back to the browser", youtube, unknown, {on_example}, example},
+      {"words typed and left behind", unknown, example, {on_example}, example},
+      {"the bar cleared and left behind", none, example, {on_example}, example},
+      {"an address typed on a new tab", youtube, none, {L"chrome://new-tab-page/"}, none},
+      {"a site that opened", youtube, example, {L"https://www.youtube.com/watch?v=1"}, youtube},
+      {"a site still loading", youtube, example, {on_example}, example},
+      {"settings opened", none, example, {L"chrome://settings/"}, none},
+      {"two pages side by side", youtube, example, {on_example, L"https://www.youtube.com/"}, youtube},
+      {"Chrome's suggestions still open", youtube, example, {L"chrome://omnibox-popup.top-chrome/", on_example}, example},
+      {"only Chrome's suggestions", youtube, example, {L"chrome://omnibox-popup.top-chrome/"}, youtube},
+      {"a browser whose page says nothing", youtube, example, {}, youtube},
+      {"words, and a page that says nothing", unknown, example, {}, unknown},
+      {"a name the bar shows in other letters", L"bücher.example", unknown, {L"https://xn--bcher-kva.example/"}, L"xn--bcher-kva.example"},
+  };
+  int wrong = 0;
+  for (const auto& look : looks) {
+    const auto got = SiteOnPage(look.shown, look.before, look.pages);
+    if (got == look.site) continue;
+    ++wrong;
+    std::printf("%s: got %ls\n", look.what, !got ? L"unknown" : got->empty() ? L"no site" : got->c_str());
+  }
+  std::printf("%zu looks at a page, %d failed\n", sizeof(looks) / sizeof(looks[0]), wrong);
+  failed += wrong;
   return failed == 0 ? 0 : 1;
 }
