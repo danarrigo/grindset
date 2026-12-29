@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.18.0",
-  "notes": "Fixes: Lock in starts on time when you put your phone down, strict mode no longer blocks Chrome or Edge on a PDF or a new tab, and a Minecraft rule now blocks Java Edition. New rules use up earned minutes only from when you add them. Update Grindset on all your devices together, or they can show different earned minutes."
+  "version": "1.19.0",
+  "notes": "Fixes: Grindset no longer closes the wrong tab in Chrome when you type a blocked address and change your mind, AI time for League of Legends opens the match too, and deleting a rule and adding it again no longer gives back earned minutes. Update Grindset on all your devices together, or they can show different earned minutes."
 }
