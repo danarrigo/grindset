@@ -1683,6 +1683,39 @@ void main() {
     },
   );
 
+  testWidgets('pressing Lock in twice at once starts one calm minute', (
+    tester,
+  ) async {
+    var now = DateTime.utc(2026, 11, 10, 10);
+    final (controller, _) = await open(clock: () => now);
+    Future<void> pass(int seconds) async {
+      for (var i = 0; i < seconds; i++) {
+        now = now.add(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+      }
+    }
+
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.tap(find.text('Lock in'));
+    await tester.tap(find.text('Lock in'));
+    await tester.pump();
+    await pass(61);
+    expect(controller.session?.focusing(now), isTrue);
+    await pass(3);
+    expect(tester.takeException(), isNull);
+
+    await controller.endSession();
+    await tester.pump();
+    await tester.tap(find.text('Lock in'));
+    await tester.pump();
+    await pass(3);
+    expect(find.byType(BreathingScreen), findsOneWidget);
+    expect(controller.session?.running(now), isFalse);
+    await tester.tap(find.text('Cancel'));
+    await tester.pump();
+  });
+
   group('a session finished elsewhere during the calm minute', () {
     late DateTime now;
     late AppController controller;
