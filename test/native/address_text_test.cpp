@@ -56,6 +56,7 @@ int main() {
   const std::optional<std::wstring> youtube = L"youtube.com";
   const std::optional<std::wstring> example = L"example.com";
   const std::wstring on_example = L"https://example.com/a?b=youtube.com";
+  const std::wstring edge_tab = L"https://ntp.msn.com/edge/ntp?locale=en&title=New%20tab";
   const struct {
     const char* what;
     std::optional<std::wstring> shown;
@@ -68,6 +69,14 @@ int main() {
       {"words typed and left behind", unknown, example, {on_example}, example},
       {"the bar cleared and left behind", none, example, {on_example}, example},
       {"an address typed on a new tab", youtube, none, {L"chrome://new-tab-page/"}, none},
+      {"Edge's new tab, after another tab", none, example, {edge_tab}, none},
+      {"Edge's new tab, after coming back to it", none, unknown, {edge_tab}, none},
+      {"an address typed on Edge's new tab", youtube, none, {edge_tab}, none},
+      {"the same after coming back to the browser", youtube, unknown, {edge_tab}, none},
+      {"words typed on Edge's new tab", unknown, none, {edge_tab}, none},
+      {"a site opened from Edge's new tab", youtube, none, {L"https://www.youtube.com/"}, youtube},
+      {"a search engine's own new tab", none, example, {L"https://duckduckgo.com/chrome_newtab"}, none},
+      {"MSN itself", L"msn.com", none, {L"https://www.msn.com/en-us"}, L"msn.com"},
       {"a site that opened", youtube, example, {L"https://www.youtube.com/watch?v=1"}, youtube},
       {"a site still loading", youtube, example, {on_example}, example},
       {"settings opened", none, example, {L"chrome://settings/"}, none},

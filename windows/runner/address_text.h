@@ -5,6 +5,7 @@
 #include <cwctype>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Standard C++ only: test/native/address_text_test.cpp runs without Windows.
@@ -64,7 +65,10 @@ inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>&
   for (const auto& page : pages) {
     // Chrome's list of suggestions is a page of its own.
     if (page.rfind(L"chrome://omnibox-popup", 0) == 0) continue;
-    hosts.push_back(HostOf(page).value_or(L""));
+    auto host = HostOf(page).value_or(L"");
+    // Edge's new tab is a website of its own.
+    if (host == L"ntp.msn.com") host.clear();
+    hosts.push_back(std::move(host));
   }
   if (hosts.empty()) return shown;
   for (const auto& site : {shown, before}) {
@@ -73,6 +77,9 @@ inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>&
       if (SameSite(host, *site)) return site;
     }
   }
+  // With no website in the bar, a page that is new is a new tab: some search
+  // engines have their own.
+  if (shown && shown->empty()) return L"";
   for (const auto& host : hosts) {
     if (!host.empty()) return host;
   }
