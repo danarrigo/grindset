@@ -515,8 +515,12 @@ final _wholeDay = DateTime.utc(0);
 
 /// When use of [source] starts to count against earned minutes: the earliest
 /// moment among the [rules] that need them and cover it, [_wholeDay] when one
-/// has none, or null when none covers it.
-DateTime? _countedFrom(Iterable<ActivityRule> rules, String source) {
+/// has none, or null when none covers it. What had [stopped] counts as well.
+DateTime? _countedFrom(
+  Iterable<ActivityRule> rules,
+  String source, [
+  StoppedCounting stopped = const {},
+]) {
   DateTime? earliest;
   for (final rule in rules) {
     if (!rule.gatesEarnedTime) continue;
@@ -525,6 +529,11 @@ DateTime? _countedFrom(Iterable<ActivityRule> rules, String source) {
       final from = rule.countedFrom[own] ?? _wholeDay;
       if (earliest == null || from.isBefore(earliest)) earliest = from;
     }
+  }
+  for (final MapEntry(:key, :value) in stopped.entries) {
+    if (!matchesSource(key, source)) continue;
+    final from = value.from ?? _wholeDay;
+    if (earliest == null || from.isBefore(earliest)) earliest = from;
   }
   return earliest;
 }
@@ -553,25 +562,71 @@ Iterable<UsageInterval> countedUsage(
   }
 }
 
+/// What stopped needing earned minutes, by source: since when it had counted,
+/// null for the whole day, and when it stopped.
+typedef StoppedCounting = Map<String, ({DateTime? from, DateTime until})>;
+
+/// What of [stopped] still matters at [now]: what stopped on the same account
+/// day. A time that a wrong clock put in the future is now.
+StoppedCounting stoppedToday(
+  StoppedCounting stopped,
+  DateTime now,
+  tz.Location location,
+) {
+  DateTime past(DateTime time) => time.isAfter(now) ? now : time;
+  final today = accountDay(now, location).$1;
+  return {
+    for (final MapEntry(:key, :value) in stopped.entries)
+      if (!value.until.isBefore(today))
+        key: (
+          from: value.from == null ? null : past(value.from!),
+          until: past(value.until),
+        ),
+  };
+}
+
+/// [stopped] once [next] replaces the rules [previous] at [now]: with what
+/// needed earned minutes and no rule covers any more.
+StoppedCounting stoppedAfter(
+  StoppedCounting stopped,
+  List<ActivityRule> previous,
+  List<ActivityRule> next,
+  DateTime now,
+) {
+  final after = {...stopped};
+  for (final rule in previous.where((r) => r.gatesEarnedTime)) {
+    for (final source in rule.sources) {
+      if (_countedFrom(next, source) != null) continue;
+      final from = _countedFrom(previous, source, stopped)!;
+      after[source] = (from: from == _wholeDay ? null : from, until: now);
+    }
+  }
+  return after;
+}
+
 /// The [ActivityRule.countedFrom] of [rule] when it replaces [previous] at
-/// [now]. What [previous] already counted keeps its moment.
+/// [now]. What [previous] already counted keeps its moment, and what one of
+/// the [others] counts, or had [stopped] today, takes it over.
 Map<String, DateTime> countedFromAfter(
   ActivityRule rule,
   ActivityRule? previous,
-  DateTime now,
-) {
+  DateTime now, {
+  Iterable<ActivityRule> others = const [],
+  StoppedCounting stopped = const {},
+}) {
   if (!rule.gatesEarnedTime) return const {};
   final counted = previous != null && previous.gatesEarnedTime
       ? previous
       : null;
   final moments = <String, DateTime>{};
   for (final source in rule.sources) {
-    final from = counted == null
-        ? now
-        : counted.sources.contains(source)
-        ? counted.countedFrom[source]
-        : _countedFrom([counted], source) ?? now;
-    if (from != null && from != _wholeDay) moments[source] = from;
+    if (counted != null && counted.sources.contains(source)) {
+      if (counted.countedFrom[source] case final from?) moments[source] = from;
+      continue;
+    }
+    final from = _countedFrom([?counted, ...others], source, stopped);
+    if (from == _wholeDay) continue;
+    moments[source] = from == null || from.isAfter(now) ? now : from;
   }
   return moments;
 }

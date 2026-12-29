@@ -298,6 +298,58 @@ void main() {
       expect((await store.rules()).single.toJson()['counted_from'], moments);
     });
 
+    test('is kept through a removal on another device', () async {
+      Map<String, dynamic> value(List<String> sources) => {
+        ...rule('Video'),
+        'sources': sources,
+        'counted_from': {'web:example.com': earlier},
+      };
+      await shared.receive(
+        record('rule', 'video', 1, value(['web:example.com', 'web:day.test'])),
+      );
+      // Taken out there, then the whole rule deleted there.
+      await shared.receive(
+        record('rule', 'video', 2, value(['web:example.com'])),
+      );
+      await shared.receive(record('rule', 'video', 3, null));
+      await controller.reloadSharedState();
+      await controller.saveRule(
+        ActivityRule(
+          id: 'here',
+          name: 'Here',
+          sources: ['web:example.com', 'web:day.test', 'web:new.test'],
+        ),
+      );
+      expect((await pendingValue())['counted_from'], {
+        'web:example.com': earlier,
+        'web:new.test': added,
+      });
+    });
+
+    test('is kept when a saved edit puts back what was removed', () async {
+      await shared.receive(
+        record('rule', 'video', 1, {
+          ...rule('Video'),
+          'counted_from': {'web:example.com': earlier},
+        }),
+      );
+      await shared.queue('rule', 'video', {
+        ...rule('Offline'),
+        'sources': ['web:example.com', 'web:new.test'],
+      }, baseRevision: 1);
+      await shared.accept(
+        (await shared.pending()).single,
+        applied: false,
+        record: record('rule', 'video', 2, null),
+      );
+      expect(await store.rules(), isEmpty);
+      final conflict = (await shared.conflicts()).single;
+      await shared.resolveConflict(conflict.change.mutationId, retry: true);
+      const moments = {'web:example.com': earlier, 'web:new.test': added};
+      expect((await pendingValue())['counted_from'], moments);
+      expect((await store.rules()).single.toJson()['counted_from'], moments);
+    });
+
     test('moved by a wrong clock does not turn an edit into a conflict', () async {
       await shared.receive(
         record('rule', 'video', 1, {

@@ -1046,6 +1046,14 @@ CatalogService? _findService(String source) {
   return null;
 }
 
+/// What an AI pass for [source] opens: itself and, for a Windows program, the
+/// other Windows programs of its service.
+Set<String> passSources(String source) => {
+  source,
+  if (source.startsWith('windows:'))
+    ...?serviceFor(source)?.sources.where((s) => s.startsWith('windows:')),
+};
+
 String _plain(String text) =>
     text.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
