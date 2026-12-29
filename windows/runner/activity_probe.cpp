@@ -169,13 +169,15 @@ bool MatchesAddressBar(IUIAutomationElement* element, BrowserEngine engine) {
   return matched;
 }
 
-winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, HWND window, BrowserEngine engine) {
-  if (engine == BrowserEngine::kUnknown) return nullptr;
+// Visits the browser's own elements, never those inside a page, until [visit]
+// returns true.
+template <typename Visit>
+void WalkBrowser(IUIAutomation* automation, HWND window, Visit visit) {
   winrt::com_ptr<IUIAutomationElement> root;
   winrt::com_ptr<IUIAutomationTreeWalker> walker;
   if (FAILED(automation->ElementFromHandle(window, root.put())) || !root ||
       FAILED(automation->get_ControlViewWalker(walker.put())) || !walker) {
-    return nullptr;
+    return;
   }
   constexpr int kMaxNodes = 2048;
   constexpr int kMaxDepth = 24;
@@ -188,12 +190,8 @@ winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, H
     ++visited;
     CONTROLTYPEID type = 0;
     if (FAILED(element->get_CurrentControlType(&type))) continue;
-    if (type == UIA_DocumentControlTypeId) continue;
-    if ((type == UIA_EditControlTypeId || type == UIA_ComboBoxControlTypeId) &&
-        MatchesAddressBar(element.get(), engine)) {
-      return element;
-    }
-    if (depth >= kMaxDepth) continue;
+    if (visit(element, type)) return;
+    if (type == UIA_DocumentControlTypeId || depth >= kMaxDepth) continue;
     winrt::com_ptr<IUIAutomationElement> child;
     if (FAILED(walker->GetFirstChildElement(element.get(), child.put()))) continue;
     while (child && visited + static_cast<int>(queue.size()) < kMaxNodes) {
@@ -203,12 +201,38 @@ winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, H
       child = std::move(next);
     }
   }
-  return nullptr;
 }
 
-bool SameSite(const std::wstring& a, const std::wstring& b) {
-  const auto bare = [](const std::wstring& host) { return host.rfind(L"www.", 0) == 0 ? host.substr(4) : host; };
-  return bare(a) == bare(b);
+winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, HWND window, BrowserEngine engine) {
+  winrt::com_ptr<IUIAutomationElement> found;
+  if (engine == BrowserEngine::kUnknown) return found;
+  WalkBrowser(automation, window, [&](const auto& element, CONTROLTYPEID type) {
+    if ((type != UIA_EditControlTypeId && type != UIA_ComboBoxControlTypeId) ||
+        !MatchesAddressBar(element.get(), engine)) return false;
+    found = element;
+    return true;
+  });
+  return found;
+}
+
+// The addresses the pages on screen give themselves: usually one, more with a
+// split view or a side panel. Only SiteOnPage sees them.
+std::vector<std::wstring> PageAddresses(IUIAutomation* automation, HWND window) {
+  std::vector<std::wstring> addresses;
+  WalkBrowser(automation, window, [&](const auto& element, CONTROLTYPEID type) {
+    if (type != UIA_DocumentControlTypeId) return false;
+    // Zen lists the pages of tabs in the background too.
+    BOOL hidden = FALSE;
+    if (FAILED(element->get_CurrentIsOffscreen(&hidden)) || hidden) return false;
+    VARIANT value{};
+    if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value)) &&
+        value.vt == VT_BSTR && value.bstrVal && *value.bstrVal) {
+      addresses.emplace_back(value.bstrVal);
+    }
+    VariantClear(&value);
+    return false;
+  });
+  return addresses;
 }
 
 void ReadAddressBar(AddressBar& state, HWND window) {
@@ -254,7 +278,11 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   VariantClear(&value);
   const auto shown = HostOf(text);
   if (!has_focus) {
-    state.host = shown;
+    // An address typed there and left behind looks like an open site, so a new
+    // one counts only once the page agrees.
+    if (!shown || !state.host || !SameSite(*shown, *state.host)) {
+      state.host = SiteOnPage(shown, state.host, PageAddresses(state.automation.get(), window));
+    }
   } else if (text.empty()) {
     state.host = L"";
   } else {

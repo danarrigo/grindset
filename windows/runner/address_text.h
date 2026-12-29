@@ -5,6 +5,7 @@
 #include <cwctype>
 #include <optional>
 #include <string>
+#include <vector>
 
 // Standard C++ only: test/native/address_text_test.cpp runs without Windows.
 
@@ -47,6 +48,35 @@ inline std::optional<std::wstring> HostOf(std::wstring text) {
   if (text.find(L'.') != std::wstring::npos) return text;
   if (text == L"localhost" || port != std::wstring::npos) return L"";
   return std::nullopt;
+}
+
+inline bool SameSite(const std::wstring& a, const std::wstring& b) {
+  const auto bare = [](const std::wstring& host) { return host.rfind(L"www.", 0) == 0 ? host.substr(4) : host; };
+  return bare(a) == bare(b);
+}
+
+// The site in front when the bar shows [shown] and showed [before] until now,
+// going by the [pages]' own addresses. Without any, what the bar shows.
+inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>& shown,
+                                              const std::optional<std::wstring>& before,
+                                              const std::vector<std::wstring>& pages) {
+  std::vector<std::wstring> hosts;
+  for (const auto& page : pages) {
+    // Chrome's list of suggestions is a page of its own.
+    if (page.rfind(L"chrome://omnibox-popup", 0) == 0) continue;
+    hosts.push_back(HostOf(page).value_or(L""));
+  }
+  if (hosts.empty()) return shown;
+  for (const auto& site : {shown, before}) {
+    if (!site || site->empty()) continue;
+    for (const auto& host : hosts) {
+      if (SameSite(host, *site)) return site;
+    }
+  }
+  for (const auto& host : hosts) {
+    if (!host.empty()) return host;
+  }
+  return L"";
 }
 
 #endif  // RUNNER_ADDRESS_TEXT_H_

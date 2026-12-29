@@ -686,7 +686,7 @@ class _RuleEditorState extends State<RuleEditor> {
                   controlAffinity: ListTileControlAffinity.leading,
                   title: const Text("While I'm focusing"),
                   subtitle: const Text(
-                    'When the focus timer is running on this device.',
+                    'When the focus timer is running on any of your devices.',
                   ),
                   value: _focus,
                   onChanged: (v) => setState(() {

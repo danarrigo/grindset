@@ -1274,6 +1274,7 @@ class _HomeState extends State<_Home> {
   /// Lock in. The first time timer notifications need an Android
   /// permission, asks once whether to allow it, then starts as usual.
   Future<void> _lockIn() async {
+    if (_lockInMinutes != null) return;
     setState(() => _lockInMinutes = _minutes);
     if (await c.shouldAskTimerPermission() && mounted) {
       final allow = await showDialog<bool>(

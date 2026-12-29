@@ -24,7 +24,7 @@ if has "grindset-$version-browser-extension.zip"; then
   echo "- **Chrome, Edge, Brave or Opera:** \`grindset-$version-browser-extension.zip\`. It isn't in a store yet, so you load it yourself:"
   echo "  1. Unzip it somewhere you keep. The browser loads the extension from the \`grindset-browser-extension\` folder inside, so don't delete it."
   echo "  2. Open the browser's extensions page (\`chrome://extensions\`, \`edge://extensions\`, \`brave://extensions\` or \`opera://extensions\`), turn on **Developer mode** and choose **Load unpacked**. Pick the \`grindset-browser-extension\` folder."
-  echo "  3. In Grindset on Windows, open **Settings** and choose **Pair browser extension**. Enter the six-digit code in the extension. The code works for five minutes."
+  echo "  3. In Grindset on Windows, open **Settings** and choose **Pair** next to Browser extension. Enter the six-digit code in the extension. The code works for five minutes."
   echo "  4. To update, unzip the new version over the same place and choose **Reload** on the extensions page."
 fi
 if has "grindset-$version-android-arm64.apk"; then
