@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -468,17 +469,23 @@ class CloudSync extends ChangeNotifier {
     Map<String, dynamic>? confirmed = rows.firstOrNull;
     if (upload) {
       final value = decodeEarnedTime(local);
-      final saved = await client
-          .from('earned_time')
-          .upsert({
-            'user_id': owner,
-            'enabled': value.enabled,
-            'focus_minutes': value.focusMinutes,
-          }, onConflict: 'user_id')
-          .select()
-          .timeout(_requestTimeout);
-      _checkActive(owner);
-      if (saved.isNotEmpty) confirmed = saved.first;
+      // The server starts a new row that is on now. Without a row the whole
+      // day counted, which only a row that was turned off keeps.
+      final keepsDay =
+          joined && rows.isEmpty && value.enabled && value.enabledAt == null;
+      for (final enabled in [if (keepsDay) false, value.enabled]) {
+        final saved = await client
+            .from('earned_time')
+            .upsert({
+              'user_id': owner,
+              'enabled': enabled,
+              'focus_minutes': value.focusMinutes,
+            }, onConflict: 'user_id')
+            .select()
+            .timeout(_requestTimeout);
+        _checkActive(owner);
+        if (saved.isNotEmpty) confirmed = saved.first;
+      }
     }
     // A change made here meanwhile stays pending for the next sync.
     await store.transaction(() async {
@@ -493,6 +500,15 @@ class CloudSync extends ChangeNotifier {
           row['enabled'] is bool &&
           row['focus_minutes'] is int) {
         final enabledAt = row['enabled_at'];
+        if (row['enabled'] == false) {
+          final off = _turnedOff(row, joined ? decodeEarnedTime(local) : null);
+          if (off != null) {
+            await store.saveSetting(
+              'earned_time_off',
+              encodeEarnedTimeOff(off),
+            );
+          }
+        }
         await store.saveSetting(
           'earned_time',
           encodeEarnedTime((
@@ -508,6 +524,16 @@ class CloudSync extends ChangeNotifier {
       await store.saveSetting('earned_time_synced', 'true');
     });
   }
+
+  /// What to remember of a [row] that is off: what the server kept or, when
+  /// it kept nothing, the start this device had until now.
+  EarnedTimeOff? _turnedOff(Map<String, dynamic> row, EarnedTime? local) =>
+      decodeEarnedTimeOff(
+        jsonEncode({'from': row['kept_start'], 'until': row['turned_off_at']}),
+      ) ??
+      (local != null && local.enabled
+          ? (from: local.enabledAt, until: _now)
+          : null);
 
   static bool _startsAfter(DateTime? start, DateTime? latest) =>
       start != null && latest != null && start.isAfter(latest);
