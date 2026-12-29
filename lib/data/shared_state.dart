@@ -336,6 +336,66 @@ class SharedState {
     'earned_block': rule.gatesEarnedTime,
   };
 
+  /// Replaces the rules, and remembers on this device what stops needing
+  /// earned minutes: added again today, it counts from the same moment.
+  Future<void> saveRules(List<ActivityRule> next) async {
+    final stopped = stoppedAfter(
+      await _stoppedToday(),
+      await store.rules(),
+      next,
+      _now,
+    );
+    if (stopped.isNotEmpty || await store.setting(_stoppedKey) != null) {
+      await store.saveSetting(
+        _stoppedKey,
+        jsonEncode({
+          for (final MapEntry(:key, :value) in stopped.entries)
+            key: {
+              'from': value.from?.toIso8601String(),
+              'until': value.until.toIso8601String(),
+            },
+        }),
+      );
+    }
+    await store.saveRules(next);
+  }
+
+  static const _stoppedKey = 'stopped_counting';
+
+  Future<StoppedCounting> _stoppedToday() async {
+    try {
+      return stoppedToday(
+        {
+          for (final MapEntry(:key, :value)
+              in (_decode(await store.setting(_stoppedKey)) ?? const {})
+                  .entries)
+            key: (
+              from: value['from'] == null
+                  ? null
+                  : DateTime.parse(value['from'] as String).toUtc(),
+              until: DateTime.parse(value['until'] as String).toUtc(),
+            ),
+        },
+        _now,
+        tz.getLocation(await store.setting('timezone') ?? 'UTC'),
+      );
+    } on Object {
+      return const {};
+    }
+  }
+
+  /// The [ActivityRule.countedFrom] [rule] gets when it is saved now.
+  Future<Map<String, DateTime>> momentsFor(ActivityRule rule) async {
+    final rules = await store.rules();
+    return countedFromAfter(
+      rule,
+      rules.where((r) => r.id == rule.id).firstOrNull,
+      _now,
+      others: rules.where((r) => r.id != rule.id),
+      stopped: await _stoppedToday(),
+    );
+  }
+
   /// Moves moments a wrong clock put in the future to now, for every device.
   /// With an account that takes [serverNow]: a slow clock here must not move
   /// a right moment. A device whose own clock is still fast keeps its moments,
@@ -435,7 +495,7 @@ class SharedState {
           await rememberFocusFlag(rule);
           await seedOne('rule', rule.id, sharedRule(rule), bootstrap: false);
         }
-        if (kept.length != rules.length) await store.saveRules(kept);
+        if (kept.length != rules.length) await saveRules(kept);
         await seedOne('setting', 'timezone', {
           'timezone': await store.setting('timezone') ?? 'UTC',
         });
@@ -645,7 +705,7 @@ class SharedState {
             }),
           );
         }
-        await store.saveRules(next);
+        await saveRules(next);
       case 'setting' when id == 'strict_mode':
         if (value == null || value['enabled'] is! bool) {
           throw const FormatException('Invalid strict mode.');
@@ -789,16 +849,13 @@ class SharedState {
   });
 
   /// A saved edit applies from now: what it adds to the rule in use counts
-  /// from now too.
+  /// from now too, unless it had counted earlier today.
   Future<Map<String, dynamic>?> _countedFromNow(
     Map<String, dynamic>? value,
   ) async {
     if (value == null) return null;
     final edit = ActivityRule.fromJson({...value, 'focus_block': true});
-    final inUse = (await store.rules())
-        .where((r) => r.id == edit.id)
-        .firstOrNull;
-    final moments = countedFromAfter(edit, inUse, _now);
+    final moments = await momentsFor(edit);
     return {
       ...value..remove('counted_from'),
       if (moments.isNotEmpty)

@@ -525,6 +525,33 @@ void main() {
       ]);
     });
 
+    test('an AI pass ending, once for all programs of the game', () async {
+      const client = 'windows:leagueclientux.exe';
+      const match = 'windows:league of legends.exe';
+      await controller.saveRule(
+        ActivityRule(
+          id: 'league',
+          name: 'League',
+          sources: [client, match],
+          focusBlock: false,
+          dailyMinutes: 120,
+        ),
+      );
+      now = start;
+      controller.passes = {client: start.add(const Duration(minutes: 10))};
+      await at(const Duration(minutes: 7), match);
+      expect(alerts.warnings, isEmpty);
+      await at(const Duration(minutes: 8, seconds: 10), match);
+      expect(alerts.warnings, [
+        (
+          'League of Legends closes in 2 min',
+          'The time the AI gave is almost up.',
+        ),
+      ]);
+      await at(const Duration(minutes: 8, seconds: 20), client);
+      expect(alerts.warnings, hasLength(1));
+    });
+
     group('Lock hours at 9:00', () {
       setUp(() async {
         await controller.saveRule(

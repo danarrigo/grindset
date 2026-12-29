@@ -288,14 +288,17 @@ class AppController extends ChangeNotifier {
   /// When [source]'s pass ends, or null without one.
   DateTime? passUntil(String source) {
     final target = passTarget(source);
+    DateTime? latest;
     for (final pass in passes.entries) {
       if (now.isBefore(pass.value) &&
-          (matchesSource(pass.key, source) ||
-              matchesSource(pass.key, target))) {
-        return pass.value;
+          (latest == null || pass.value.isAfter(latest)) &&
+          passSources(pass.key).any(
+            (s) => matchesSource(s, source) || matchesSource(s, target),
+          )) {
+        latest = pass.value;
       }
     }
-    return null;
+    return latest;
   }
 
   /// Whether an AI can give [source] time now: it is blocked by a rule, not
@@ -577,7 +580,18 @@ class AppController extends ChangeNotifier {
           ? enabledAt
           : dayStart;
       used = combinedUsage(
-        outsidePasses(countedUsage(gating, usage), [...aiPasses, ...study]),
+        outsidePasses(countedUsage(gating, usage), [
+          for (final pass in aiPasses)
+            for (final source in passSources(pass.source))
+              AiPass(
+                id: pass.id,
+                deviceId: pass.deviceId,
+                source: source,
+                start: pass.start,
+                end: pass.end,
+              ),
+          ...study,
+        ]),
         from: start,
         until: at.isBefore(end) ? at : end,
       );
@@ -1927,7 +1941,7 @@ class AppController extends ChangeNotifier {
       final key = switch (block.cause) {
         BlockCause.earned => 'earned:$day',
         BlockCause.dailyLimit => 'limit:${block.ruleId}:$day',
-        BlockCause.pass => 'pass:$source:${block.at.toIso8601String()}',
+        BlockCause.pass => 'pass:${block.at.toIso8601String()}',
         _ =>
           '${block.cause.name}:${block.ruleId ?? ''}:'
               '${block.at.toIso8601String()}',
@@ -2452,14 +2466,17 @@ class AppController extends ChangeNotifier {
     await store.transaction(() async {
       final current = await store.rules();
       final previous = current.where((r) => r.id == saved.id).firstOrNull;
-      final moments = countedFromAfter(saved, previous, now);
+      final moments = await sharedState.momentsFor(saved);
       saved = withCountedFrom(saved, moments);
       final changed =
           previous == null ||
           jsonEncode(SharedState.sharedRule(previous)) !=
               jsonEncode(SharedState.sharedRule(saved));
       if (changed) saved = withCountedFrom(saved, recentMoments(moments, now));
-      await store.saveRules([...current.where((r) => r.id != saved.id), saved]);
+      await sharedState.saveRules([
+        ...current.where((r) => r.id != saved.id),
+        saved,
+      ]);
       await sharedState.rememberFocusFlag(saved);
       if (changed) {
         await sharedState.queue(
@@ -2484,7 +2501,10 @@ class AppController extends ChangeNotifier {
         ? requireEarnedUnlocked('delete a rule')
         : requireUnlocked('delete a rule');
     await store.transaction(() async {
-      await store.saveRules((await store.rules()).where((r) => r.id != id));
+      await sharedState.saveRules([
+        for (final r in await store.rules())
+          if (r.id != id) r,
+      ]);
       await sharedState.queue('rule', id, null);
     });
     rules = await store.rules();

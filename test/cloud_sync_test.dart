@@ -2930,6 +2930,84 @@ void main() {
       expect(phoneSync.conflicts, isEmpty);
     });
 
+    test('deleted on one and made again on the other, nothing comes '
+        'back', () async {
+      await desktop.saveRule(game());
+      await syncBoth();
+      time = at(11);
+      await use(desktop, 'web:game.test', at(10, 10), 19);
+      await syncBoth();
+      expect(phone.earnedLeft, 11);
+      await desktop.deleteRule('game');
+      await syncBoth();
+      expect(phone.rules, isEmpty);
+      time = at(11, 30);
+      await phone.saveRule(
+        ActivityRule(
+          id: 'other',
+          name: 'Other',
+          sources: ['web:game.test', 'web:new.test'],
+          dailyMinutes: 300,
+        ),
+      );
+      expect(phone.earnedLeft, 11);
+      await syncPhone();
+      await syncBoth();
+      expect(desktop.earnedLeft, 11);
+      expect(phone.earnedLeft, 11);
+      expect(
+        (server.sharedRows.singleWhere((r) => r['id'] == 'other')['value']
+            as Map)['counted_from'],
+        {
+          'web:game.test': ten.toIso8601String(),
+          'web:new.test': time.toIso8601String(),
+        },
+      );
+      expect(sync.conflicts, isEmpty);
+      expect(phoneSync.conflicts, isEmpty);
+    });
+
+    test('an AI pass for one program of a game covers the other on '
+        'both', () async {
+      const client = 'windows:leagueclientux.exe';
+      const match = 'windows:league of legends.exe';
+      await desktop.saveRule(
+        ActivityRule(
+          id: 'game',
+          name: 'Game',
+          sources: [client, match],
+          dailyMinutes: 300,
+          schedules: [
+            ScheduleWindow(
+              weekdays: const [1, 2, 3, 4, 5, 6, 7],
+              startMinute: 600,
+              endMinute: 660,
+            ),
+          ],
+        ),
+      );
+      desktop.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required unlocksToday,
+      }) async => (allow: true, message: 'Okay.', minutes: 10);
+      await desktop.requestPass(client, name: 'League', reason: 'Cup');
+      expect(desktop.restrictionForSource(match), isNull);
+      time = at(10, 30);
+      await use(desktop, match, at(10, 2), 12);
+      await syncBoth();
+      expect(server.passes.single, containsPair('source', client));
+      expect(phone.usage.map((i) => i.source), contains(match));
+      expect(desktop.earnedLeft, 26);
+      expect(phone.earnedLeft, 26);
+      expect(
+        phone.ruleUsage(phone.rules.single),
+        const Duration(minutes: 12),
+      );
+    });
+
     test('version 1.17.0 drops it, and both count the whole day', () async {
       await use(desktop, 'web:game.test', at(8), 12);
       await desktop.saveRule(game());

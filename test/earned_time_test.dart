@@ -215,6 +215,128 @@ void main() {
     expect(c.earnedLeft, 1);
   });
 
+  group('an AI pass for a Windows program', () {
+    const client = 'windows:leagueclientux.exe';
+    const match = 'windows:league of legends.exe';
+    const launcher = 'windows:minecraftlauncher.exe';
+    const minecraft = 'windows:minecraft.exe';
+    const bedrock = 'windows:minecraft.windows.exe';
+
+    // Added the day before, so all of today counts.
+    Future<void> games(List<String> sources) async {
+      now = DateTime.utc(2026, 11, 9, 10);
+      await c.saveRule(
+        ActivityRule(
+          id: 'games',
+          name: 'Games',
+          sources: sources,
+          focusBlock: false,
+          dailyMinutes: 60,
+        ),
+      );
+      now = DateTime.utc(2026, 11, 10, 10);
+    }
+
+    for (final (asked, others) in [
+      (client, [match, 'windows:leagueclient.exe']),
+      (match, [client]),
+      ('windows:LeagueClientUx.exe', [match, 'windows:League of Legends.exe']),
+      (launcher, [minecraft, bedrock]),
+      (minecraft, [launcher, bedrock]),
+    ]) {
+      test('$asked opens the service\'s others until it ends', () async {
+        await games([asked, ...others]);
+        allowPasses(10);
+        await c.requestPass(asked, name: 'Game', reason: 'Friends');
+        for (final source in [asked, ...others]) {
+          expect(c.restrictionForSource(source), isNull, reason: source);
+          expect(c.passUntil(source), DateTime.utc(2026, 11, 10, 10, 10));
+        }
+        expect((await store.aiPasses()).single.source, asked);
+        now = DateTime.utc(2026, 11, 10, 10, 10);
+        for (final source in [asked, ...others]) {
+          expect(
+            c.restrictionForSource(source),
+            AppController.noEarnedTime,
+            reason: source,
+          );
+        }
+      });
+    }
+
+    test('leaves their time out of earned minutes, not of daily limits, on '
+        'the device that asked', () async {
+      await games([client, match]);
+      allowPasses(10);
+      await c.requestPass(client, name: 'League of Legends', reason: 'Cup');
+      now = DateTime.utc(2026, 11, 10, 10, 30);
+      focused(50);
+      await use(match, 10 * 60 + 2, 12, device: c.deviceId);
+      expect(c.earnedLeft, 6, reason: 'only 4 minutes were after the pass');
+      expect(
+        c.ruleUsage(c.rules.singleWhere((r) => r.id == 'games')),
+        const Duration(minutes: 12),
+      );
+      await use(match, 10 * 60 + 2, 3, device: 'other');
+      expect(c.earnedLeft, 3);
+    });
+
+    test('opens no website, Android app or other program', () async {
+      const others = [
+        'web:leagueoflegends.com',
+        'web:minecraft.net',
+        'android:com.mojang.minecraftpe',
+        'windows:riot client.exe',
+        'windows:mygame.exe',
+        'windows:mygamelauncher.exe',
+      ];
+      await games([client, match, minecraft, ...others]);
+      allowPasses(10);
+      for (final asked in [client, minecraft, 'windows:mygame.exe']) {
+        await c.requestPass(asked, name: 'Game', reason: 'Friends');
+      }
+      for (final source in others.where((s) => s != 'windows:mygame.exe')) {
+        expect(
+          c.restrictionForSource(source),
+          AppController.noEarnedTime,
+          reason: source,
+        );
+      }
+    });
+
+    test('is not opened by a pass for the website', () async {
+      await games([client, match, 'web:leagueoflegends.com']);
+      allowPasses(10);
+      await c.requestPass(
+        'web:leagueoflegends.com',
+        name: 'League of Legends',
+        reason: 'News',
+      );
+      expect(c.restrictionForSource('web:leagueoflegends.com'), isNull);
+      expect(c.restrictionForSource(client), AppController.noEarnedTime);
+      expect(c.restrictionForSource(match), AppController.noEarnedTime);
+    });
+
+    test('a study period still covers only its own program', () async {
+      await games([client, match]);
+      focused(50);
+      await store.putStudyPeriods([
+        StudyPeriod(
+          id: 'study',
+          deviceId: c.deviceId,
+          source: client,
+          start: DateTime.utc(2026, 11, 10, 8),
+          end: DateTime.utc(2026, 11, 10, 9),
+        ),
+      ], now: now);
+      c.studyPeriods = await store.studyPeriods();
+      await use(client, 8 * 60, 5, device: c.deviceId);
+      expect(c.earnedLeft, 10);
+      await use(match, 8 * 60 + 10, 5, device: c.deviceId);
+      expect(c.earnedLeft, 5);
+    });
+  });
+
   test(
     'an AI pass opens at 0, owes nothing, and fills the daily limit',
     () async {
@@ -663,12 +785,12 @@ void main() {
       at(10, 30);
       await use('web:docs.test', 10 * 60, 5);
       expect(c.earnedLeft, 15);
-      // Only tracking again, and back: from the newest moment.
+      // Only tracking again, and back: from the same moment.
       await c.saveRule(rule('work', ['web:docs.test'], minutes: null));
       expect(saved('work').countedFrom, isEmpty);
       expect(c.earnedLeft, 20);
       await c.saveRule(rule('work', ['web:docs.test']));
-      expect(c.earnedLeft, 20);
+      expect(c.earnedLeft, 15);
     });
 
     test('of several rules on one app, the earliest', () async {
@@ -700,7 +822,8 @@ void main() {
       expect(moments['web:m.youtube.com'], moments['web:youtube.com']);
     });
 
-    test('an app removed and added again, from the new moment', () async {
+    test('an app removed and added again, from the same moment', () async {
+      final moment = now;
       final sources = saved('video').sources;
       await c.saveRule(rule('video', [...sources, 'web:game.test']));
       at(11);
@@ -709,12 +832,136 @@ void main() {
       await c.saveRule(rule('video', [...sources]));
       expect(c.earnedLeft, 20);
       await c.saveRule(rule('video', [...sources, 'web:game.test']));
-      expect(c.earnedLeft, 20);
-      expect(saved('video').countedFrom['web:game.test'], now);
+      expect(c.earnedLeft, 15);
+      expect(saved('video').countedFrom['web:game.test'], moment);
       at(11, 30);
       await use('web:game.test', 11 * 60 + 10, 3);
-      expect(c.earnedLeft, 17);
+      expect(c.earnedLeft, 12);
     });
+
+    test('a rule deleted and made again gives nothing back, twice, in strict '
+        'mode', () async {
+      await use('web:youtube.com', 9 * 60, 19);
+      final moment = saved('video').countedFrom['web:youtube.com']!;
+      await c.setStrictMode(true);
+      expect(c.earnedLeft, 1);
+      for (final (from, to) in [('video', 'again'), ('again', 'third')]) {
+        await c.deleteRule(from);
+        expect(c.earnedLeft, 30);
+        at(10, to == 'again' ? 5 : 10);
+        await c.saveRule(rule(to, ['web:youtube.com']));
+        expect(c.earnedLeft, 1);
+        expect(saved(to).countedFrom, {'web:youtube.com': moment});
+      }
+    });
+
+    test('a page of a site that was removed keeps counting, and an app never '
+        'in a rule counts from now', () async {
+      await use('web:m.youtube.com', 9 * 60, 5);
+      await use('web:game.test', 7 * 60, 60);
+      expect(c.earnedLeft, 15);
+      final moment = saved('video').countedFrom['web:youtube.com'];
+      await c.deleteRule('video');
+      await c.saveRule(rule('new', ['web:m.youtube.com', 'web:game.test']));
+      expect(saved('new').countedFrom, {
+        'web:m.youtube.com': moment,
+        'web:game.test': now,
+      });
+      expect(c.earnedLeft, 25, reason: '5 minutes were on the page');
+      await c.saveRule(rule('new', ['web:youtube.com', 'web:game.test']));
+      expect(c.earnedLeft, 15);
+    });
+
+    test('a second rule for the same app, before the first is deleted, gives '
+        'nothing back', () async {
+      final moment = saved('video').countedFrom['web:youtube.com'];
+      await c.saveRule(rule('second', ['web:youtube.com']));
+      await c.deleteRule('video');
+      expect(c.earnedLeft, 20);
+      expect(saved('second').countedFrom, {'web:youtube.com': moment});
+    });
+
+    test('only until the account day ends, in the account timezone', () async {
+      // Midnight in Jakarta is 17:00 UTC.
+      await c.setTimezone('Asia/Jakarta');
+      at(16, 50);
+      await c.saveRule(rule('game', ['web:game.test']));
+      final moment = now;
+      at(16, 55);
+      await c.deleteRule('game');
+      at(16, 59);
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(saved('game').countedFrom, {'web:game.test': moment});
+      await c.deleteRule('game');
+      at(17, 1);
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(saved('game').countedFrom, {'web:game.test': now});
+      // Midnight UTC is no new day there.
+      final evening = now;
+      at(23, 50);
+      await c.deleteRule('game');
+      at(24, 10);
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(saved('game').countedFrom, {'web:game.test': evening});
+    });
+
+    test('after a restart, and until the settings are cleared', () async {
+      await c.deleteRule('video');
+      await restart();
+      await c.saveRule(rule('video', ['web:youtube.com']));
+      expect(c.earnedLeft, 20);
+      await c.deleteRule('video');
+      expect(await store.setting('stopped_counting'), contains('youtube'));
+      await store.clearLocalData();
+      expect(await store.setting('stopped_counting'), isNull);
+    });
+
+    test('a remembered moment in the future is now, and old ones are '
+        'dropped', () async {
+      now = DateTime.utc(2026, 11, 13, 10);
+      await c.saveRule(rule('game', ['web:game.test']));
+      await c.deleteRule('game');
+      at(10);
+      await c.saveRule(rule('game', ['web:game.test']));
+      expect(saved('game').countedFrom, {'web:game.test': now});
+      await c.deleteRule('game');
+      expect(await store.setting('stopped_counting'), contains('game.test'));
+      now = DateTime.utc(2026, 11, 11, 10);
+      await c.saveRule(rule('other', ['web:chat.test']));
+      expect(await store.setting('stopped_counting'), '{}');
+    });
+
+    for (final broken in [
+      'nonsense',
+      '[]',
+      '{"web:game.test":5}',
+      '{"web:game.test":{"from":null}}',
+      '{"web:game.test":{"from":"x","until":"2026-11-10T10:00:00.000Z"}}',
+    ]) {
+      test('unreadable memory breaks nothing: $broken', () async {
+        await store.saveSetting('stopped_counting', broken);
+        await restart();
+        await c.saveRule(rule('game', ['web:game.test']));
+        expect(saved('game').countedFrom, {'web:game.test': now});
+        await store.saveSetting('stopped_counting', broken);
+        await c.sharedState.receive({
+          'kind': 'rule',
+          'id': 'remote',
+          'revision': 1,
+          'value': {
+            'id': 'remote',
+            'name': 'Remote',
+            'sources': ['web:chat.test'],
+            'daily_minutes': 30,
+            'schedules': <Object>[],
+          },
+        });
+        await store.saveSetting('stopped_counting', broken);
+        await c.deleteRule('game');
+        await c.saveRule(rule('game', ['web:game.test']));
+        expect(saved('game').countedFrom, {'web:game.test': now});
+      });
+    }
 
     test('an app in use across the moment, only after it', () async {
       await use('web:game.test', 9 * 60 + 50, 10);

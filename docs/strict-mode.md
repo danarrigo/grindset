@@ -39,7 +39,7 @@ Stricter changes still work, and rules that only track can still be loosened or 
 
 ## What still works
 
-Making things stricter always works, and so does adding a rule. A break is never offered in strict mode, and a break that started before strict mode was turned on stops lifting rules once it is on. The unlock pause does not apply, because strict mode refuses instead. An AI pass still works: an allowed AI check opens its one app or site, even while locked. The exception is a browser blocked by strict mode's own browser rule below, which cannot ask for a pass. Starting the study switch still works.
+Making things stricter always works, and so does adding a rule. A break is never offered in strict mode, and a break that started before strict mode was turned on stops lifting rules once it is on. The unlock pause does not apply, because strict mode refuses instead. An AI pass still works: an allowed AI check opens its one app or site, or all Windows programs of one service, even while locked. The exception is a browser blocked by strict mode's own browser rule below, which cannot ask for a pass. Starting the study switch still works.
 
 ## Where it is enforced
 
