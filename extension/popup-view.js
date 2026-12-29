@@ -50,7 +50,7 @@ function siteView(site) {
 export function popupView(result, domain) {
   const view = {earned: null, site: null, message: null};
   if (!result?.ok) {
-    if (result?.unpaired) view.message = {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair browser extension.", pair: true};
+    if (result?.unpaired) view.message = {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair next to Browser extension.", pair: true};
     else if (result?.offline) view.message = {title: null, text: NOT_RUNNING, pair: false};
     else view.message = {title: null, text: result?.error || NOT_RUNNING, pair: false};
     return view;

@@ -60,7 +60,7 @@ test("a limit shared with other apps names its rule and has no button", () => {
 });
 
 test("not paired, app closed, tracking off and an older app each say so", () => {
-  assert.deepEqual(popupView({ok: false, unpaired: true}, "youtube.com").message, {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair browser extension.", pair: true});
+  assert.deepEqual(popupView({ok: false, unpaired: true}, "youtube.com").message, {title: "Pair with Grindset", text: "Open Settings in the Windows app and choose Pair next to Browser extension.", pair: true});
   assert.equal(popupView({ok: false, offline: true}, "youtube.com").message.text, "Grindset isn't running on this PC. Open it and try again.");
   const off = popupView(ok({enabled: false}), "youtube.com");
   assert.equal(off.message.text, "Tracking is off in Grindset, so nothing is blocked.");
