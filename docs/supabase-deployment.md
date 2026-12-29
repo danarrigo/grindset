@@ -42,6 +42,7 @@ Applied through the signed-in Supabase MCP migration tool or the Management API.
 | `202612250002_finished_focus.sql` | `20261225092201` | `finished_focus` |
 | `202612270001_rule_counted_from.sql` | `20261227100625` | `rule_counted_from` |
 | `202612270002_delete_old_usage.sql` | `20261227100631` | `delete_old_usage` |
+| `202612290001_earned_time_kept_start.sql` | `20261229164359` | `earned_time_kept_start` |
 
 MCP gives each migration a deployment timestamp and does not keep the version from the local filename. Before you use the CLI's `db push`, match the migration history against this table. Do not replay DDL that is already applied. The deployment seeded no application rows or Auth users.
 

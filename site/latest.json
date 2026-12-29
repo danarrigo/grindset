@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.19.0",
-  "notes": "Fixes: Grindset no longer closes the wrong tab in Chrome when you type a blocked address and change your mind, AI time for League of Legends opens the match too, and deleting a rule and adding it again no longer gives back earned minutes. Update Grindset on all your devices together, or they can show different earned minutes."
+  "version": "1.20.0",
+  "notes": "Turning earned time off and on again no longer gives back the minutes you used that day. In Edge, the new tab page no longer counts as MSN or gets closed by a rule for it. Update Grindset on all your devices together, or they can show different earned minutes."
 }
