@@ -1,5 +1,9 @@
 import 'dart:convert';
 
+import 'package:timezone/timezone.dart' as tz;
+
+import 'activity.dart';
+
 /// Today's earned minutes, in the words each place that shows them uses.
 class EarnedBalance {
   const EarnedBalance({
@@ -31,8 +35,8 @@ class EarnedBalance {
       'Grindset - ${left > 0 ? '$left min of earned time left' : 'no earned time left'}';
 }
 
-/// The account's earned time setting. [enabledAt] is when it was last turned
-/// on; app use before then does not count. Null counts the whole day.
+/// The account's earned time setting. [enabledAt] is since when it is on; app
+/// use before then does not count. Null counts the whole day.
 typedef EarnedTime = ({bool enabled, int focusMinutes, DateTime? enabledAt});
 
 const EarnedTime defaultEarnedTime = (
@@ -73,3 +77,42 @@ String encodeEarnedTime(EarnedTime value) => jsonEncode({
   if (value.enabledAt != null)
     'enabled_at': value.enabledAt!.toUtc().toIso8601String(),
 });
+
+/// What turning earned time off remembers: the start it had, null for the
+/// whole day, and when it was turned off.
+typedef EarnedTimeOff = ({DateTime? from, DateTime until});
+
+/// Reads what was remembered, or null when missing or invalid.
+EarnedTimeOff? decodeEarnedTimeOff(String? value) {
+  if (value == null) return null;
+  try {
+    final json = jsonDecode(value) as Map;
+    final from = json['from'] as String?;
+    return (
+      from: from == null ? null : DateTime.parse(from).toUtc(),
+      until: DateTime.parse(json['until'] as String).toUtc(),
+    );
+  } on Object {
+    return null;
+  }
+}
+
+String encodeEarnedTimeOff(EarnedTimeOff value) => jsonEncode({
+  'from': value.from?.toUtc().toIso8601String(),
+  'until': value.until.toUtc().toIso8601String(),
+});
+
+/// The start earned time gets when it is turned on at [now]: the one it had
+/// when it was turned [off] on the same account day, or now. A time that a
+/// wrong clock put in the future is now.
+DateTime? earnedTimeStart(
+  EarnedTimeOff? off,
+  DateTime now,
+  tz.Location location,
+) {
+  if (off == null || off.until.isBefore(accountDay(now, location).$1)) {
+    return now.toUtc();
+  }
+  final from = off.from;
+  return from != null && from.isAfter(now) ? now.toUtc() : from;
+}

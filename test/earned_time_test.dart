@@ -546,7 +546,9 @@ void main() {
   test(
     'app use from before earned time was turned on does not count',
     () async {
+      now = DateTime.utc(2026, 11, 9, 22);
       await c.setEarnedTime(enabled: false, focusMinutes: 5);
+      now = DateTime.utc(2026, 11, 10, 10);
       await use('web:youtube.com', 8 * 60, 30);
       await c.setEarnedTime(enabled: true, focusMinutes: 5);
       expect(c.earnedTimeEnabledAt, now);
@@ -609,6 +611,7 @@ void main() {
     expect(c.earnedTimeEnabledAt, isNull, reason: 'it was already on');
     await c.setEarnedTime(enabled: false, focusMinutes: 10);
     expect(c.earnedTimeEnabledAt, isNull);
+    now = now.add(const Duration(days: 1));
     await c.setEarnedTime(enabled: true, focusMinutes: 10);
     final on = now;
     expect(c.earnedTimeEnabledAt, on);
@@ -685,6 +688,152 @@ void main() {
       ).enabledAt,
       at,
     );
+  });
+
+  // Source: turning earned time off and on again gave back the minutes spent
+  // today: 20 earned, 19 used, off, on, 20 left.
+  group('turned off and on again:', () {
+    void at(int hour, [int minute = 0]) =>
+        now = DateTime.utc(2026, 11, 10, hour, minute);
+    Future<void> turn(bool on, {int rate = 5}) =>
+        c.setEarnedTime(enabled: on, focusMinutes: rate);
+    Future<void> restart() async {
+      final history = c.history;
+      c.dispose();
+      c = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => now,
+      );
+      await c.initialize(poll: false);
+      c.history = history;
+    }
+
+    // 20 earned minutes, 19 of them used.
+    setUp(() async {
+      focused(100);
+      await use('web:youtube.com', 8 * 60, 19);
+      expect(c.earnedLeft, 1);
+    });
+
+    test('gives nothing back, twice, in strict mode', () async {
+      await c.setStrictMode(true);
+      for (final minute in [5, 10]) {
+        at(10, minute);
+        await turn(false);
+        at(10, minute + 2);
+        await turn(true);
+        expect(c.earnedTimeEnabledAt, isNull, reason: 'the whole day counted');
+        expect(c.earnedLeft, 1);
+      }
+    });
+
+    test('keeps the moment it was first turned on today', () async {
+      now = DateTime.utc(2026, 11, 9, 22);
+      await turn(false);
+      at(10);
+      await turn(true);
+      final start = now;
+      at(10, 30);
+      await use('web:youtube.com', 10 * 60, 19);
+      expect(c.earnedLeft, 1);
+      for (final hour in [11, 12]) {
+        at(hour);
+        await turn(false);
+        // Saved again while off, at another rate too.
+        await turn(false, rate: 7);
+        await turn(false);
+        at(hour, 30);
+        await turn(true);
+        expect(c.earnedTimeEnabledAt, start);
+        expect(c.earnedLeft, 1);
+      }
+    });
+
+    test('counts the time used while it was off', () async {
+      await turn(false);
+      at(10, 30);
+      await use('web:youtube.com', 10 * 60 + 5, 1);
+      await turn(true);
+      expect(c.earnedLeft, 0);
+    });
+
+    test('only until the account day ends, in the account timezone', () async {
+      // Midnight in Jakarta is 17:00 UTC.
+      await c.setTimezone('Asia/Jakarta');
+      at(16, 50);
+      await turn(false);
+      at(16, 59);
+      await turn(true);
+      expect(c.earnedTimeEnabledAt, isNull);
+      await turn(false);
+      at(17);
+      await turn(true);
+      expect(c.earnedTimeEnabledAt, now);
+      // Midnight UTC is no new day there.
+      final evening = now;
+      at(23, 50);
+      await turn(false);
+      at(24, 10);
+      await turn(true);
+      expect(c.earnedTimeEnabledAt, evening);
+    });
+
+    test('after a restart, and until the settings are cleared', () async {
+      await turn(false);
+      await restart();
+      expect(c.earnedTimeEnabled, isFalse);
+      await turn(true);
+      expect(c.earnedLeft, 1);
+      await restart();
+      expect(c.earnedLeft, 1);
+      await turn(false);
+      expect(await store.setting('earned_time_off'), isNotNull);
+      await store.clearLocalData();
+      expect(await store.setting('earned_time_off'), isNull);
+    });
+
+    test('a remembered time in the future is now', () async {
+      now = DateTime.utc(2026, 11, 13, 10);
+      await turn(false);
+      now = DateTime.utc(2026, 11, 14, 10);
+      await turn(true);
+      now = DateTime.utc(2026, 11, 14, 11);
+      await turn(false);
+      at(10);
+      await turn(true);
+      expect(c.earnedTimeEnabledAt, now);
+      // Turned off tomorrow, by a wrong clock: today.
+      now = DateTime.utc(2026, 11, 11, 10);
+      await turn(false);
+      final start = DateTime.utc(2026, 11, 10, 10);
+      at(12);
+      await turn(true);
+      expect(c.earnedTimeEnabledAt, start);
+    });
+
+    for (final broken in [
+      'nonsense',
+      'null',
+      '[]',
+      '{}',
+      '{"from":null}',
+      '{"from":5,"until":"2026-11-10T10:00:00.000Z"}',
+      '{"from":"x","until":"2026-11-10T10:00:00.000Z"}',
+      '{"from":null,"until":"soon"}',
+    ]) {
+      test('unreadable memory breaks nothing: $broken', () async {
+        await turn(false);
+        await store.saveSetting('earned_time_off', broken);
+        await restart();
+        await turn(true);
+        expect(c.earnedTimeEnabledAt, now);
+        await store.saveSetting('earned_time_off', broken);
+        await turn(false);
+        await turn(true);
+        expect(c.earnedTimeEnabledAt, now);
+      });
+    }
   });
 
   // Source: "someone with 20 earned minutes left adds a rule for Instagram,

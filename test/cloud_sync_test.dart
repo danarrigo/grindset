@@ -17,6 +17,7 @@ import 'package:grindset/data/local_store.dart';
 import 'package:grindset/data/device_data.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 const _owner = '11111111-1111-4111-8111-111111111111';
 const _other = '22222222-2222-4222-8222-222222222222';
@@ -82,6 +83,47 @@ class _CloudServer {
   final earnedUploads = <Map<String, dynamic>>[];
   // The time the server's trigger gives a row turned on.
   DateTime earnedClock = DateTime.utc(2026, 11, 10, 10, 1);
+  // Whether the server remembers the start of a row that is turned off.
+  bool earnedKeepsStart = true;
+  bool failEarnedOn = false;
+
+  /// Like set_earned_time_enabled_at().
+  Map<String, dynamic> _saveEarnedTime(Map<String, dynamic> row) {
+    final before = earnedTime;
+    final wasOn = before?['enabled'] == true;
+    final at = earnedClock.toIso8601String();
+    Object? enabledAt;
+    Object? turnedOffAt;
+    Object? keptStart;
+    if (row['enabled'] != true) {
+      turnedOffAt = before == null || wasOn ? at : before['turned_off_at'];
+      keptStart = wasOn ? before!['enabled_at'] : before?['kept_start'];
+    } else if (wasOn) {
+      enabledAt = before!['enabled_at'];
+    } else {
+      final offAt = before?['turned_off_at'] as String?;
+      final zone = sharedRows
+          .where((r) => r['kind'] == 'setting' && r['id'] == 'timezone')
+          .firstOrNull?['value'] as Map?;
+      final today = accountDay(
+        earnedClock,
+        tz.getLocation(zone?['timezone'] as String? ?? 'UTC'),
+      ).$1;
+      enabledAt = offAt != null && !DateTime.parse(offAt).isBefore(today)
+          ? before!['kept_start']
+          : at;
+    }
+    return {
+      'user_id': row['user_id'],
+      'enabled': row['enabled'],
+      'focus_minutes': row['focus_minutes'],
+      'enabled_at': enabledAt,
+      if (earnedKeepsStart) ...{
+        'turned_off_at': turnedOffAt,
+        'kept_start': keptStart,
+      },
+    };
+  }
   final revoked = <String>{};
   bool refuseDevices = false;
   int loseSharedAcks = 0;
@@ -520,16 +562,15 @@ class _CloudServer {
           (decoded is List ? decoded.single : decoded) as Map,
         );
         earnedUploads.add(Map.of(row));
-        final before = earnedTime;
-        earnedTime = {
-          ...row,
-          'enabled_at': row['enabled'] != true
-              ? null
-              : before?['enabled'] == true
-              ? before!['enabled_at']
-              : earnedClock.toIso8601String(),
-        };
-        response = [earnedTime];
+        // Clients send no column that a server without it would refuse.
+        expect(row.keys, unorderedEquals(['user_id', 'enabled', 'focus_minutes']));
+        if (failEarnedOn && row['enabled'] == true) {
+          request.response.statusCode = 500;
+          response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
+        } else {
+          earnedTime = _saveEarnedTime(row);
+          response = [earnedTime];
+        }
       } else if (path == '/rest/v1/earned_time') {
         response = [?earnedTime];
       } else if (path == '/functions/v1/unlock-check') {
@@ -566,13 +607,14 @@ void main() {
     String id, {
     String device = 'desktop',
     int minutes = 1,
+    int hour = 9,
     String source = 'web:example.test',
   }) => UsageInterval(
     id: id,
     deviceId: device,
     source: source,
-    start: since.add(const Duration(hours: 9)),
-    end: since.add(Duration(hours: 9, minutes: minutes)),
+    start: since.add(Duration(hours: hour)),
+    end: since.add(Duration(hours: hour, minutes: minutes)),
   );
 
   setUp(() async {
@@ -1749,7 +1791,7 @@ void main() {
 
   test('the server sets when earned time was turned on, and every device '
       'takes it', () async {
-    final clock = since.add(const Duration(hours: 10));
+    var clock = since.add(const Duration(hours: 10));
     final desktop = AppController(
       store: store,
       tracker: NativeTracker(),
@@ -1794,7 +1836,7 @@ void main() {
 
     await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
     await desktop.setEarnedTime(enabled: true, focusMinutes: 5);
-    expect(desktop.earnedTimeEnabledAt, clock);
+    expect(desktop.earnedTimeEnabledAt, isNull);
     await syncDesktop();
     expect(server.earnedUploads.last.containsKey('enabled_at'), isFalse);
     final serverAt = DateTime.utc(2026, 11, 10, 10, 1);
@@ -1821,23 +1863,265 @@ void main() {
     expect(phone.earnedTimeEnabledAt, serverAt);
     expect(desktop.earnedTimeEnabledAt, serverAt);
     expect(desktop.focusPerEarnedMinute, 10);
-    // Turned off and on again, every device takes the new start.
+    // Turned off and on again the next day, every device takes the new start.
     await phone.setEarnedTime(enabled: false, focusMinutes: 10);
     expect(phone.earnedTimeEnabledAt, isNull);
     await syncPhone();
     await syncDesktop();
     expect(desktop.earnedTimeEnabledAt, isNull);
+    clock = clock.add(const Duration(days: 1));
+    server.earnedClock = DateTime.utc(2026, 11, 11, 11);
     await desktop.setEarnedTime(enabled: true, focusMinutes: 10);
+    expect(desktop.earnedTimeEnabledAt, clock);
     await syncDesktop();
     await syncDesktop();
     await syncPhone();
-    expect(desktop.earnedTimeEnabledAt, DateTime.utc(2026, 11, 10, 11));
-    expect(phone.earnedTimeEnabledAt, DateTime.utc(2026, 11, 10, 11));
+    expect(desktop.earnedTimeEnabledAt, DateTime.utc(2026, 11, 11, 11));
+    expect(phone.earnedTimeEnabledAt, DateTime.utc(2026, 11, 11, 11));
     // A row with no start, from before the server kept one, counts all day.
     server.earnedTime!.remove('enabled_at');
     await syncPhone();
     expect(phone.earnedTimeEnabled, isTrue);
     expect(phone.earnedTimeEnabledAt, isNull);
+  });
+
+  group('earned time off and on again gives no minutes back:', () {
+    // 21 minutes earned; 19 used from 9:00 and 1 from 8:00.
+    late DateTime clock;
+    late LocalStore phoneStore;
+    late CloudSync phoneSync;
+    late AppController desktop;
+    late AppController phone;
+
+    setUp(() async {
+      clock = DateTime.utc(2026, 11, 10, 10);
+      deviceClock = () => clock;
+      server
+        ..clock = (() => clock)
+        ..earnedClock = clock
+        ..sharedRows.add({
+          'kind': 'setting',
+          'id': 'timezone',
+          'revision': ++server.sharedRevision,
+          'value': {'timezone': 'Asia/Jakarta'},
+        });
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(
+        () => driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning,
+      );
+      phoneStore = LocalStore.memory();
+      phoneSync = CloudSync(
+        client: client,
+        store: phoneStore,
+        clock: () => clock,
+      );
+      AppController app(LocalStore store) => AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => clock,
+      );
+      desktop = app(store);
+      phone = app(phoneStore);
+      addTearDown(() async {
+        desktop.dispose();
+        phone.dispose();
+        await phoneSync.close();
+        await phoneStore.close();
+      });
+      for (final (c, s) in [(desktop, store), (phone, phoneStore)]) {
+        await s.saveRules([
+          ActivityRule(
+            id: 'video',
+            name: 'Video',
+            sources: ['web:youtube.com'],
+            focusBlock: false,
+            dailyMinutes: 600,
+          ),
+        ]);
+        await c.initialize(poll: false);
+      }
+    });
+
+    void at(int hour, [int minute = 0, int day = 10]) =>
+        server.earnedClock = clock = DateTime.utc(2026, 11, day, hour, minute);
+
+    Future<void> synced(AppController c) async {
+      await (c == phone ? phoneSync : sync).synchronize(
+        deviceId: c.deviceId,
+        platform: c == phone ? 'Android' : 'Windows',
+        since: since,
+      );
+      await c.reloadSharedState();
+    }
+
+    Future<void> turn(AppController c, bool on) =>
+        c.setEarnedTime(enabled: on, focusMinutes: 5);
+
+    int left(AppController c) {
+      c.rules = [
+        ActivityRule(
+          id: 'video',
+          name: 'Video',
+          sources: ['web:youtube.com'],
+          focusBlock: false,
+          dailyMinutes: 600,
+        ),
+      ];
+      c.usage = [
+        interval('morning', source: 'web:youtube.com', minutes: 1, hour: 8),
+        interval('later', source: 'web:youtube.com', minutes: 19, hour: 9),
+      ];
+      c.history = [
+        FocusSession(
+          id: 'focus',
+          phase: SessionPhase.focus,
+          start: DateTime.utc(2026, 11, 10, 1),
+          end: DateTime.utc(2026, 11, 10, 2, 45),
+        ),
+      ];
+      return c.earnedLeft;
+    }
+
+    void accountOnSince(String? start) => server.earnedTime = {
+      'user_id': _owner,
+      'enabled': true,
+      'focus_minutes': 5,
+      'enabled_at': start,
+      if (server.earnedKeepsStart) ...{
+        'turned_off_at': null,
+        'kept_start': null,
+      },
+    };
+    final start = DateTime.utc(2026, 11, 10, 8, 30);
+
+    test('off on one device and on on the other, twice', () async {
+      accountOnSince(start.toIso8601String());
+      await synced(desktop);
+      await synced(phone);
+      expect(left(desktop), 2);
+      for (final (off, on, minute) in [
+        (desktop, phone, 10),
+        (phone, desktop, 20),
+      ]) {
+        at(10, minute);
+        await turn(off, false);
+        await synced(off);
+        await synced(on);
+        expect(on.earnedTimeEnabled, isFalse);
+        at(10, minute + 5);
+        await turn(on, true);
+        expect(left(on), 2, reason: 'before the sync');
+        await synced(on);
+        await synced(off);
+        for (final c in [on, off]) {
+          expect(c.earnedTimeEnabledAt, start);
+          expect(left(c), 2);
+        }
+      }
+    });
+
+    test('the other device takes when it was turned off from the account, '
+        'also across midnight in Jakarta', () async {
+      accountOnSince(null);
+      await synced(desktop);
+      await synced(phone);
+      at(16, 55);
+      await turn(desktop, false);
+      await synced(desktop);
+      // The phone hears of it only after midnight.
+      at(17, 5);
+      await synced(phone);
+      await turn(phone, true);
+      expect(phone.earnedTimeEnabledAt, clock);
+      await synced(phone);
+      await synced(desktop);
+      expect(phone.earnedTimeEnabledAt, clock);
+      expect(desktop.earnedTimeEnabledAt, clock);
+    });
+
+    test('off and on before any sync leaves the account as it was', () async {
+      accountOnSince(start.toIso8601String());
+      await synced(desktop);
+      await turn(desktop, false);
+      at(10, 5);
+      await turn(desktop, true);
+      expect(left(desktop), 2);
+      await synced(desktop);
+      expect(server.earnedTime!['enabled_at'], start.toIso8601String());
+      expect(desktop.earnedTimeEnabledAt, start);
+      expect(left(desktop), 2);
+    });
+
+    test('in an account that never saved the setting', () async {
+      await synced(desktop);
+      expect(server.earnedTime, isNull);
+      expect(left(desktop), 1);
+      await turn(desktop, false);
+      await turn(desktop, true);
+      expect(left(desktop), 1);
+      // The part that turns it on fails: it stays pending and goes up next.
+      server.failEarnedOn = true;
+      await expectLater(synced(desktop), throwsA(isA<PostgrestException>()));
+      expect(await store.setting('earned_time_pending'), 'true');
+      server.failEarnedOn = false;
+      await synced(desktop);
+      expect(server.earnedTime, containsPair('enabled', true));
+      expect(desktop.earnedTimeEnabled, isTrue);
+      expect(left(desktop), 1);
+      await synced(phone);
+      expect(left(phone), 1);
+    });
+
+    test('synced off first, in an account that never saved it', () async {
+      await synced(desktop);
+      await turn(desktop, false);
+      await synced(desktop);
+      await synced(phone);
+      await turn(phone, true);
+      expect(left(phone), 1);
+      await synced(phone);
+      await synced(desktop);
+      expect(left(phone), 1);
+      expect(left(desktop), 1);
+    });
+
+    test('a server that does not remember it still syncs, and each device '
+        'uses its own memory until then', () async {
+      server.earnedKeepsStart = false;
+      accountOnSince(start.toIso8601String());
+      await synced(desktop);
+      await synced(phone);
+      await turn(desktop, false);
+      await synced(desktop);
+      await synced(phone);
+      for (final c in [desktop, phone]) {
+        await turn(c, true);
+        expect(c.earnedTimeEnabledAt, start);
+        expect(left(c), 2);
+      }
+      await synced(phone);
+      await synced(desktop);
+      expect(phone.earnedTimeEnabled, isTrue);
+      expect(phone.earnedTimeEnabledAt, desktop.earnedTimeEnabledAt);
+    });
+
+    test('unreadable values from the server break nothing', () async {
+      accountOnSince(null);
+      await synced(desktop);
+      server.earnedTime = {
+        'user_id': _owner,
+        'enabled': false,
+        'focus_minutes': 5,
+        'enabled_at': null,
+        'turned_off_at': 'soon',
+        'kept_start': 7,
+      };
+      await synced(desktop);
+      expect(desktop.earnedTimeEnabled, isFalse);
+      await turn(desktop, true);
+      expect(desktop.earnedTimeEnabledAt, isNull);
+    });
   });
 
   // Source: "for the devices there should be option to like revoke".

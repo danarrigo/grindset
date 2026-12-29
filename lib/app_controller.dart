@@ -494,9 +494,9 @@ class AppController extends ChangeNotifier {
   static const defaultFocusPerEarnedMinute = 5;
   static const maxFocusPerEarnedMinute = 120;
 
-  /// When earned time was last turned on, as the server recorded it. App use
-  /// before then does not count against today's earned minutes. Null counts
-  /// the whole day.
+  /// Since when earned time is on, as the server recorded it. Turned off and
+  /// on again the same account day, it keeps its start. App use before then
+  /// does not count against today's earned minutes. Null counts the whole day.
   DateTime? earnedTimeEnabledAt;
 
   /// Minutes earned by focusing today: one per [focusPerEarnedMinute]
@@ -2597,12 +2597,24 @@ class AppController extends ChangeNotifier {
         enabled ? 'earn time faster' : 'turn off earned time',
       );
     }
-    final enabledAt = !enabled
-        ? null
-        : earnedTimeEnabled
-        ? earnedTimeEnabledAt
-        : now.toUtc();
-    await store.transaction(() async {
+    final wasEnabled = earnedTimeEnabled;
+    final startedAt = earnedTimeEnabledAt;
+    final enabledAt = await store.transaction(() async {
+      final enabledAt = !enabled
+          ? null
+          : wasEnabled
+          ? startedAt
+          : earnedTimeStart(
+              decodeEarnedTimeOff(await store.setting('earned_time_off')),
+              now,
+              location,
+            );
+      if (wasEnabled && !enabled) {
+        await store.saveSetting(
+          'earned_time_off',
+          encodeEarnedTimeOff((from: startedAt, until: now)),
+        );
+      }
       await store.saveSetting(
         'earned_time',
         encodeEarnedTime((
@@ -2612,6 +2624,7 @@ class AppController extends ChangeNotifier {
         )),
       );
       await store.saveSetting('earned_time_pending', 'true');
+      return enabledAt;
     });
     earnedTimeEnabled = enabled;
     focusPerEarnedMinute = focusMinutes;
