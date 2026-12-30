@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.21.0",
-  "notes": "New: the Calendar in Activity shows your day as time blocks, named after the app or site you used most. Grindset also warns you before your earned minutes start over at midnight, and vivo's card app no longer counts as use."
+  "version": "1.22.0",
+  "notes": "New: give your devices your own names in Devices, and they show on all of them. Weekly insights now has short cards and a chart instead of long texts, and buttons on Windows should respond sooner. Update Grindset on all your devices together: an older version can't rename devices."
 }
