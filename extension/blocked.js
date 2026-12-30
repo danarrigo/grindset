@@ -78,6 +78,13 @@ async function refresh() {
   if (!result.ok) {
     // The button opens the site only once the browser's rules let it through.
     ended = Boolean(back && result.open);
+    if (result.offline && result.open) {
+      // Nothing is blocked now, so "Not now" and the time left no longer hold.
+      $("title").textContent = "Grindset\nis closed.";
+      $("title").classList.toggle("long", false);
+      document.title = "Grindset is closed";
+      for (const id of ["span", "reason", "need", "ask"]) $(id).hidden = true;
+    }
     $("status").textContent = !result.offline ? result.error : result.open
       ? "Grindset isn't running on this PC, so nothing is blocked. Open it to turn your rules back on."
       : "Grindset isn't running on this PC. This site opens again shortly. Open Grindset to keep your rules on.";

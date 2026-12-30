@@ -33,9 +33,9 @@ function page(answers) {
   return {$: id => (elements[id] ??= element()), replaced, sent};
 }
 
-async function load(tag) {
+async function load(tag, every = () => {}) {
   const interval = globalThis.setInterval;
-  globalThis.setInterval = () => 0;
+  globalThis.setInterval = run => { every(run); return 0; };
   try {
     await import(`./blocked.js?case=${tag}-${Date.now()}`);
   } finally {
@@ -70,6 +70,28 @@ test("once the rules are lifted without Grindset, the button opens the site", as
   $("back").listeners.click();
   assert.deepEqual(replaced, ["https://youtube.com/watch?v=1"]);
   assert.ok(!sent.some(message => message.type === "close"));
+});
+
+test("once Grindset is closed, the page no longer says the site is blocked", async () => {
+  const until = new Date(Date.now() + 3600000).toISOString();
+  const from = new Date(Date.now() - 3600000).toISOString();
+  const rule = {domain: "youtube.com", reason: "Lock hours", label: "Lock hours", from, until};
+  const config = {enabled: true, askAi: true, blocked: [rule]};
+  let refresh;
+  const {$} = page([{ok: true, config}, unreachable(false), unreachable(true), {ok: true, config}]);
+  await load("closed", run => { refresh = run; });
+  assert.match($("title").textContent, /^Not now/);
+  assert.equal($("span").hidden, false);
+  assert.equal($("need").hidden, false);
+  const next = async () => { refresh(); await new Promise(resolve => setTimeout(resolve, 10)); };
+  await next();
+  assert.match($("title").textContent, /^Not now/, "still blocked for a moment");
+  await next();
+  assert.equal($("title").textContent, "Grindset\nis closed.");
+  for (const id of ["span", "reason", "need", "ask"]) assert.equal($(id).hidden, true, id);
+  await next();
+  assert.match($("title").textContent, /^Not now/, "back with Grindset");
+  assert.equal($("span").hidden, false);
 });
 
 test("while the rules still hold without Grindset, the button does not offer the site", async () => {

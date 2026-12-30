@@ -3,6 +3,7 @@ import {hostFromUrl, websiteHost, buildRules, restrictionForHost, badge, sameRul
 const base = "http://127.0.0.1:47831/v1";
 const DISCONNECT_FAILURES = 3;
 const DISCONNECT_GRACE_MS = 30000;
+const LEAVE_AGAIN_MS = 30000;
 
 function detectBrowser(nav = globalThis.navigator) {
   const ua = nav?.userAgent ?? "";
@@ -19,6 +20,9 @@ let policyUpdate = Promise.resolve();
 let failures;
 let instanceId;
 let lastMedia = {tabId: null, domain: null, playing: false};
+// Tabs sent to the blocked page, and when. One with unsaved text asks its
+// person first and stays when they say no, so it gets time to save.
+const sentAway = new Map();
 
 // Only errors made here carry words for people; the browser's own never reach them.
 function plain(message, details) {
@@ -118,11 +122,15 @@ function apply(config) {
       try {
         const tabs = await chrome.tabs.query({});
         const blockedUrl = chrome.runtime.getURL("blocked.html");
+        for (const [id, sent] of sentAway) {
+          if (!tabs.some(tab => tab?.id === id && tab.url === sent.url)) sentAway.delete(id);
+        }
         for (const tab of tabs) {
           const domain = hostFromUrl(tab?.url);
-          if (tab?.id != null && restrictionForHost(config, domain)) {
-            await chrome.tabs.update(tab.id, {url: `${blockedUrl}#${encodeURIComponent(domain)}|${tab.url}`}).catch(() => {});
-          }
+          if (tab?.id == null || !restrictionForHost(config, domain)) continue;
+          if (Date.now() - sentAway.get(tab.id)?.at < LEAVE_AGAIN_MS) continue;
+          sentAway.set(tab.id, {url: tab.url, at: Date.now()});
+          await chrome.tabs.update(tab.id, {url: `${blockedUrl}#${encodeURIComponent(domain)}|${tab.url}`}).catch(() => sentAway.delete(tab.id));
         }
       } catch {}
     }
