@@ -21,7 +21,9 @@ import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 
 /**
@@ -34,6 +36,9 @@ object AppBlocker {
     private val stateLock = Any()
     private val blockLock = Any()
     private var overlay: View? = null
+
+    /** What [overlay] says, to replace it once the reason for the block changes. */
+    private var overlayText: BlockText? = null
     private var blocked: String? = null
     private var foreground: String? = null
     private var scannedUntil = 0L
@@ -77,7 +82,7 @@ object AppBlocker {
         "com.android.settings", "com.android.systemui", "com.android.permissioncontroller",
         "com.google.android.permissioncontroller", "com.android.packageinstaller",
         "com.google.android.packageinstaller",
-    )
+    ) + CARD_SCREENS
 
     internal fun activityKey(event: UsageEvents.Event): String =
         "${event.packageName}/${event.className}"
@@ -315,8 +320,10 @@ object AppBlocker {
         require(target.startsWith("android:")) { "Only Android apps can be blocked here." }
         check(permitted(context)) { "Allow Grindset to display over other apps to block apps." }
         if (target !in lastSources) return
-        if (overlay != null && synchronized(blockLock) { blocked == target }) return
-        hideBlock(context)
+        val says = BlockText(message, askAi, name, label, from, until)
+        val replaced = overlay.takeIf { synchronized(blockLock) { blocked == target } }
+        if (replaced != null && overlayText == says) return
+        if (replaced == null) hideBlock(context)
         val app = context.applicationContext
         val pkg = target.removePrefix("android:")
         val density = app.resources.displayMetrics.density
@@ -357,9 +364,12 @@ object AppBlocker {
             text = value; textSize = size; setTextColor(color); typeface = font(weight)
         }
         // Grows with the screen; the column itself stays phone-width.
-        val column = LinearLayout(app).apply {
-            orientation = LinearLayout.VERTICAL
+        val column = LinearLayout(app).apply { orientation = LinearLayout.VERTICAL }
+        // Held sideways, a phone may be too low for all of it.
+        val scroll = ScrollView(app).apply {
+            isFillViewport = true
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
+            addView(column, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         }
         column.addView(space(3f))
         try {
@@ -456,7 +466,7 @@ object AppBlocker {
                 app.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
         } else View(app).apply { layoutParams = LinearLayout.LayoutParams(1, dp(54)) })
-        content.addView(column)
+        content.addView(scroll)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else {
             @Suppress("DEPRECATION")
             WindowManager.LayoutParams.TYPE_PHONE
@@ -473,13 +483,17 @@ object AppBlocker {
         }
         windows(app).addView(content, params)
         content.requestApplyInsets()
-        val startedAt = System.currentTimeMillis()
-        synchronized(blockLock) {
+        val shownAt = System.currentTimeMillis()
+        val startedAt = synchronized(blockLock) {
+            // The same block goes on under its new text.
+            if (replaced == null) blockedSince = shownAt
             blocked = target
-            blockedSince = startedAt
             overlay = content
-            prefs(app).edit().putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, startedAt)).apply()
+            prefs(app).edit().putString(ACTIVE_BLOCK, activeBlockValue(pkg, blockedSince, shownAt)).apply()
+            blockedSince
         }
+        overlayText = says
+        if (replaced != null) removeWindow(app, replaced)
         val seen = object : Runnable {
             override fun run() {
                 synchronized(blockLock) {
@@ -504,6 +518,22 @@ object AppBlocker {
         }
     }
 
+    private fun removeWindow(context: Context, view: View) {
+        try {
+            windows(context).removeView(view)
+        } catch (_: Exception) {
+            // Already detached by Android (e.g. overlay permission revoked).
+        }
+    }
+
+    /** Forgets which apps were blocked and when, as "Reset this device" promises. */
+    fun forgetBlocked(context: Context) {
+        hideBlock(context)
+        synchronized(blockLock) {
+            prefs(context).edit().remove(PERIODS).remove(ACTIVE_BLOCK).apply()
+        }
+    }
+
     fun hideBlock(context: Context) {
         val view: View?
         val pkg: String?
@@ -521,13 +551,8 @@ object AppBlocker {
             blockedSince = 0L
             if (pkg != null) prefs(context).edit().remove(ACTIVE_BLOCK).apply()
         }
-        if (view != null) {
-            try {
-                windows(context).removeView(view)
-            } catch (_: Exception) {
-                // Already detached by Android (e.g. overlay permission revoked).
-            }
-        }
+        overlayText = null
+        if (view != null) removeWindow(context, view)
         if (pkg != null && view != null) {
             synchronized(stateLock) {
                 closed = pkg to System.currentTimeMillis()
@@ -535,6 +560,10 @@ object AppBlocker {
         }
     }
 }
+
+internal data class BlockText(
+    val message: String, val askAi: Boolean, val name: String?, val label: String?, val from: Long, val until: Long,
+)
 
 internal fun parseBlockedPeriods(stored: String): List<Triple<String, Long, Long>> =
     stored.split(";").mapNotNull { item ->
@@ -553,6 +582,13 @@ internal fun withRecordedPeriod(
     val cutoff = end - keepMs
     return periods.filter { it.third != Long.MAX_VALUE && it.third > cutoff } + Triple(pkg, start, end)
 }
+
+/**
+ * vivo's access card opens by itself when the phone lies on something with NFC,
+ * and keeps the screen on for as long. Nobody uses the phone then, nor the app
+ * underneath, which Android still counts as visible.
+ */
+internal val CARD_SCREENS = setOf("com.vivo.seclient")
 
 internal data class ActivityEvent(val type: Int, val activity: String, val pkg: String?, val timestamp: Long)
 

@@ -10,6 +10,7 @@ const beacon = process.env.NEXT_PUBLIC_CF_BEACON_TOKEN;
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://grindset.now"),
+  alternates: { canonical: "./" },
   title: { default: "Grindset: you can't talk your way out of focus", template: "%s · Grindset" },
   description:
     "A free focus timer and blocker for Windows and your browser. No override button: to open a blocked app or site, you explain why, and an AI decides if it's a real need.",

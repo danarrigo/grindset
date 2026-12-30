@@ -690,6 +690,22 @@ void main() {
     expect(await controller.shouldAskTimerPermission(), isFalse);
   });
 
+  test('a closed tab says why in whole sentences', () async {
+    for (final reason in [AppController.noEarnedTime, 'Lock hours']) {
+      await controller.completionAlerts!.showSiteClosed('youtube.com', reason);
+    }
+    expect(
+      [
+        for (final call in calls)
+          if (call.method == 'show') (call.arguments as Map)['body'],
+      ],
+      [
+        'No earned time left. Focus to earn more. Grindset closed the tab.',
+        'Lock hours. Grindset closed the tab.',
+      ],
+    );
+  });
+
   test('the block warning is its own high-importance notice', () async {
     final alerts = controller.completionAlerts!;
     expect(

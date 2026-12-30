@@ -317,6 +317,49 @@ void main() {
         BlockCause.dailyLimit,
       );
     });
+
+    test('earned minutes start over at midnight, also under a break, a study '
+        'period or a pass', () {
+      final late = DateTime.utc(2026, 12, 16, 23, 58, 30);
+      final midnight = DateTime.utc(2026, 12, 17);
+      UpcomingBlock? atNight({
+        Duration? earnedLeft = const Duration(minutes: 30),
+        DateTime? from,
+        DateTime? passUntil,
+        DateTime? breakUntil,
+        bool studying = false,
+      }) => upcomingBlock(
+        now: from ?? late,
+        location: tz.UTC,
+        rules: [daily],
+        used: (_) => Duration.zero,
+        earnedLeft: earnedLeft,
+        passUntil: passUntil,
+        breakUntil: breakUntil,
+        studying: studying,
+      );
+      final block = atNight()!;
+      expect(block.cause, BlockCause.newDay);
+      expect(block.at, midnight);
+      expect(block.title('YouTube', late), 'YouTube closes in 2 min');
+      expect(block.body(tz.UTC), 'Earned time starts over at midnight.');
+      expect(atNight(studying: true)?.cause, BlockCause.newDay);
+      expect(
+        atNight(breakUntil: late.add(const Duration(minutes: 10)))?.cause,
+        BlockCause.newDay,
+      );
+      expect(
+        atNight(earnedLeft: const Duration(seconds: 20))?.cause,
+        BlockCause.earned,
+      );
+      final passEnd = midnight.add(const Duration(seconds: 10));
+      final pass = atNight(passUntil: passEnd)!;
+      expect((pass.cause, pass.at), (BlockCause.pass, passEnd));
+
+      expect(atNight(earnedLeft: null), isNull);
+      expect(atNight(from: late.subtract(const Duration(minutes: 1))), isNull);
+      expect(atNight(from: midnight), isNull);
+    });
   });
 
   group('on Windows', () {
@@ -791,6 +834,20 @@ void main() {
         expect(alerts.warnings, hasLength(2));
         expect(alerts.warnings.last.$2, 'Its daily limit is almost reached.');
       });
+    });
+
+    // Source: just after midnight, yesterday's nearly used limit still warned
+    // until usage was read again.
+    test('a new day starts with the whole limit, before usage is read '
+        'again', () async {
+      const youtube = 'android:com.google.android.youtube';
+      now = DateTime.utc(2026, 12, 16, 23, 57);
+      expect(
+        controller.upcomingBlockFor(youtube)?.cause,
+        BlockCause.dailyLimit,
+      );
+      now = DateTime.utc(2026, 12, 17, 0, 0, 1);
+      expect(controller.upcomingBlockFor(youtube), isNull);
     });
 
     test('nothing while Android blocking is off', () async {

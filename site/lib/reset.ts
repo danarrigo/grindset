@@ -26,9 +26,15 @@ export async function requestReset(fetch: Fetch, email: string): Promise<Result>
       body: JSON.stringify({ email }),
     });
     if (response.status === 429) {
-      return { ok: false, message: "Too many emails were sent just now. Wait an hour, then try again." };
+      // "You can only request this after 52 seconds": the last link is on its
+      // way, and only an account that exists gets this answer.
+      const waiting = /after \d+ second/i.test(errorText(await response.json().catch(() => ({}))));
+      if (!waiting) {
+        return { ok: false, message: "Too many emails were sent just now. Wait an hour, then try again." };
+      }
+    } else if (!response.ok) {
+      return { ok: false, message: "Could not send the email. Check the address and try again." };
     }
-    if (!response.ok) return { ok: false, message: "Could not send the email. Check the address and try again." };
   } catch {
     return { ok: false, message: "Could not reach Grindset's server. Check your connection and try again." };
   }
@@ -39,6 +45,8 @@ export async function requestReset(fetch: Fetch, email: string): Promise<Result>
 
 export async function setPassword(fetch: Fetch, token: string, password: string): Promise<SetPasswordResult> {
   if (password.length < 8) return { ok: false, message: "Use at least 8 characters." };
+  // The server counts bytes.
+  if (new TextEncoder().encode(password).length > 72) return { ok: false, message: "That password is too long. Use up to 72 characters." };
   try {
     const response = await fetch(`${project}/auth/v1/user`, {
       method: "PUT",

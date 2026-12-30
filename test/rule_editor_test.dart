@@ -295,6 +295,171 @@ void main() {
     expect(saved!.sources.every(syncableSource), isTrue);
   });
 
+  testWidgets('pasted links and lists of addresses are read as websites', (
+    tester,
+  ) async {
+    const google = {'web:google.com'};
+    const two = {'web:youtube.com', 'web:reddit.com'};
+    const munich = {'web:xn--mnchen-3ya.de'};
+    for (final (typed, sources) in [
+      ('https://www.google.com/maps/@-6.2,106.8,15z', google),
+      ('google.com/maps/@-6.2,106.8,15z', google),
+      ('https://google.com/maps/place/@-6.2,106.8,17z/data=!3m1,a.b', google),
+      ('https://someone@google.com:443/a', google),
+      ('youtube.com,reddit.com', two),
+      ('youtube.com, reddit.com', two),
+      ('youtube.com/,reddit.com', two),
+      ('youtube.com/feed, reddit.com/r/all,', two),
+      ('https://youtube.com/a,https://reddit.com/b', two),
+      ('youtube.com/a,web:reddit.com', two),
+      ('münchen.de', munich),
+      ('https://www.München.de/rathaus?a=b', munich),
+      ('192.168.1.20:8080/admin', {'web:192.168.1.20'}),
+    ]) {
+      ActivityRule? saved;
+      await open(tester, RuleEditor(sources: {}), (value) => saved = value);
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search apps and websites'),
+        typed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add '), findsOneWidget, reason: typed);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tap(tester, 'Save rule');
+      expect(saved?.sources, sources, reason: typed);
+    }
+  });
+
+  testWidgets('text that only looks like an address is searched for', (
+    tester,
+  ) async {
+    await open(tester, RuleEditor(sources: {}), (_) {});
+    for (final typed in [
+      'gpt-3.5',
+      '106.8,15z',
+      'how to cook. rice',
+      'foo, example.com',
+      'note:this',
+      'ftp://example.com',
+    ]) {
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search apps and websites'),
+        typed,
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Add '), findsNothing, reason: typed);
+    }
+  });
+
+  testWidgets('tapping an address the rule already has keeps it', (
+    tester,
+  ) async {
+    ActivityRule? saved;
+    await open(
+      tester,
+      RuleEditor(
+        sources: {},
+        rule: ActivityRule(
+          id: 'v',
+          name: 'Video',
+          sources: ['web:example.com', 'web:other.test'],
+        ),
+      ),
+      (value) => saved = value,
+    );
+    await tap(tester, 'Add another app or website');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search apps and websites'),
+      'example.com',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Add example.com'), findsNothing);
+    await tap(tester, 'Already in this rule');
+    await tap(tester, 'Save rule');
+    expect(saved!.sources, {'web:example.com', 'web:other.test'});
+  });
+
+  testWidgets('"On this device" lists what was used here; the rest is found by '
+      'searching', (tester) async {
+    await open(
+      tester,
+      RuleEditor(
+        sources: {'windows:here.exe'},
+        known: {'windows:here.exe', 'windows:elsewhere.exe'},
+        rule: ActivityRule(
+          id: 'v',
+          name: 'Video',
+          sources: ['android:com.example.game'],
+        ),
+      ),
+      (_) {},
+    );
+    await tap(tester, 'Add another app or website');
+    Finder row(String name) => find.widgetWithText(ListTile, name);
+    expect(find.text('On this device'), findsOneWidget);
+    expect(row('here'), findsOneWidget);
+    expect(row('elsewhere'), findsNothing);
+    expect(row('Game'), findsNothing);
+    for (final (typed, name) in [
+      ('elsewh', 'elsewhere'),
+      ('com.example', 'Game'),
+    ]) {
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Search apps and websites'),
+        typed,
+      );
+      await tester.pumpAndSettle();
+      expect(row(name), findsOneWidget);
+    }
+  });
+
+  testWidgets('Windows itself is not offered, as it is never blocked', (
+    tester,
+  ) async {
+    await open(
+      tester,
+      RuleEditor(
+        sources: {'windows:explorer.exe', 'windows:game.exe'},
+        recentUse: const [
+          (source: 'windows:SystemSettings.exe', duration: Duration(hours: 2)),
+        ],
+      ),
+      (_) {},
+    );
+    expect(find.widgetWithText(ListTile, 'game'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'explorer'), findsNothing);
+    expect(find.text('You use these most'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search apps and websites'),
+      'taskmgr.exe',
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Add '), findsNothing);
+    expect(find.textContaining('are never blocked'), findsOneWidget);
+  });
+
+  testWidgets('a screen reader hears what each checkbox in the list is for', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester, RuleEditor(sources: {'windows:game.exe'}), (_) {});
+    final boxes = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(Checkbox),
+    );
+    expect(boxes, findsWidgets);
+    for (var i = 0; i < boxes.evaluate().length; i++) {
+      final row = find.ancestor(
+        of: boxes.at(i),
+        matching: find.byType(ListTile),
+      );
+      final title = tester.widget<ListTile>(row.first).title! as Text;
+      expect(tester.getSemantics(boxes.at(i)).label, title.data);
+    }
+    semantics.dispose();
+  });
+
   testWidgets('a whole company is one search away, and parts can be unticked', (
     tester,
   ) async {

@@ -4,6 +4,8 @@ import 'package:uuid/uuid.dart';
 import '../app_controller.dart';
 import '../core/activity.dart';
 import '../core/focus_profile.dart';
+import '../core/service_catalog.dart';
+import 'error_text.dart';
 import 'unlock_pause_dialog.dart';
 
 class FocusProfilesPanel extends StatefulWidget {
@@ -44,7 +46,7 @@ class _FocusProfilesPanelState extends State<FocusProfilesPanel> {
         if (await _passUnlockPause(pause.what)) await action();
       }
     } catch (error) {
-      if (mounted) setState(() => _error = error.toString());
+      if (mounted) setState(() => _error = errorText(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -275,7 +277,11 @@ class _ProfileEditorState extends State<_ProfileEditor> {
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(rule.name),
-                subtitle: Text(rule.sources.take(2).join(', ')),
+                subtitle: Text(
+                  {for (final s in rule.sources) sourceName(s)}
+                      .take(3)
+                      .join(', '),
+                ),
                 value: _selected.contains(rule.id),
                 onChanged: (value) => setState(() {
                   if (value == true) {
@@ -324,7 +330,7 @@ class _ProfileEditorState extends State<_ProfileEditor> {
                         ),
                       );
                     } catch (error) {
-                      setState(() => _error = error.toString());
+                      setState(() => _error = errorText(error));
                     }
                   },
                   child: const Text('Save profile'),

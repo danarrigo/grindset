@@ -26,6 +26,22 @@ void main() {
       await store.saveSetting('timezone', 'Asia/Tokyo');
       await store.saveSetting('block_warnings_enabled', 'false');
       await store.saveSetting('session_breaks_enabled', 'false');
+      // Source: Settings promises "a copy of your history and rules".
+      const own = {
+        'break_until': '2026-11-11T00:00:00.000Z',
+        'earned_time': '{"enabled":true}',
+        'focus_hours': '[]',
+        'focus_hours_saved': '[]',
+        'paused_focus': '{}',
+        'strict_mode': 'true',
+        'theme': 'dark',
+        'unlock_log': '[{"reason":"Call"}]',
+        'unlock_passes': '{}',
+        'unlock_pause': '30',
+      };
+      for (final MapEntry(:key, :value) in own.entries) {
+        await store.saveSetting(key, value);
+      }
       await store.saveSetting(
         'browser_pair_token',
         'never-export-pairing-secret',
@@ -54,6 +70,7 @@ void main() {
       expect(archive['version'], 1);
       expect(archive['exported_at'], '2026-11-11T00:00:00.000Z');
       expect(archive['settings'], {
+        ...own,
         'block_warnings_enabled': 'false',
         'session_breaks_enabled': 'false',
         'timezone': 'Asia/Tokyo',

@@ -402,6 +402,10 @@ object TrackingRuntime {
                     AppBlocker.hideBlock(context)
                     result.success(null)
                 }
+                "forgetBlocked" -> {
+                    AppBlocker.forgetBlocked(context)
+                    result.success(null)
+                }
                 "readUsage" -> {
                     val (from, until) = usageRange(call.argument<Number>("from"), call.argument<Number>("until"))
                     check(enabled(context) && serviceRunning(context)) { "Background tracking must be running." }

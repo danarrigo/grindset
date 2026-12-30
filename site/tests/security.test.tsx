@@ -1,8 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { GET } from "@/app/download/windows/route";
-import latest from "@/latest.json";
-import { releaseDownloadPrefix, windowsInstallerForVersion } from "@/lib/release";
+import { publishedFeed, releaseDownloadPrefix, releasesPage, windowsInstallerForVersion } from "@/lib/release";
 import nextConfig from "@/next.config";
 
 let mockedPathname: string | null = "/";
@@ -60,7 +59,7 @@ test("CSP enforces object-src 'none' globally and removes cloudflareinsights on 
   }
 });
 
-test("windows download route validates URL, passes User-Agent/token/timeout, sets Cache-Control, and falls back to latest.json", async () => {
+test("windows download route validates URL, passes User-Agent/token/timeout, sets Cache-Control, and falls back to the published feed", async () => {
   const trusted = `${releaseDownloadPrefix}v2.0.0/grindset-2.0.0-windows-x64-setup.exe`;
   const fetchMock = vi.fn().mockResolvedValue({
     ok: true,
@@ -81,21 +80,41 @@ test("windows download route validates URL, passes User-Agent/token/timeout, set
   expect(init.signal).toBeInstanceOf(AbortSignal);
   expect(init.cache).toBe("no-store");
 
-  fetchMock.mockResolvedValueOnce({
-    ok: true,
-    json: async () => ({
-      assets: [{ name: "grindset-2.0.0-windows-x64-setup.exe", browser_download_url: "https://evil.example/a.exe" }],
-    }),
-  });
+  // This site's own latest.json names a release before its files are up.
+  const feed = { ok: true, json: async () => ({ schema: 1, version: "1.9.0" }) };
+  fetchMock
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        assets: [{ name: "grindset-2.0.0-windows-x64-setup.exe", browser_download_url: "https://evil.example/a.exe" }],
+      }),
+    })
+    .mockResolvedValueOnce(feed);
   const untrustedRes = await GET();
+  expect(fetchMock.mock.calls.at(-1)![0]).toBe(publishedFeed);
+  expect(fetchMock.mock.calls.at(-1)![1].headers).not.toHaveProperty("Authorization");
   expect(untrustedRes.status).toBe(302);
-  expect(untrustedRes.headers.get("Location")).toBe(windowsInstallerForVersion(latest.version));
+  expect(untrustedRes.headers.get("Location")).toBe(windowsInstallerForVersion("1.9.0"));
   expect(untrustedRes.headers.get("Cache-Control")).toBe("public, s-maxage=300, stale-while-revalidate=3600");
 
-  fetchMock.mockRejectedValueOnce(new Error("timeout"));
+  fetchMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(feed);
   const fallbackRes = await GET();
   expect(fallbackRes.status).toBe(302);
-  expect(fallbackRes.headers.get("Location")).toBe(windowsInstallerForVersion(latest.version));
+  expect(fallbackRes.headers.get("Location")).toBe(windowsInstallerForVersion("1.9.0"));
+
+  fetchMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce({ ok: false });
+  expect((await GET()).headers.get("Location")).toBe(releasesPage);
+});
+
+test("www goes to the one address of the site", async () => {
+  expect(await nextConfig.redirects!()).toEqual([
+    {
+      source: "/:path*",
+      has: [{ type: "host", value: "www.grindset.now" }],
+      destination: "https://grindset.now/:path*",
+      permanent: true,
+    },
+  ]);
 });
 
 test("windows download route is not prerendered, so the button does not stay on the previous release", async () => {

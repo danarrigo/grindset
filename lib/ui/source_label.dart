@@ -115,7 +115,7 @@ class LetterTile extends StatelessWidget {
 }
 
 /// What a focus session keeps shut, one entry per app or site: the sources
-/// of every rule that blocks while focusing, joined by service. Apps that
+/// of every rule that is shut while focusing, joined by service. Apps that
 /// aren't on this device are left out; their websites are not.
 List<({String name, List<String> sources})> shutWhileFocusing(AppController c) {
   final prefix = c.tracker.isAndroid
@@ -125,7 +125,7 @@ List<({String name, List<String> sources})> shutWhileFocusing(AppController c) {
       : null;
   final sources = {
     for (final rule in c.rules)
-      if (rule.focusBlock) ...rule.sources,
+      if (c.shutsDuringFocus(rule)) ...rule.sources,
   };
   c.requestAppDetails(sources);
   final byName = <String, List<String>>{};

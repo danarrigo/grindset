@@ -484,6 +484,11 @@ class NativeTracker {
   );
   Future<void> hideAndroidBlock() => channel.invokeMethod<void>('hideBlock');
 
+  /// Android itself remembers for a few days when which app was blocked, to
+  /// leave that time out of the usage history. This makes it forget.
+  Future<void> forgetAndroidBlocks() =>
+      channel.invokeMethod<void>('forgetBlocked');
+
   Future<List<UsageInterval>> androidHistory(
     String deviceId,
     DateTime from,

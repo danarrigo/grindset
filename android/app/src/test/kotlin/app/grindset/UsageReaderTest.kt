@@ -155,6 +155,24 @@ class UsageReaderTest {
     }
 
     @Test
+    fun aCardScreenThatOpensByItselfStopsTheAppUnderIt() {
+        val chat = "com.example.chat"
+        val card = "com.vivo.seclient"
+        assertEquals(
+            listOf(Triple(chat, 10L, 20L), Triple(chat, 90L, 1_000L)),
+            replay(
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, chat, 10L),
+                // Paused but not stopped: still visible around the card.
+                Triple(UsageEvents.Event.ACTIVITY_PAUSED, chat, 19L),
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, card, 20L),
+                Triple(UsageEvents.Event.ACTIVITY_PAUSED, card, 90L),
+                Triple(UsageEvents.Event.ACTIVITY_RESUMED, chat, 91L),
+                Triple(UsageEvents.Event.ACTIVITY_STOPPED, card, 92L),
+            ),
+        )
+    }
+
+    @Test
     fun aPauseEndsUseBeforeAndroid10() {
         val pkg = "com.example.video"
         assertEquals(

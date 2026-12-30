@@ -2,7 +2,15 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'activity.dart';
 
-enum BlockCause { earned, pass, dailyLimit, lockHours, schedule, breakEnd }
+enum BlockCause {
+  earned,
+  newDay,
+  pass,
+  dailyLimit,
+  lockHours,
+  schedule,
+  breakEnd,
+}
 
 class UpcomingBlock {
   const UpcomingBlock({required this.cause, required this.at, this.ruleId});
@@ -26,6 +34,7 @@ class UpcomingBlock {
     final time = clockTime(at, location);
     return switch (cause) {
       BlockCause.earned => 'Your earned time is almost gone.',
+      BlockCause.newDay => 'Earned time starts over at midnight.',
       BlockCause.pass => 'The time the AI gave is almost up.',
       BlockCause.dailyLimit => 'Its daily limit is almost reached.',
       BlockCause.lockHours => 'Lock hours start at $time.',
@@ -67,6 +76,7 @@ UpcomingBlock? upcomingBlock({
   Duration horizon = const Duration(minutes: 2),
 }) {
   final limit = now.add(horizon);
+  final (_, midnight) = accountDay(now, location);
   final covering = rules.toList();
   final pass = passUntil != null && passUntil.isAfter(now) ? passUntil : null;
   final rest = breakUntil != null && breakUntil.isAfter(now)
@@ -99,16 +109,24 @@ UpcomingBlock? upcomingBlock({
 
   if (pass != null) {
     if (pass.isAfter(limit)) return null;
-    // A pass leaves earned minutes alone, so they are as they are now.
-    final earnedGone = earnedLeft != null && earnedLeft <= Duration.zero;
+    // A pass leaves earned minutes alone, so they are as they are now, but
+    // none are left once a new day starts.
+    final earnedGone =
+        earnedLeft != null &&
+        (earnedLeft <= Duration.zero || !pass.isBefore(midnight));
     return earnedGone || rulesBlockAt(pass)
         ? UpcomingBlock(cause: BlockCause.pass, at: pass)
         : null;
   }
 
   final found = <UpcomingBlock>[];
-  if (earnedLeft != null && !studying) {
-    found.add(UpcomingBlock(cause: BlockCause.earned, at: now.add(earnedLeft)));
+  if (earnedLeft != null) {
+    found.add(UpcomingBlock(cause: BlockCause.newDay, at: midnight));
+    if (!studying) {
+      found.add(
+        UpcomingBlock(cause: BlockCause.earned, at: now.add(earnedLeft)),
+      );
+    }
   }
   if (rest != null && !rest.isAfter(limit) && rulesBlockAt(rest)) {
     found.add(UpcomingBlock(cause: BlockCause.breakEnd, at: rest));
@@ -116,7 +134,6 @@ UpcomingBlock? upcomingBlock({
   bool afterBreak(DateTime at) => rest == null || at.isAfter(rest);
   if (!studying) {
     // The count starts again at midnight, so only today's limit can be met.
-    final (_, midnight) = accountDay(now, location);
     for (final rule in covering) {
       final minutes = rule.minutesOn(now, location);
       if (minutes == null) continue;

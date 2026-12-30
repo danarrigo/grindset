@@ -150,6 +150,8 @@ Future<void> main(List<String> args) async {
         await desktop?.disableStartup();
         await quit();
       } catch (error) {
+        // A block that began behind the question: nothing was changed yet.
+        if (error is StrictModeLocked || error is UnlockPauseNeeded) rethrow;
         // A partial reset must not return to a runtime with disposed sync or
         // sealed credentials. Keep only a safe, closable recovery surface.
         runApp(
@@ -264,22 +266,19 @@ Future<void> main(List<String> args) async {
         }
       }
       // Shown in Settings. Task Manager can turn startup off at any time.
-      Future<void> checkStartup() async {
+      void checkStartup() {
         try {
-          controller.windowsStartup = await desktop!.startupEnabled();
+          controller.windowsStartup = desktop!.startupEnabled();
         } catch (_) {
           controller.windowsStartup = false;
         }
       }
 
-      await checkStartup();
-      Timer.periodic(
-        const Duration(seconds: 30),
-        (_) => unawaited(checkStartup()),
-      );
+      checkStartup();
+      Timer.periodic(const Duration(seconds: 30), (_) => checkStartup());
       enableWindowsStartup = () async {
         await desktop!.enableStartup();
-        await checkStartup();
+        checkStartup();
       };
     }
     try {

@@ -53,7 +53,10 @@ export async function deleteAccount(fetch: Fetch, email: string, password: strin
     });
   } catch {
     await bestEffortLogout(fetch, headers, token);
-    return { ok: false, message: "Could not reach Grindset's server. Nothing was deleted. Try again." };
+    return {
+      ok: false,
+      message: "The connection dropped before the server answered, so your account may already be deleted. Try again: if your email and password no longer match an account, it is gone.",
+    };
   }
   if (!response.ok) {
     await bestEffortLogout(fetch, headers, token);

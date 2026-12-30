@@ -155,7 +155,7 @@ class CloudSync extends ChangeNotifier {
       final user = event.session?.user.id;
       if (visibleUser != user) {
         visibleUser = user;
-        if (user != null) removed = false;
+        if (user != null) removed = accountDeleted = false;
         devices = [];
         _weekFetchedAt = null;
         conflicts = [];
@@ -247,6 +247,7 @@ class CloudSync extends ChangeNotifier {
           await _removedHere();
           return;
         }
+        if (await _sessionEnded()) return;
         rethrow;
       }
       _checkActive(user.id);
@@ -424,8 +425,34 @@ class CloudSync extends ChangeNotifier {
   /// Set when another device removed this one from the account.
   bool removed = false;
 
-  Future<void> _removedHere() async {
+  /// Set when the account was deleted elsewhere.
+  bool accountDeleted = false;
+
+  Future<void> _removedHere() {
     removed = true;
+    return _signOutHere();
+  }
+
+  /// Signs out here when the account was deleted, or this sign-in ended
+  /// elsewhere. Until its token runs out, the server only refuses the sync.
+  Future<bool> _sessionEnded() async {
+    try {
+      await client.auth.getUser().timeout(_requestTimeout);
+      return false;
+    } on AuthException catch (error) {
+      if (error.code == 'user_not_found') {
+        accountDeleted = true;
+      } else if (error.code != 'session_not_found') {
+        return false;
+      }
+    } on Object {
+      return false;
+    }
+    await _signOutHere();
+    return true;
+  }
+
+  Future<void> _signOutHere() async {
     devices = [];
     try {
       await client.auth

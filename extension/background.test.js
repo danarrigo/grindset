@@ -545,7 +545,8 @@ function asReturned(rule) {
 
 test("rules are written only when they differ from what the browser has", async () => {
   let blocked = [{domain: "youtube.com"}, {domain: "reddit.com"}];
-  const browser = fakeExtension({tabs: [{id: 4, url: "https://youtube.com/"}]});
+  const tab = {id: 4, url: "https://youtube.com/"};
+  const browser = fakeExtension({tabs: [tab]});
   globalThis.fetch = async () => ({ok: true, status: 200, json: async () => ({enabled: true, blocked})});
   await import(`./background.js?case=writes-${Date.now()}`);
 
@@ -553,6 +554,7 @@ test("rules are written only when they differ from what the browser has", async 
   assert.equal(browser.writes, 1);
   browser.rules = browser.rules.map(asReturned).reverse();
   browser.redirected.length = 0;
+  tab.url = "https://youtube.com/shorts/1";
   await browser.listeners.alarm();
   assert.equal(browser.writes, 1);
   assert.ok(browser.redirected.includes(4), "blocked tabs are still redirected");
@@ -566,6 +568,47 @@ test("rules are written only when they differ from what the browser has", async 
   await browser.listeners.alarm();
   assert.equal(browser.writes, 3);
   assert.equal(browser.rules.length, 1);
+});
+
+test("a page that stays because of unsaved text is not asked to leave every few seconds", async () => {
+  const realNow = Date.now;
+  let clock = 5_000_000;
+  Date.now = () => clock;
+  try {
+    const page = {id: 4, url: "https://youtube.com/upload"};
+    const tabs = [page];
+    const browser = fakeExtension({tabs});
+    globalThis.fetch = answer({enabled: true, blocked: [{domain: "youtube.com"}]});
+    await import(`./background.js?case=unsaved-${realNow()}`);
+    const asked = async () => {
+      browser.redirected.length = 0;
+      await browser.listeners.alarm();
+      return browser.redirected.length;
+    };
+    assert.equal(await asked(), 1);
+    clock += 25000;
+    assert.equal(await asked(), 0, "time to save");
+    clock += 6000;
+    assert.equal(await asked(), 1, "then asked again");
+
+    // Another page in the tab, or coming back to this one, gets no such time.
+    page.url = "https://youtube.com/watch?v=1";
+    assert.equal(await asked(), 1);
+    page.url = "chrome-extension://fixture/blocked.html#youtube.com|https://youtube.com/watch?v=1";
+    assert.equal(await asked(), 0);
+    page.url = "https://youtube.com/watch?v=1";
+    assert.equal(await asked(), 1);
+
+    // Nor does a tab that could not be sent away at all, as while it is dragged.
+    page.url = "https://youtube.com/feed";
+    const update = chrome.tabs.update;
+    chrome.tabs.update = async () => { throw new Error("Tabs cannot be edited right now"); };
+    await asked();
+    chrome.tabs.update = update;
+    assert.equal(await asked(), 1);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("a refused connection or a timeout is put in plain words on every page", async () => {

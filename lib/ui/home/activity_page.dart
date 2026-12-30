@@ -20,23 +20,26 @@ extension _ActivityPage on _HomeState {
     final header = <Widget>[
       _heading(
         'Activity',
-        subtitle: _weeklyInsights
-            ? 'This week on $deviceName'
-            : 'Today on $deviceName',
+        subtitle: switch (_activityView) {
+          _ActivityView.today => 'Today on $deviceName',
+          _ActivityView.calendar => 'Your day on $deviceName',
+          _ActivityView.week => 'This week on $deviceName',
+        },
       ),
       Wrap(
         spacing: 8,
+        runSpacing: 8,
         children: [
-          ChoiceChip(
-            label: const Text('Today'),
-            selected: !_weeklyInsights,
-            onSelected: (_) => _update(() => _weeklyInsights = false),
-          ),
-          ChoiceChip(
-            label: const Text('Weekly insights'),
-            selected: _weeklyInsights,
-            onSelected: (_) => _update(() => _weeklyInsights = true),
-          ),
+          for (final (view, label) in const [
+            (_ActivityView.today, 'Today'),
+            (_ActivityView.calendar, 'Calendar'),
+            (_ActivityView.week, 'Weekly insights'),
+          ])
+            ChoiceChip(
+              label: Text(label),
+              selected: _activityView == view,
+              onSelected: (_) => _update(() => _activityView = view),
+            ),
         ],
       ),
       if (remote.isNotEmpty) ...[
@@ -65,7 +68,16 @@ extension _ActivityPage on _HomeState {
       ],
       const SizedBox(height: 20),
     ];
-    if (_weeklyInsights) {
+    if (_activityView == _ActivityView.calendar) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...header,
+          DayCalendar(controller: c, deviceId: device),
+        ],
+      );
+    }
+    if (_activityView == _ActivityView.week) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -114,39 +126,43 @@ extension _ActivityPage on _HomeState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ...header,
-        Row(
-          children: [
-            for (final (i, (label, value)) in [
-              ('Screen time', combinedUsage(shown, from: from, until: c.now)),
-              ('Focused', c.focusedToday),
-            ].indexed) ...[
-              if (i > 0) const SizedBox(width: 12),
-              Expanded(
-                child: _Section(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.onSurfaceVariant,
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, (label, value)) in [
+                ('Screen time', combinedUsage(shown, from: from, until: c.now)),
+                ('Focused', c.focusedToday),
+              ].indexed) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(
+                  child: _Section(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        durationLabel(value),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            durationLabel(value),
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
         const SizedBox(height: 12),
         // Unlock reasons are kept on the device they were given on.
@@ -164,7 +180,9 @@ extension _ActivityPage on _HomeState {
         if (totals.isEmpty)
           _empty(
             'No activity yet',
-            'Enable tracking to see time spent in foreground apps.',
+            c.trackingEnabled || (device != null && device != c.deviceId)
+                ? 'Apps and websites show up here once they are used.'
+                : 'Enable tracking to see time spent in foreground apps.',
           ),
         Table(
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
@@ -214,7 +232,7 @@ extension _ActivityPage on _HomeState {
     final limitable = {
       ...?serviceFor(item.source)?.sources,
       ...item.sources,
-    }.where(syncableSource).toSet();
+    }.where(blockableSource).toSet();
     final limit = rule != null
         ? Tooltip(
             message: 'Edit ${rule.name}',

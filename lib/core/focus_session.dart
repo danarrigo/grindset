@@ -83,6 +83,17 @@ class PausedFocus {
   );
 }
 
+/// Whether a session that took [total], its parts before a pause included,
+/// ran to its end. Lengths are whole minutes, which one ended early misses.
+/// Each pause can drop part of a millisecond.
+bool ranFullLength(Duration total) {
+  const lost = Duration(milliseconds: 10);
+  final full = total + lost;
+  return full >= const Duration(minutes: 1) &&
+      full.inMicroseconds % Duration.microsecondsPerMinute <=
+          lost.inMicroseconds;
+}
+
 /// Time focused between [from] and [until] in [sessions]: focus phases only,
 /// overlapping time once, a running session up to [until].
 Duration focusedBetween(

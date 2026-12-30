@@ -30,6 +30,28 @@ test("reset email returns to grindset.now and never reveals whether the account 
   expect((await requestReset(server([{ status: 429 }]).fetch, "a")).message).toMatch(/Too many/);
 });
 
+test("asking again within a minute says the link is on its way, as for an unknown address", async () => {
+  const again = await requestReset(
+    server([{ status: 429, body: { msg: "For security purposes, you can only request this after 52 seconds." } }]).fetch,
+    "a@example.test",
+  );
+  expect(again).toEqual(await requestReset(server([{ status: 200 }]).fetch, "a@example.test"));
+  const limit = await requestReset(server([{ status: 429, body: { msg: "email rate limit exceeded" } }]).fetch, "a@example.test");
+  expect(limit.ok).toBe(false);
+  expect(limit.message).toMatch(/Wait an hour/);
+});
+
+test("a password the server would cut off is refused as too long, not too weak", async () => {
+  const { calls, fetch } = server([{ status: 200 }]);
+  for (const long of ["a".repeat(73), "ü".repeat(37)]) {
+    const result = await setPassword(fetch, "tok", long);
+    expect(result.ok).toBe(false);
+    expect(result.message).toMatch(/too long/);
+  }
+  expect(calls).toHaveLength(0);
+  expect((await setPassword(fetch, "tok", "a".repeat(72))).ok).toBe(true);
+});
+
 test("new password is saved with the link's sign-in, and failures distinguish expired links from server errors", async () => {
   const { calls, fetch } = server([{ status: 200 }]);
   expect((await setPassword(fetch, "tok", "longenough")).ok).toBe(true);

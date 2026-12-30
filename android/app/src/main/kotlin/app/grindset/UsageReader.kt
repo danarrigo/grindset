@@ -79,7 +79,8 @@ internal class ForegroundReplay(
     }
 
     private fun syncActive(at: Long) {
-        val visible = if (unlocked && interactive) resumed.visible else emptySet()
+        val inUse = unlocked && interactive && resumed.packages.lastOrNull() !in CARD_SCREENS
+        val visible = if (inUse) resumed.visible - CARD_SCREENS else emptySet()
         for (pkg in open.keys - visible) open.remove(pkg)?.let { began -> emit(pkg, began, at) }
         for (pkg in visible) open.getOrPut(pkg) { at }
     }

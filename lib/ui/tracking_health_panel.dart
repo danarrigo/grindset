@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_controller.dart';
+import 'error_text.dart';
 
 /// One setup step: done, needing action, or broken.
 typedef SetupStep = ({
@@ -115,7 +116,7 @@ List<SetupStep> setupSteps(
             ? 'Unavailable. Restart Grindset.'
             : browserSeen
             ? 'Connected'
-            : 'Not connected. Needed to block websites.',
+            : 'Not connected. With it, a blocked site shows a block page instead of its tab closing.',
         done: browserSeen,
         broken: bridge?.isListening != true,
         action: browserSeen || bridge?.isListening != true ? null : 'Pair',
@@ -171,7 +172,9 @@ class _TrackingHealthPanelState extends State<TrackingHealthPanel> {
     try {
       await widget.controller.checkTrackingHealth();
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not check: $error');
+      if (mounted) {
+        setState(() => _error = 'Could not check: ${errorText(error)}');
+      }
     } finally {
       if (mounted) setState(() => _checking = false);
     }

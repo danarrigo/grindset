@@ -235,18 +235,6 @@ class FocusScreen extends StatelessWidget {
               ),
             ],
           ),
-          if (focusHours != null) ...[
-            const SizedBox(height: 12),
-            _FocusHoursCard(banner: focusHours!, palette: p),
-          ],
-          for (final notice in notices) ...[
-            const SizedBox(height: 8),
-            _NoticeCard(notice: notice, palette: p),
-          ],
-          if (update != null) ...[
-            const SizedBox(height: 8),
-            _UpdateCard(update: update!, palette: p),
-          ],
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) => SingleChildScrollView(
@@ -257,7 +245,23 @@ class FocusScreen extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const SizedBox(height: 24),
+                      Column(
+                        children: [
+                          if (focusHours != null) ...[
+                            const SizedBox(height: 12),
+                            _FocusHoursCard(banner: focusHours!, palette: p),
+                          ],
+                          for (final notice in notices) ...[
+                            const SizedBox(height: 8),
+                            _NoticeCard(notice: notice, palette: p),
+                          ],
+                          if (update != null) ...[
+                            const SizedBox(height: 8),
+                            _UpdateCard(update: update!, palette: p),
+                          ],
+                          const SizedBox(height: 24),
+                        ],
+                      ),
                       Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(maxWidth: 430),

@@ -126,6 +126,9 @@ class _CloudServer {
   }
   final revoked = <String>{};
   bool refuseDevices = false;
+
+  /// What Auth answers about a sign-in that is over, as a code.
+  String? endedSession;
   int loseSharedAcks = 0;
   Completer<void>? studyGate;
   Completer<void>? studyArrived;
@@ -253,6 +256,13 @@ class _CloudServer {
             'user_metadata': <String, Object>{},
             'created_at': '2026-11-10T00:00:00Z',
           },
+        };
+      } else if (path == '/auth/v1/user' && endedSession != null) {
+        request.response.statusCode = 403;
+        response = {
+          'code': 403,
+          'error_code': endedSession,
+          'msg': 'Does not exist',
         };
       } else if (path == '/auth/v1/logout') {
         request.response.statusCode = 204;
@@ -2189,6 +2199,30 @@ void main() {
     expect(client.auth.currentUser, isNotNull);
     expect(server.uploads, 0);
   });
+
+  for (final (code, deleted) in [
+    ('user_not_found', true),
+    ('session_not_found', false),
+  ]) {
+    test('a sign-in that ended elsewhere ($code) signs out here at the next '
+        'sync', () async {
+      server
+        ..refuseDevices = true
+        ..endedSession = code;
+      await store.putUsage(interval('from-phone', device: 'phone'));
+      await sync.synchronize(
+        deviceId: 'phone',
+        platform: 'Android',
+        since: since,
+      );
+      expect(client.auth.currentUser, isNull);
+      expect(sync.accountDeleted, deleted);
+      expect(sync.removed, isFalse);
+      expect(sync.lastError, isNull);
+      expect(server.uploads, 0);
+      expect(await store.usage(pendingOnly: true), hasLength(1));
+    });
+  }
 
   test(
     'partial sync failure still reloads shared state committed to SQLite',

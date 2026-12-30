@@ -1,5 +1,7 @@
 export const releasesPage = "https://github.com/danarrigo/grindset-releases/releases/latest";
 export const releaseDownloadPrefix = "https://github.com/danarrigo/grindset-releases/releases/download/";
+// Changes once a release's files are up, unlike this site's own latest.json.
+export const publishedFeed = "https://danarrigo.github.io/grindset-releases/latest.json";
 export const firefoxAddon = "https://addons.mozilla.org/en-US/firefox/addon/grindset-for-windows/";
 
 type Release = { assets?: { name: string; browser_download_url: string }[] };

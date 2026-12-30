@@ -357,7 +357,8 @@ class CompletionAlerts {
     await _plugin.show(
       id: 4304,
       title: '$host is blocked',
-      body: '$reason. Grindset closed the tab.',
+      body:
+          '$reason${reason.endsWith('.') ? '' : '.'} Grindset closed the tab.',
       notificationDetails: const NotificationDetails(
         windows: WindowsNotificationDetails(),
       ),

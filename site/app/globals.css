@@ -17,6 +17,7 @@
   --go-soft: rgba(26, 127, 55, 0.1);
   --on-go: #ffffff;
   --stop: #c81e2b;
+  --on-stop: #ffffff;
   --stop-soft: rgba(200, 30, 43, 0.09);
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
@@ -42,6 +43,7 @@
     --go-soft: rgba(48, 209, 88, 0.14);
     --on-go: #04210b;
     --stop: #ff6961;
+    --on-stop: #2b0506;
     --stop-soft: rgba(255, 105, 97, 0.15);
   }
 }
@@ -188,7 +190,7 @@ p {
 .doc ul { list-style: disc; padding-left: 1.3em; margin: 0.6em 0; }
 .doc li { margin: 0.35em 0; }
 .doc strong { color: var(--ink); font-weight: 600; }
-.doc a { color: var(--go); }
+.doc a { color: var(--go); text-decoration: underline; text-underline-offset: 3px; }
 .doc code { font-size: 0.92em; background: var(--well); padding: 0.12em 0.4em; border-radius: 6px; color: var(--ink); }
 .field { display: grid; gap: 7px; }
 .field label { font-size: 15px; font-weight: 500; color: var(--ink); }
@@ -218,7 +220,7 @@ p {
 }
 .btn:active { transform: scale(0.97); }
 .btn:disabled { opacity: 0.55; cursor: default; filter: none; transform: none; }
-.btn.danger { background: var(--stop); color: #ffffff; }
+.btn.danger { background: var(--stop); color: var(--on-stop); }
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled) { filter: brightness(1.08); }
 }

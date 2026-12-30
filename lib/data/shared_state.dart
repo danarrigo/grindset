@@ -77,6 +77,18 @@ bool _sameJson(Object? a, Object? b) {
   return a == b;
 }
 
+/// Whether two devices made the same change, so there is nothing to review.
+/// Since when a rule counts is no edit of its own.
+bool _sameEdit(Object? a, Object? b) {
+  Object? bare(Object? value) => value is Map
+      ? {
+          for (final MapEntry(:key, :value) in value.entries)
+            if (key != 'counted_from') key: value,
+        }
+      : value;
+  return _sameJson(bare(a), bare(b));
+}
+
 /// Durable compare-and-set state, separate from append/extend-only usage sync.
 /// Confirmed policy wins conflicts; losing edits remain available for review.
 class SharedState {
@@ -567,7 +579,8 @@ class SharedState {
     if (same) {
       if (!applied &&
           !change.bootstrap &&
-          {'rule', 'setting'}.contains(change.kind)) {
+          {'rule', 'setting'}.contains(change.kind) &&
+          !_sameEdit(change.value, record['value'])) {
         await store.customStatement(
           'INSERT OR REPLACE INTO sync_conflicts(mutation_id,kind,id,value,remote_revision) VALUES(?,?,?,?,?)',
           [

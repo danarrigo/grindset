@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/device_auth_storage.dart';
 import 'package:grindset/data/device_data.dart';
@@ -31,6 +32,31 @@ class _AuthStorage extends LocalStorage {
 
   @override
   Future<void> removePersistedSession() async => session = null;
+}
+
+class _AndroidTracker extends NativeTracker {
+  final calls = <String>[];
+  @override
+  bool get isAndroid => true;
+  @override
+  Future<AndroidTrackingStatus> initializeAndroidTracking(bool enabled) async =>
+      const AndroidTrackingStatus(
+        enabled: false,
+        running: false,
+        blockingEnabled: false,
+      );
+  @override
+  Future<AndroidTrackingStatus> setAndroidTracking(bool enabled) async {
+    calls.add('tracking $enabled');
+    return const AndroidTrackingStatus(
+      enabled: false,
+      running: false,
+      blockingEnabled: false,
+    );
+  }
+
+  @override
+  Future<void> forgetAndroidBlocks() async => calls.add('forget blocks');
 }
 
 void main() {
@@ -84,6 +110,55 @@ void main() {
     expect(next.session, isNull);
     expect(next.history, isEmpty);
     expect(next.rules, isEmpty);
+  });
+
+  // The app goes on after this instead of asking to be closed.
+  test('a reset refused by a block that just began changes nothing', () async {
+    final store = LocalStore.memory();
+    addTearDown(store.close);
+    final controller = AppController(store: store, tracker: NativeTracker());
+    addTearDown(controller.dispose);
+    await controller.initialize(poll: false);
+    await controller.saveRule(
+      ActivityRule(id: 'v', name: 'Video', sources: ['web:youtube.com']),
+    );
+    await controller.startSession(
+      const Duration(minutes: 25),
+      SessionPhase.focus,
+    );
+    final disk = _AuthStorage()..session = 'session';
+    Future<void> reset() => DeviceData(
+      controller: controller,
+      authStorage: DeviceAuthStorage(disk),
+    ).reset();
+    await controller.setUnlockPause(30);
+    await expectLater(reset(), throwsA(isA<UnlockPauseNeeded>()));
+    await controller.setStrictMode(true);
+    await expectLater(reset(), throwsA(isA<StrictModeLocked>()));
+    expect(await disk.hasAccessToken(), isTrue);
+    expect(await store.rules(), hasLength(1));
+    expect(controller.focusing, isTrue);
+    // Nor is the app left as if it were being reset.
+    await controller.saveRule(
+      ActivityRule(id: 'g', name: 'Games', sources: ['web:game.test']),
+    );
+    await controller.setFocusHours([
+      ScheduleWindow(weekdays: [1], startMinute: 0, endMinute: 60),
+    ]);
+    expect(controller.focusHours, hasLength(1));
+  });
+
+  // Source: "Reset this device" says it erases everything, but Android kept
+  // which apps it had blocked in the last days, and when.
+  test('device reset on Android forgets what was blocked, once stopped', () async {
+    final store = LocalStore.memory();
+    addTearDown(store.close);
+    final tracker = _AndroidTracker();
+    final controller = AppController(store: store, tracker: tracker);
+    addTearDown(controller.dispose);
+    await controller.initialize(poll: false);
+    await DeviceData(controller: controller).reset();
+    expect(tracker.calls, ['tracking false', 'forget blocks']);
   });
 
   test(
