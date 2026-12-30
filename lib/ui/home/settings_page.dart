@@ -77,7 +77,7 @@ extension _SettingsPage on _HomeState {
                 if (browser)
                   _settingRow(
                     'Browser extension',
-                    'Pair Chrome, Edge or Firefox to track and block websites. Only the site name is shared, never full addresses or page titles.',
+                    'Websites are tracked and blocked without it. With it, a blocked site in Chrome, Edge or Firefox shows a block page instead of its tab closing. Only the site name is shared, never full addresses or page titles.',
                     notice: _oldExtensionWarning(),
                     action: _oldExtensionWarning() == null
                         ? null

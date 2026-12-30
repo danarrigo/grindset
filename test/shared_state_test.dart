@@ -414,6 +414,46 @@ void main() {
     expect((await store.rules()).single.name, 'Offline edit');
   });
 
+  test('the same edit made on two devices is no conflict', () async {
+    final rule = ActivityRule(
+      id: 'rule',
+      name: 'Video',
+      sources: ['web:youtube.com'],
+      dailyMinutes: 30,
+      countedFrom: {'web:youtube.com': DateTime.utc(2026, 11, 10, 8)},
+    );
+    await store.saveRules([rule]);
+    await shared.queue('rule', rule.id, SharedState.sharedRule(rule));
+    final change = (await shared.pending()).single;
+    await shared.accept(
+      change,
+      applied: false,
+      record: record('rule', rule.id, 7, {
+        ...SharedState.sharedRule(rule),
+        'counted_from': {'web:youtube.com': '2026-11-10T07:00:00.000Z'},
+      }),
+    );
+    expect(await shared.conflicts(), isEmpty);
+    expect(await shared.pending(), isEmpty);
+
+    await shared.queue('setting', 'strict_mode', {'enabled': true});
+    await shared.accept(
+      (await shared.pending()).single,
+      applied: false,
+      record: record('setting', 'strict_mode', 8, {'enabled': true}),
+    );
+    expect(await shared.conflicts(), isEmpty);
+
+    // Deleted here, changed there: still for review.
+    await shared.queue('rule', rule.id, null);
+    await shared.accept(
+      (await shared.pending()).single,
+      applied: false,
+      record: record('rule', rule.id, 9, SharedState.sharedRule(rule)),
+    );
+    expect(await shared.conflicts(), hasLength(1));
+  });
+
   test('new devices adopt the account timezone without a spurious bootstrap conflict', () async {
     await shared.seed();
     final timezone = (await shared.pending()).singleWhere(

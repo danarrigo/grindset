@@ -116,6 +116,7 @@ extension _RulesPage on _HomeState {
                   child: TextButton.icon(
                     key: ValueKey('desktop-coverage-${c.rules[i].id}'),
                     onPressed: () => _editRule(
+                      opened: c.rules[i],
                       rule: ActivityRule.fromJson({
                         ...c.rules[i].toJson(),
                         'sources': {

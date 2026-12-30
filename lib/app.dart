@@ -21,6 +21,7 @@ import 'ui/day_calendar.dart';
 import 'ui/duration_dialog.dart';
 import 'ui/desktop_shell.dart';
 import 'ui/breathing_screen.dart';
+import 'ui/error_text.dart';
 import 'ui/focus_screen.dart';
 import 'ui/onboarding.dart';
 import 'ui/schedule_summary.dart';
@@ -165,7 +166,9 @@ class _HomeState extends State<_Home> {
   var _minutes = 25;
   var _phase = SessionPhase.focus;
   bool _busy = false;
-  bool _configuringNext = false;
+
+  /// The last session when the next one's length or kind was chosen here.
+  String? _configuredAfter;
 
   /// The finished session whose follow-up was already offered.
   String? _offeredAfter;
@@ -228,7 +231,7 @@ class _HomeState extends State<_Home> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -256,9 +259,19 @@ class _HomeState extends State<_Home> {
     return true;
   }
 
+  /// The open dialog of [_askForPass], and what it still asks for: null once
+  /// the AI has said yes.
+  DialogRoute<String>? _passDialog;
+  String? _passAskedFor;
+
   /// Asks an AI for a few minutes in the blocked [source].
   /// With [from], the dialog opens on the navigator above the block screen.
   Future<void> _askForPass(String source, {BuildContext? from}) async {
+    // On Android the block screen can ask again while a dialog waits here.
+    if (_passDialog case final open? when open.isActive) {
+      if (_passAskedFor == source) return;
+      open.navigator?.removeRoute(open);
+    }
     final name = displayName(c, source);
     var dialogOpen = true;
     final route = DialogRoute<String>(
@@ -271,12 +284,16 @@ class _HomeState extends State<_Home> {
           // The AI is the check here; no wait on top of it.
           seconds: 0,
           because: c.blockedBecause(source),
-          judge: (reason) => c.requestPass(
-            source,
-            name: name,
-            reason: reason,
-            dialogOpen: () => dialogOpen,
-          ),
+          judge: (reason) async {
+            final verdict = await c.requestPass(
+              source,
+              name: name,
+              reason: reason,
+              dialogOpen: () => dialogOpen,
+            );
+            if (verdict.allow) _passAskedFor = null;
+            return verdict;
+          },
           opened: (minutes) {
             final until = c.passUntil(source);
             return (
@@ -301,6 +318,8 @@ class _HomeState extends State<_Home> {
       }
     }
 
+    _passDialog = route;
+    _passAskedFor = source;
     if (c.tracker.isWindows) c.addListener(closeWhenUnblocked);
     final String? reason;
     try {
@@ -559,7 +578,12 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  Future<void> _editRule({ActivityRule? rule, RulePreset? preset}) async {
+  /// With [opened], [rule] is that saved rule with a change to look at first.
+  Future<void> _editRule({
+    ActivityRule? rule,
+    RulePreset? preset,
+    ActivityRule? opened,
+  }) async {
     final baseRevision = rule == null ? 0 : c.ruleRevision(rule.id);
     final seen = {
       ...c.usage.map((i) => i.source),
@@ -581,7 +605,7 @@ class _HomeState extends State<_Home> {
           loadWindowsApps: c.tracker.isWindows ? WindowsApps.list : null,
           browseWindowsApp: c.tracker.isWindows ? WindowsApps.browse : null,
           labelFor: (source) => c.appDetails[source]?.label,
-          recentUse: recentUse,
+          recentUse: recentUse.all,
           loadInstalledApps: c.tracker.isAndroid
               ? () async => {
                   for (final MapEntry(:key, :value)
@@ -601,13 +625,18 @@ class _HomeState extends State<_Home> {
               ),
             );
           },
-          sources: seen,
+          sources: recentUse.here,
+          known: seen,
         ),
       ),
     );
     if (result != null && mounted) {
       await _run(() async {
-        await c.saveRule(result, baseRevision: baseRevision, opened: rule);
+        await c.saveRule(
+          result,
+          baseRevision: baseRevision,
+          opened: opened ?? rule,
+        );
         if (_pageScroll.hasClients) _pageScroll.jumpTo(0);
       });
     }
@@ -650,7 +679,7 @@ class _HomeState extends State<_Home> {
         if (mounted) {
           setState(() {
             _minutes = result;
-            _configuringNext = true;
+            _configuredAfter = c.session?.id;
           });
         }
       });
@@ -726,12 +755,7 @@ class _HomeState extends State<_Home> {
           onBrowser: c.tracker.isWindows && c.browserBridge?.isListening == true
               ? _pairBrowser
               : null,
-          onSignIn: widget.cloud == null
-              ? null
-              : () => _run(() async {
-                  await c.finishOnboarding();
-                  if (mounted) setState(() => _page = 4);
-                }),
+          onSignIn: widget.cloud == null ? null : _signInFromOnboarding,
           onHaveAccount: widget.cloud == null ? null : _signInFromOnboarding,
           signedIn: widget.cloud?.client.auth.currentUser != null,
           onDone: () => _run(c.finishOnboarding),
@@ -869,24 +893,35 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  /// How far text grows in the bars at the top and bottom, as in Material's
+  /// own navigation bar. Larger, it runs over what is beside it.
+  static const _maxBarText = 1.3;
+
   Widget _tabBar(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return CupertinoTabBar(
-      currentIndex: _page,
-      onTap: (index) => setState(() => _page = index),
-      height: math.max(58.0, 46 + MediaQuery.textScalerOf(context).scale(12)),
-      activeColor: colors.onSurface,
-      inactiveColor: colors.onSurfaceVariant,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      border: Border(top: BorderSide(color: colors.outlineVariant, width: .5)),
-      iconSize: 22,
-      items: [
-        for (var i = 0; i < _pages.length; i++)
-          BottomNavigationBarItem(
-            icon: Icon(_icons[i], key: ValueKey('nav-$i')),
-            label: _pages[i],
-          ),
-      ],
+    final text = MediaQuery.textScalerOf(context)
+        .clamp(maxScaleFactor: _maxBarText);
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: _maxBarText,
+      child: CupertinoTabBar(
+        currentIndex: _page,
+        onTap: (index) => setState(() => _page = index),
+        height: math.max(58.0, 46 + text.scale(12)),
+        activeColor: colors.onSurface,
+        inactiveColor: colors.onSurfaceVariant,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        border: Border(
+          top: BorderSide(color: colors.outlineVariant, width: .5),
+        ),
+        iconSize: 22,
+        items: [
+          for (var i = 0; i < _pages.length; i++)
+            BottomNavigationBarItem(
+              icon: Icon(_icons[i], key: ValueKey('nav-$i')),
+              label: _pages[i],
+            ),
+        ],
+      ),
     );
   }
 
@@ -966,23 +1001,25 @@ class _HomeState extends State<_Home> {
           constraints: const BoxConstraints(maxWidth: 1100),
           child: SizedBox(
             height: 48,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'Grindset',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -.6,
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: _maxBarText,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Grindset',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -.6,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: ConstrainedBox(
+                  ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 180),
                     child: Tooltip(
                       message: status,
@@ -1011,8 +1048,8 @@ class _HomeState extends State<_Home> {
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -1034,17 +1071,17 @@ class _HomeState extends State<_Home> {
         active != null &&
         !now.isBefore(active.end) &&
         active.end.isAfter(dayStart);
-    final completed = endedToday && !_configuringNext && !paused;
+    final completed = endedToday && _configuredAfter != active.id && !paused;
     // After a finished focus, offer a break; after a break, offer focus. One
     // tap, never started automatically. A session ended early was stopped,
-    // not finished (it is shorter than the length it started with), so the
-    // same phase is offered again. Offered once, so the menu can change it,
-    // and only that day: the next one starts with focus.
+    // not finished, so the same phase is offered again. Offered once, so the
+    // menu can change it, and only that day: the next one starts with focus.
     final finished =
         completed &&
-        before(active.rootId, active.id) +
-                active.end.difference(active.start) >=
-            Duration(minutes: c.preferredMinutes(active.phase));
+        ranFullLength(
+          before(active.rootId, active.id) +
+              active.end.difference(active.start),
+        );
     if (_lockInMinutes != null) {
       // Lock in was pressed: what it offered then is what starts.
     } else if (completed && _offeredAfter != active.id) {
@@ -1079,7 +1116,7 @@ class _HomeState extends State<_Home> {
     final nearLimits = c.nearLimits;
     void open(int page) => setState(() => _page = page);
     final notices = [
-      if (c.onBreak)
+      if (c.onBreak && !c.strictMode)
         FocusNotice(
           'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. ${c.earnedTimeEnabled ? 'Rule apps open only while earned time lasts. ' : ''}Tap to block again.',
           onTap: () => _run(c.endBreak),
@@ -1312,12 +1349,12 @@ class _HomeState extends State<_Home> {
     if (_busy) return;
     setState(() {
       _minutes = minutes;
-      _configuringNext = true;
+      _configuredAfter = c.session?.id;
     });
     c.setPreferredMinutes(_phase, minutes).catchError((Object error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+            .showSnackBar(SnackBar(content: Text(errorText(error))));
       }
     });
   }
@@ -1390,7 +1427,6 @@ class _HomeState extends State<_Home> {
         lockIn == null ? _phase : SessionPhase.focus,
         due: due,
       );
-      if (mounted) setState(() => _configuringNext = false);
     } finally {
       _lockInMinutes = null;
     }
@@ -1520,7 +1556,7 @@ class _HomeState extends State<_Home> {
             ? SessionPhase.rest
             : SessionPhase.focus;
         _minutes = c.preferredMinutes(_phase);
-        _configuringNext = true;
+        _configuredAfter = c.session?.id;
       });
     } else {
       setState(() => _page = choice);

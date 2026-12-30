@@ -118,15 +118,17 @@ class SiteLogos {
       '${directory.path}${Platform.pathSeparator}${_cacheFileName(normalized)}',
     );
     Uint8List? logo;
+    Uint8List? old;
     try {
       final stat = file.statSync();
-      final fresh =
-          stat.type == FileSystemEntityType.file &&
-          DateTime.now().difference(stat.modified) <
-              (stat.size == 0 ? _retry : _keep);
-      if (fresh) {
-        logo = stat.size == 0 ? null : await file.readAsBytes();
-        return _memory[host] = logo;
+      if (stat.type == FileSystemEntityType.file) {
+        final saved = stat.size == 0 ? null : await file.readAsBytes();
+        if (DateTime.now().difference(stat.modified) <
+            (saved == null ? _retry : _keep)) {
+          return _memory[host] = saved;
+        }
+        // Shown until the site gives a newer one, so offline too.
+        if (saved != null) _memory[host] = old = saved;
       }
     } on FileSystemException {
       // Not cached yet.
@@ -151,7 +153,7 @@ class SiteLogos {
     }
     // Offline or the site did not answer: try again next time Grindset
     // starts, not in a few days.
-    if (logo == null && !reached) return _memory[host] = null;
+    if (logo == null && !reached) return _memory[host] = old;
     try {
       await directory.create(recursive: true);
       // An empty file remembers "no logo" so the site is not asked again

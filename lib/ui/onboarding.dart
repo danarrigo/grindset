@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_controller.dart';
 import '../core/rule_presets.dart';
 import '../core/service_catalog.dart';
+import 'error_text.dart';
 import 'focus_screen.dart';
 import 'source_label.dart';
 import 'tracking_health_panel.dart';
@@ -33,7 +34,7 @@ class Onboarding extends StatefulWidget {
   /// Pairs the browser extension (Windows).
   final VoidCallback? onBrowser;
 
-  /// Finishes onboarding and opens sign-in.
+  /// Opens sign-in over this screen.
   final VoidCallback? onSignIn;
 
   /// Signs in to an existing account; true once signed in. Its rules come
@@ -110,17 +111,21 @@ class _OnboardingState extends State<Onboarding> {
     if (_screen == 1 && _picked.isNotEmpty) {
       setState(() => _saving = true);
       try {
+        final covered = [
+          for (final preset in _presets)
+            if (_groupOf(preset) != null) preset.name,
+        ];
+        _picked.removeAll(covered);
         for (final preset in [..._groups, ..._presets]) {
-          if (_picked.contains(preset.name) &&
-              (preset.isCategory || _groupOf(preset) == null)) {
-            await c.addStarterRule(preset.name, preset.sources, _minutes);
-          }
+          if (!_picked.contains(preset.name)) continue;
+          await c.addStarterRule(preset.name, preset.sources, _minutes);
+          // Saved, so not again if a later one fails.
+          _picked.remove(preset.name);
         }
-        _picked.clear();
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(error.toString())));
+              .showSnackBar(SnackBar(content: Text(errorText(error))));
         }
         return;
       } finally {
@@ -494,6 +499,7 @@ class _OnboardingState extends State<Onboarding> {
 
   Widget _distractions(BuildContext context, int columns) {
     final colors = Theme.of(context).colorScheme;
+    final green = FocusPalette.of(context);
     void toggle(String name) => setState(
       () => _picked.contains(name) ? _picked.remove(name) : _picked.add(name),
     );
@@ -539,7 +545,7 @@ class _OnboardingState extends State<Onboarding> {
                 labelStyle: const TextStyle(fontSize: 13),
                 label: Text(group.name),
                 selected: _picked.contains(group.name),
-                selectedColor: colors.primary.withValues(alpha: .14),
+                selectedColor: green.start,
                 checkmarkColor: colors.primary,
                 side: BorderSide(
                   color: _picked.contains(group.name)
@@ -566,8 +572,8 @@ class _OnboardingState extends State<Onboarding> {
             showSelectedIcon: false,
             style: SegmentedButton.styleFrom(
               visualDensity: VisualDensity.compact,
-              selectedBackgroundColor: colors.primary.withValues(alpha: .14),
-              selectedForegroundColor: colors.primary,
+              selectedBackgroundColor: green.start,
+              selectedForegroundColor: green.startInk,
             ),
             segments: [
               for (final (label, minutes) in _limits)
@@ -624,6 +630,8 @@ class _OnboardingState extends State<Onboarding> {
 
   Widget _extras(BuildContext context) {
     final hours = c.focusHours.isNotEmpty;
+    final paired = setupSteps(c)
+        .any((s) => s.title == 'Browser extension' && s.done);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -639,10 +647,12 @@ class _OnboardingState extends State<Onboarding> {
           ),
         if (widget.onBrowser != null)
           _Row(
-            done: false,
+            done: paired,
             title: 'Browser extension',
-            body: 'Websites are blocked without it. With it, a blocked site shows a block page instead of its tab closing.',
-            action: 'Pair',
+            body: paired
+                ? 'Connected.'
+                : 'Websites are blocked without it. With it, a blocked site shows a block page instead of its tab closing.',
+            action: paired ? null : 'Pair',
             onAction: widget.onBrowser,
           ),
         if (widget.onSignIn != null)
@@ -893,6 +903,7 @@ class _Row extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final green = FocusPalette.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
@@ -927,8 +938,8 @@ class _Row extends StatelessWidget {
             const SizedBox(width: 8),
             FilledButton.tonal(
               style: FilledButton.styleFrom(
-                backgroundColor: colors.primary.withValues(alpha: .14),
-                foregroundColor: colors.primary,
+                backgroundColor: green.start,
+                foregroundColor: green.startInk,
               ),
               onPressed: onAction,
               child: Text(action!),

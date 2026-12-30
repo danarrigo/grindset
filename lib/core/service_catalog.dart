@@ -1,4 +1,5 @@
 import 'activity.dart';
+import 'punycode.dart';
 import 'rule_presets.dart';
 
 /// A service people know by name, with the apps and websites it uses.
@@ -1124,5 +1125,5 @@ String sourceName(String source) {
     final last = raw.split('.').last;
     return last.isEmpty ? raw : last[0].toUpperCase() + last.substring(1);
   }
-  return raw;
+  return readableHost(raw);
 }

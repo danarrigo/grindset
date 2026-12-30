@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'error_text.dart';
+
 /// The unlock pause: a reason and a short wait before loosening anything
 /// while blocking is in force. Pops the reason, or null when cancelled.
 ///
@@ -120,7 +122,7 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
         _start();
       });
     } catch (error) {
-      if (mounted) setState(() => _verdict = error.toString());
+      if (mounted) setState(() => _verdict = errorText(error));
     } finally {
       if (mounted) setState(() => _checking = false);
     }
@@ -184,8 +186,8 @@ class _UnlockPauseDialogState extends State<UnlockPauseDialog>
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Blocking is on ${widget.because}. Before you ${widget.what}, '
-              'say why and take a moment. Leaving Grindset starts the wait again.'
+              'Blocking is on ${widget.because}. Before you ${widget.what}, say why'
+              '${widget.seconds > 0 ? ' and take a moment. Leaving Grindset starts the wait again.' : '.'}'
               '${widget.judge == null ? '' : ' An AI reads your reason and decides.'}',
               style: theme.textTheme.bodyMedium,
             ),

@@ -1,10 +1,27 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:grindset/core/activity.dart';
 import 'package:grindset/platform/native_tracker.dart';
 import 'package:grindset/platform/windows_apps.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'the programs that are never blocked are the ones Windows code skips',
+    () {
+      final native = File('windows/runner/windows_apps.cpp').readAsStringSync();
+      final start = native.indexOf('bool IsProtectedWindowsApp');
+      final list = native.substring(start, native.indexOf('};', start));
+      expect({
+        for (final name in RegExp(r'L"([^"]+)"').allMatches(list))
+          'windows:${name[1]}',
+      }, protectedWindowsApps);
+      expect(blockableSource('windows:TaskMgr.exe'), isFalse);
+      expect(blockableSource('windows:game.exe'), isTrue);
+    },
+  );
   test('Windows app metadata accepts spaces but rejects executable paths and malformed rows', () {
     final app = WindowsApp.fromMap({
       'source': 'windows:test app.exe',

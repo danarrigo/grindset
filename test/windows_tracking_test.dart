@@ -116,6 +116,7 @@ void main() {
     await controller.refresh();
     expect(alerts.problems, hasLength(1));
     expect(alerts.problems.single, contains('no foreground window'));
+    expect(alerts.problems.single, isNot(contains('Bad state')));
     tracker.fail = null;
     await controller.refresh();
     expect(controller.trackingError, isNull);

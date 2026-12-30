@@ -3,10 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/activity.dart';
+import '../core/punycode.dart';
 import '../core/rule_presets.dart';
 import '../core/service_catalog.dart';
 import '../platform/windows_apps.dart';
 import 'appearance.dart';
+import 'error_text.dart';
 import 'schedule_editor.dart';
 import 'schedule_summary.dart';
 import 'source_label.dart';
@@ -15,6 +17,7 @@ class RuleEditor extends StatefulWidget {
   const RuleEditor({
     super.key,
     required this.sources,
+    this.known = const {},
     this.rule,
     this.preset,
     this.timezone = 'account timezone',
@@ -26,7 +29,12 @@ class RuleEditor extends StatefulWidget {
     this.recentUse = const [],
     this.earnedTime = true,
   }) : assert(rule == null || preset == null);
+
+  /// Apps and websites this device has used.
   final Set<String> sources;
+
+  /// Those of other devices and rules: only found by searching.
+  final Set<String> known;
 
   /// Whether blocking rules' apps also need minutes earned by focusing.
   final bool earnedTime;
@@ -143,11 +151,20 @@ class _RuleEditorState extends State<RuleEditor> {
         : null;
   }
 
-  /// What was typed, split at lines and at commas outside quotes.
-  static Iterable<String> _entries(String text) => text
-      .split(RegExp(r'\n|,(?=(?:[^"]*"[^"]*")*[^"]*$)'))
-      .map((s) => s.trim())
-      .where((s) => s.isNotEmpty);
+  /// Lines, and commas outside quotes. A comma in a link belongs to it, as in
+  /// google.com/maps/@-6.2,106.8, unless a space or a new address follows.
+  static final _separator = RegExp(
+    r'\n|,(?=(?:[^"]*"[^"]*")*[^"]*$)'
+    r'(?:(?=\s|$|(?:https?|web|android|windows|[a-z]):)'
+    r'|(?<!\w[/?#][^\s,]\S*,))',
+    caseSensitive: false,
+  );
+
+  /// An ending such as .com, or an IP address.
+  static final _address = RegExp(r'\.[a-z][a-z0-9-]*$|^(?:\d+\.){3}\d+$');
+
+  static Iterable<String> _entries(String text) =>
+      text.split(_separator).map((s) => s.trim()).where((s) => s.isNotEmpty);
 
   /// Normalizes typed websites ("YouTube.com", "https://x.com"), Windows apps
   /// ("game.exe") and app IDs.
@@ -177,36 +194,41 @@ class _RuleEditorState extends State<RuleEditor> {
           }
           return source;
         }
-        var candidate = source.startsWith('web:')
+        final address = source.startsWith('web:')
             ? source.substring(4)
             : source;
-        if (candidate.contains('://')) {
-          final parsed = Uri.tryParse(candidate);
-          if (parsed == null ||
-              (parsed.scheme != 'http' && parsed.scheme != 'https') ||
-              parsed.host.isEmpty) {
-            throw ArgumentError('Type a website such as example.com.');
-          }
-          candidate = parsed.host;
-        } else {
-          candidate = candidate.split(RegExp(r'[/?#]')).first;
-          final colon = candidate.indexOf(':');
-          if (colon >= 0) candidate = candidate.substring(0, colon);
+        final link = address.indexOf('://');
+        final scheme = link < 0 ? null : address.substring(0, link);
+        if (scheme != null &&
+            !const {'http', 'https'}.contains(scheme.toLowerCase())) {
+          throw ArgumentError('Type a website such as example.com.');
         }
+        var candidate = (scheme == null ? address : address.substring(link + 3))
+            .split(RegExp(r'[/?#]'))
+            .first;
+        if (scheme != null) {
+          candidate = candidate.substring(candidate.lastIndexOf('@') + 1);
+        }
+        final port = candidate.indexOf(':');
+        if (port >= 0) candidate = candidate.substring(0, port);
         final host = websiteHost(candidate);
-        if (host == null) {
+        if (host == null || !_address.hasMatch(host)) {
           throw ArgumentError('Type a website such as example.com.');
         }
         return 'web:$host';
       })
       .toSet();
 
-  /// A website or app ID typed into search, when it reads as one. Plain words
-  /// ("goo") are searches, not websites.
+  /// Websites or app IDs typed into search, when it reads as those. Plain
+  /// words ("goo") are searches, not websites.
   Set<String>? _typed(String query) {
-    if ((query.contains(' ') &&
-            !_entries(query).any((s) => _windowsApp(s) != null)) ||
-        !(query.contains('.') || query.contains(':'))) {
+    final entries = _entries(query);
+    if (entries.isEmpty ||
+        entries.any(
+          (s) =>
+              _windowsApp(s) == null &&
+              (s.contains(' ') || !s.contains(RegExp('[.:]'))),
+        )) {
       return null;
     }
     try {
@@ -277,11 +299,7 @@ class _RuleEditorState extends State<RuleEditor> {
       );
       Navigator.pop(context, rule);
     } catch (error) {
-      setState(
-        () => _error = error is ArgumentError
-            ? error.message.toString()
-            : error.toString(),
-      );
+      setState(() => _error = errorText(error));
     }
   }
 
@@ -325,17 +343,17 @@ class _RuleEditorState extends State<RuleEditor> {
     );
   }
 
-  /// Apps this device has used or found. A known service brings all of its
-  /// apps and websites, so picking Instagram here covers Instagram everywhere.
-  List<_Choice> _deviceApps() {
-    final observed = {
-      ...widget.sources,
-      ..._windowsApps.keys,
-      ..._installed.keys,
-      ...?widget.rule?.sources,
-    }
+  /// Apps this device has used or found.
+  List<_Choice> _deviceApps() =>
+      _choices([...widget.sources, ..._windowsApps.keys, ..._installed.keys]);
+
+  /// [sources] by name. A known service brings all of its apps and websites,
+  /// so picking Instagram here covers Instagram everywhere.
+  List<_Choice> _choices(Iterable<String> sources) {
+    final observed = sources
         .map((s) => s.startsWith('windows:') ? s.toLowerCase() : s)
-        .where(syncableSource);
+        .where(blockableSource)
+        .toSet();
     return [
       for (final MapEntry(:key, :value) in _group(observed).entries)
         if (serviceNamed(key) case final service?)
@@ -359,7 +377,7 @@ class _RuleEditorState extends State<RuleEditor> {
     final totals = <String, (Duration, Set<String>)>{};
     for (final (:source, :duration) in widget.recentUse) {
       if (duration < const Duration(minutes: 1) ||
-          !syncableSource(source) ||
+          !blockableSource(source) ||
           serviceFor(source)?.category == 'Whole browser') {
         continue;
       }
@@ -384,9 +402,9 @@ class _RuleEditorState extends State<RuleEditor> {
   /// Picker rows: suggestions by section with an empty search, otherwise
   /// the best matches from everything.
   List<(String?, _Choice)> _results() {
-    final device = _deviceApps();
     final query = _sourceQuery;
     if (query.isEmpty) {
+      final device = _deviceApps();
       final mostUsed = _mostUsed();
       final shown = {
         for (final c in [...mostUsed, ...device]) c.name,
@@ -402,9 +420,17 @@ class _RuleEditorState extends State<RuleEditor> {
           ('Whole companies', _familyChoice(family)),
       ];
     }
+    final device = _choices([
+      ...widget.sources,
+      ...widget.known,
+      ..._windowsApps.keys,
+      ..._installed.keys,
+      ...?widget.rule?.sources,
+    ]);
     // Parse what was typed, not the lowercased query: Android IDs are
     // case-sensitive.
-    final typed = _typed(_search.text.trim());
+    var typed = _typed(_search.text.trim());
+    if (typed != null && !typed.every(blockableSource)) typed = null;
     final matches = [
       for (final match in searchCatalog(query))
         if (match is CatalogFamily)
@@ -421,7 +447,7 @@ class _RuleEditorState extends State<RuleEditor> {
         (
           null,
           _Choice(
-            typed.map((s) => s.substring(s.indexOf(':') + 1)).join(', '),
+            typed.map(_identifier).join(', '),
             typed,
             typed
                 .map(
@@ -445,13 +471,17 @@ class _RuleEditorState extends State<RuleEditor> {
     ];
   }
 
+  /// [source] without its platform, as in "example.com".
+  String _identifier(String source) =>
+      readableHost(source.substring(source.indexOf(':') + 1));
+
   /// What a single source is, in words: "Android app", "Windows app" or the
   /// website itself.
   String _kind(String source) => source.startsWith('android:')
       ? 'Android app'
       : source.startsWith('windows:')
       ? 'Windows app'
-      : source.substring(source.indexOf(':') + 1);
+      : _identifier(source);
 
   /// Sources grouped by the name people know them by, so "YouTube" is one row
   /// covering its app and websites.
@@ -519,7 +549,9 @@ class _RuleEditorState extends State<RuleEditor> {
         }
       });
     } catch (error) {
-      if (mounted) setState(() => _appsError = 'Could not find apps: $error');
+      if (mounted) {
+        setState(() => _appsError = 'Could not find apps: ${errorText(error)}');
+      }
     } finally {
       if (mounted) setState(() => _loadingApps = false);
     }
@@ -841,6 +873,11 @@ class _RuleEditorState extends State<RuleEditor> {
     final any = choice.sources.any(_isSelected);
     final family = choice.family;
     final open = family != null && _openFamilies.contains(family.name);
+    final title = choice.typed && !all
+        ? 'Add ${choice.name}'
+        : family != null
+        ? 'All of ${family.name}'
+        : choice.name;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -848,18 +885,19 @@ class _RuleEditorState extends State<RuleEditor> {
           dense: true,
           contentPadding: EdgeInsets.only(left: nested ? 24 : 0),
           leading: choice.typed
-              ? const LetterTile('', size: 28, icon: Icons.add_rounded)
+              ? LetterTile(
+                  '',
+                  size: 28,
+                  icon: all ? Icons.check_rounded : Icons.add_rounded,
+                )
               : family != null
               ? _icon(['web:${family.host}'], family.name, 28)
               : _icon(choice.sources, choice.name, 28),
-          title: Text(
-            choice.typed
-                ? 'Add ${choice.name}'
-                : family != null
-                ? 'All of ${family.name}'
-                : choice.name,
+          title: Text(title),
+          subtitle: Text(
+            choice.typed && all ? 'Already in this rule' : choice.subtitle,
+            style: const TextStyle(fontSize: 12),
           ),
-          subtitle: Text(choice.subtitle, style: const TextStyle(fontSize: 12)),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -880,13 +918,14 @@ class _RuleEditorState extends State<RuleEditor> {
                   ),
                 ),
               Checkbox(
+                semanticLabel: title,
                 tristate: true,
                 value: all ? true : (any ? null : false),
                 onChanged: (_) => _choose(choice, !all),
               ),
             ],
           ),
-          onTap: () => _choose(choice, !all),
+          onTap: () => _choose(choice, choice.typed || !all),
         ),
         if (open)
           for (final service in family.services)
@@ -984,7 +1023,9 @@ class _RuleEditorState extends State<RuleEditor> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'Nothing found. For a website, type its address, like example.com.',
+                      _typed(_search.text.trim()) == null
+                          ? 'Nothing found. For a website, type its address, like example.com.'
+                          : 'Windows and Grindset itself are never blocked.',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),

@@ -32,12 +32,12 @@ class RuleStarters extends StatelessWidget {
     final presets = individualRulePresets
         .where(
           (preset) => !rules.any(
+            // One address of a service counts, but not another service on
+            // its site: YouTube Music leaves YouTube to limit.
             (rule) => rule.sources.any(
-              (source) => preset.sources.any(
-                (candidate) =>
-                    matchesSource(candidate, source) ||
-                    matchesSource(source, candidate),
-              ),
+              (source) =>
+                  serviceFor(source)?.name == preset.name ||
+                  preset.sources.any((s) => matchesSource(source, s)),
             ),
           ),
         )

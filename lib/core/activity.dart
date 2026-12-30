@@ -2,11 +2,13 @@ import 'dart:convert';
 
 import 'package:timezone/timezone.dart' as tz;
 
+import 'punycode.dart';
+
 final _hostLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
 
 /// Host identifiers only. URL paths, queries and fragments are never accepted.
 String? websiteHost(String value) {
-  var host = value.toLowerCase();
+  var host = asciiHost(value.toLowerCase());
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
   if (host.startsWith('www.')) host = host.substring(4);
   if (host.isEmpty || host.length > 253) return null;
@@ -32,6 +34,31 @@ bool syncableSource(String source) {
   }
   return trimmed.split('.').every(_hostLabel.hasMatch);
 }
+
+/// Windows itself and Grindset, which are never blocked. IsProtectedWindowsApp
+/// in windows/runner/windows_apps.cpp must list the same.
+const protectedWindowsApps = {
+  'windows:grindset.exe',
+  'windows:explorer.exe',
+  'windows:taskmgr.exe',
+  'windows:dwm.exe',
+  'windows:csrss.exe',
+  'windows:winlogon.exe',
+  'windows:logonui.exe',
+  'windows:lockapp.exe',
+  'windows:credentialuibroker.exe',
+  'windows:consent.exe',
+  'windows:systemsettings.exe',
+  'windows:applicationframehost.exe',
+  'windows:startmenuexperiencehost.exe',
+  'windows:shellexperiencehost.exe',
+  'windows:searchhost.exe',
+};
+
+/// Whether a rule can block [source].
+bool blockableSource(String source) =>
+    syncableSource(source) &&
+    !protectedWindowsApps.contains(source.toLowerCase());
 
 const _companions = {
   'windows:steam.exe': 'windows:steamwebhelper.exe',

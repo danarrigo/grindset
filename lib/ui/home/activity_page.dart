@@ -126,39 +126,43 @@ extension _ActivityPage on _HomeState {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ...header,
-        Row(
-          children: [
-            for (final (i, (label, value)) in [
-              ('Screen time', combinedUsage(shown, from: from, until: c.now)),
-              ('Focused', c.focusedToday),
-            ].indexed) ...[
-              if (i > 0) const SizedBox(width: 12),
-              Expanded(
-                child: _Section(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.onSurfaceVariant,
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final (i, (label, value)) in [
+                ('Screen time', combinedUsage(shown, from: from, until: c.now)),
+                ('Focused', c.focusedToday),
+              ].indexed) ...[
+                if (i > 0) const SizedBox(width: 12),
+                Expanded(
+                  child: _Section(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        durationLabel(value),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.headlineSmall,
-                      ),
-                    ],
+                        const SizedBox(height: 6),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            durationLabel(value),
+                            style: Theme.of(context).textTheme.headlineSmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
         const SizedBox(height: 12),
         // Unlock reasons are kept on the device they were given on.
@@ -176,7 +180,9 @@ extension _ActivityPage on _HomeState {
         if (totals.isEmpty)
           _empty(
             'No activity yet',
-            'Enable tracking to see time spent in foreground apps.',
+            c.trackingEnabled || (device != null && device != c.deviceId)
+                ? 'Apps and websites show up here once they are used.'
+                : 'Enable tracking to see time spent in foreground apps.',
           ),
         Table(
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
@@ -226,7 +232,7 @@ extension _ActivityPage on _HomeState {
     final limitable = {
       ...?serviceFor(item.source)?.sources,
       ...item.sources,
-    }.where(syncableSource).toSet();
+    }.where(blockableSource).toSet();
     final limit = rule != null
         ? Tooltip(
             message: 'Edit ${rule.name}',

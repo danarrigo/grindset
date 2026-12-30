@@ -569,7 +569,7 @@ void main() {
       await customDuration(tester, '37');
       await tester.tap(find.text('Lock in'));
       await tester.pumpAndSettle();
-      now = now.add(const Duration(minutes: 1));
+      now = now.add(const Duration(minutes: 1, seconds: 20));
       await tester.tap(find.text('End session'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('End session').last);
@@ -679,7 +679,7 @@ void main() {
     await customDuration(tester, '37');
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();
-    now = now.add(const Duration(minutes: 1));
+    now = now.add(const Duration(minutes: 1, seconds: 20));
     await tester.tap(find.text('End session'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('End session').last);
@@ -2969,7 +2969,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();
-    now = now.add(const Duration(minutes: 5));
+    now = now.add(const Duration(minutes: 5, seconds: 20));
 
     await tester.tap(find.text('End session'));
     await tester.pump();

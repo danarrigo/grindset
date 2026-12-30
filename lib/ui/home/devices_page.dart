@@ -101,7 +101,13 @@ extension _DevicesPage on _HomeState {
       ),
     );
     if (confirmed != true || !mounted) return;
-    await _run(() => cloud.revokeDevice(device['id'] as String));
+    await _run(() async {
+      try {
+        await cloud.revokeDevice(device['id'] as String);
+      } catch (error) {
+        throw cloudProblem(error);
+      }
+    });
   }
 
   String _contactTime(String? value) {

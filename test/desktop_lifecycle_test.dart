@@ -1,6 +1,7 @@
 // ignore_for_file: deprecated_member_use
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -124,6 +125,24 @@ void main() {
       },
     );
   }
+
+  test('startup is on only for this installation\'s own entry, not turned off '
+      'in Windows', () {
+    final own = '${Platform.resolvedExecutable} --background';
+    bool? enabled(String? command, {bool off = false, bool manage = true}) =>
+        DesktopLifecycle(
+          quit: () async {},
+          manageStartup: manage,
+          startup: _Startup(),
+          command: (_) => command,
+          turnedOff: (_) => off,
+        ).startupEnabled();
+    expect(enabled(own), isTrue);
+    expect(enabled(own, off: true), isFalse);
+    expect(enabled(null), isFalse);
+    expect(enabled(r'C:\Old\grindset.exe --background'), isFalse);
+    expect(enabled(own, manage: false), isNull);
+  });
 
   test('an isolated preview never touches startup at launch', () async {
     final startup = _Startup();

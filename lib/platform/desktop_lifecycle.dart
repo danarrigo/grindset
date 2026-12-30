@@ -21,15 +21,19 @@ class DesktopLifecycle with WindowListener, TrayListener {
     this.manageStartup = true,
     LaunchAtStartup? startup,
     bool Function(String name)? turnedOff,
+    String? Function(String name)? command,
     TrayManager? tray,
   }) : _startup = startup ?? launchAtStartup,
        _turnedOff = turnedOff ?? startupTurnedOff,
+       _command = command ?? startupCommand,
        _tray = tray ?? trayManager;
   static const _startupName = 'Grindset';
+  static const _startupArgument = '--background';
   final Future<void> Function() quit;
   final bool manageStartup;
   final LaunchAtStartup _startup;
   final bool Function(String name) _turnedOff;
+  final String? Function(String name) _command;
   final TrayManager _tray;
   Future<void> _restrictionWork = Future.value();
   int _restrictionEpoch = 0;
@@ -46,7 +50,7 @@ class DesktopLifecycle with WindowListener, TrayListener {
       _startup.setup(
         appName: _startupName,
         appPath: Platform.resolvedExecutable,
-        args: ['--background'],
+        args: [_startupArgument],
       );
     }
     await _tray.setIcon('assets/tray.ico');
@@ -88,8 +92,11 @@ class DesktopLifecycle with WindowListener, TrayListener {
 
   /// Whether Grindset starts when the user signs in to Windows, including
   /// Task Manager's Startup apps switch. Null where startup is not managed.
-  Future<bool?> startupEnabled() async =>
-      manageStartup ? await _startup.isEnabled() : null;
+  bool? startupEnabled() => manageStartup
+      ? _command(_startupName) ==
+                '${Platform.resolvedExecutable} $_startupArgument' &&
+            !_turnedOff(_startupName)
+      : null;
 
   Future<void> enableStartup() async {
     if (manageStartup) await _startup.enable();

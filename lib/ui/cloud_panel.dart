@@ -397,7 +397,9 @@ class _CloudPanelState extends State<CloudPanel> {
           ),
         ] else if (user == null) ...[
           Text(
-            cloud.removed
+            cloud.accountDeleted
+                ? 'This account was deleted. What is stored on this device stays until you reset it.'
+                : cloud.removed
                 ? 'This device was removed from your account on another device. Sign in again to sync it.'
                 : 'Sign in on each device to share rules, the focus timer and usage between them.',
           ),

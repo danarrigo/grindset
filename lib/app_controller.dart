@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart' show ThemeMode;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:uuid/uuid.dart';
 
@@ -1855,12 +1856,19 @@ class AppController extends ChangeNotifier {
   /// Approaches already told about, until they no longer matter.
   final Map<String, DateTime> _blockWarned = {};
 
-  ({Object usage, int count, Object study, String? studying, Object rules})?
+  ({
+    Object usage,
+    int count,
+    Object study,
+    String? studying,
+    Object rules,
+    DateTime day,
+  })?
   _dailyUsedKey;
   final Map<String, Duration> _dailyUsed = {};
 
   /// [rule]'s time toward its daily limit, worked out again only when usage
-  /// is reloaded, not every second.
+  /// is reloaded or a new day starts, not every second.
   Duration _dailyUsedBy(ActivityRule rule) {
     final key = (
       usage: usage,
@@ -1868,6 +1876,7 @@ class AppController extends ChangeNotifier {
       study: studyPeriods,
       studying: studying?.id,
       rules: rules,
+      day: accountDay(now, location).$1,
     );
     if (key != _dailyUsedKey) {
       _dailyUsedKey = key;
@@ -1875,6 +1884,12 @@ class AppController extends ChangeNotifier {
     }
     return _dailyUsed[rule.id] ??= ruleUsage(rule);
   }
+
+  /// Whether a focus session shuts [rule]'s apps. With earned time on, that
+  /// goes for every rule that needs it, except one a focus profile left out.
+  bool shutsDuringFocus(ActivityRule rule) =>
+      rule.focusBlock ||
+      (earnedTimeEnabled && rule.gatesEarnedTime && rule.blocks);
 
   /// When [source], open now, gets blocked within [blockWarningLead] if it
   /// stays in use, and why. Null when it does not, or is blocked already.
@@ -1887,9 +1902,7 @@ class AppController extends ChangeNotifier {
     final gated = earnedTimeEnabled && covering.any((r) => r.gatesEarnedTime);
     final current = session;
     DateTime? focusUntil;
-    if (covering.any(
-      (r) => r.focusBlock || (gated && r.gatesEarnedTime && r.blocks),
-    )) {
+    if (covering.any(shutsDuringFocus)) {
       if (current != null && current.focusing(now)) {
         focusUntil = current.end;
       } else if (pausedFocus != null) {
@@ -2044,18 +2057,26 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  /// Time per app or site over the last 7 days on all devices, most first.
-  Future<List<({String source, Duration duration})>> recentUse() async {
+  /// Time per app or site over the last 7 days on all devices, most first,
+  /// and which of them this device used.
+  Future<({List<({String source, Duration duration})> all, Set<String> here})>
+  recentUse() async {
     final from = now.subtract(const Duration(days: 7));
     final rows = await store.usage(from: from);
     final bySource = <String, List<UsageInterval>>{};
     for (final row in rows) {
       (bySource[row.source] ??= []).add(row);
     }
-    return [
-      for (final MapEntry(:key, :value) in bySource.entries)
-        (source: key, duration: combinedUsage(value, from: from, until: now)),
-    ]..sort((a, b) => b.duration.compareTo(a.duration));
+    return (
+      all: [
+        for (final MapEntry(:key, :value) in bySource.entries)
+          (source: key, duration: combinedUsage(value, from: from, until: now)),
+      ]..sort((a, b) => b.duration.compareTo(a.duration)),
+      here: {
+        for (final row in rows)
+          if (row.deviceId == deviceId) row.source,
+      },
+    );
   }
 
   Duration deviceUsage(String id) => combinedUsage(
@@ -2987,7 +3008,7 @@ class AppController extends ChangeNotifier {
       trackingError = android?.error;
     } catch (error) {
       if (_disposed || _resetting) return;
-      trackingError = 'Tracking interrupted: $error';
+      trackingError = _interruption(error);
       _webInterval = null;
       _lastWebObservation = null;
       _openInterval = null;
@@ -3001,6 +3022,14 @@ class AppController extends ChangeNotifier {
       if (_foregroundCheckPending) requestForegroundCheck();
     }
   }
+
+  /// Why tracking stopped working, in words for people where there are any.
+  static String _interruption(Object error) => switch (error) {
+    TimeoutException() => 'Tracking is interrupted: the system did not answer in time. Grindset keeps trying.',
+    StateError(:final message) ||
+    PlatformException(:final String message) => message,
+    _ => 'Tracking interrupted: $error',
+  };
 
   Future<void> _recordBrowser(ForegroundApp? app, DateTime observed) async {
     final site = app == null ? null : _addressBarSite(app.source);
