@@ -26,6 +26,16 @@ const strictCsp = buildCsp(false);
 const config: NextConfig = {
   trailingSlash: true,
   poweredByHeader: false,
+  async redirects() {
+    return [
+      {
+        source: "/:path*",
+        has: [{ type: "host", value: "www.grindset.now" }],
+        destination: "https://grindset.now/:path*",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {
