@@ -221,6 +221,11 @@ class CloudSync extends ChangeNotifier {
       // Taken before the request, so a slow answer never looks like a fast
       // clock.
       final askedAt = _now;
+      final savedName = (await store.setting('device_name'))?.trim();
+      final defaultLabel = '$platform device';
+      final initialLabel = savedName != null && savedName.isNotEmpty
+          ? savedName
+          : defaultLabel;
       final List<Map<String, dynamic>> registered;
       try {
         registered = await client
@@ -228,7 +233,7 @@ class CloudSync extends ChangeNotifier {
             .upsert({
               'user_id': user.id,
               'id': deviceId,
-              'label': '$platform device',
+              'label': initialLabel,
               'platform': platform,
             }, onConflict: 'user_id,id')
             .select()
@@ -256,6 +261,21 @@ class CloudSync extends ChangeNotifier {
       )) {
         await _removedHere();
         return;
+      }
+      final namePending = await store.setting('device_name_pending') == 'true';
+      if (namePending && savedName != null && savedName.isNotEmpty) {
+        await client
+            .rpc(
+              'rename_device',
+              params: {'p_device_id': deviceId, 'p_label': savedName},
+            )
+            .timeout(_requestTimeout);
+        _checkActive(user.id);
+        await store.transaction(() async {
+          if ((await store.setting('device_name'))?.trim() == savedName) {
+            await store.saveSetting('device_name_pending', 'false');
+          }
+        });
       }
       final serverTime = registered
           .where((row) => row['id'] == deviceId)
@@ -345,6 +365,23 @@ class CloudSync extends ChangeNotifier {
         for (final device in confirmedDevices)
           if (device['revoked_at'] == null) device,
       ];
+      final ownDevice = devices
+          .where((d) => d['id'] == deviceId)
+          .firstOrNull;
+      final serverLabel = (ownDevice?['label'] as String?)?.trim();
+      if (serverLabel != null &&
+          serverLabel.isNotEmpty &&
+          await store.setting('device_name_pending') != 'true') {
+        final localName = (await store.setting('device_name'))?.trim();
+        final desired = serverLabel == defaultLabel &&
+                (localName == null || localName.isEmpty)
+            ? null
+            : serverLabel;
+        if (desired != null && desired != localName) {
+          await store.saveSetting('device_name', desired);
+          _pendingReload = true;
+        }
+      }
       lastSync = completed;
     } catch (error) {
       lastError = error.toString();
@@ -461,6 +498,28 @@ class CloudSync extends ChangeNotifier {
     } catch (_) {
       // Local sign-out clears in-memory state first; never hang shutdown.
     }
+  }
+
+  /// Renames this or another active device on the account.
+  Future<void> renameDevice(String deviceId, String label) async {
+    final user = client.auth.currentUser;
+    if (user == null) throw StateError('Sign in before renaming a device.');
+    final trimmed = label.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw ArgumentError('Choose a device name between 1 and 120 characters.');
+    }
+    await client
+        .rpc(
+          'rename_device',
+          params: {'p_device_id': deviceId, 'p_label': trimmed},
+        )
+        .timeout(_requestTimeout);
+    _checkActive(user.id);
+    devices = [
+      for (final device in devices)
+        device['id'] == deviceId ? {...device, 'label': trimmed} : device,
+    ];
+    _changed();
   }
 
   /// Removes another device from the account: it is signed out and can no

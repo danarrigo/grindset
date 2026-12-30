@@ -377,6 +377,7 @@ void _writeArchive(
     output = File(data.destination).openSync(mode: FileMode.writeOnly);
     const publicSettings = {
       'device_id',
+      'device_name',
       'cloud_owner',
       'timezone',
       'rules',

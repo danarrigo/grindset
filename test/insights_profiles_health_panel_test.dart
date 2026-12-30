@@ -304,12 +304,9 @@ void main() {
     'weekly no-data view marks days unknown instead of claiming zero distraction',
     (tester) async {
       await show(tester, WeeklyInsightsPanel(controller: c));
-      expect(
-        find.textContaining('No recorded usage in this period'),
-        findsOneWidget,
-      );
-      expect(find.text('Not recorded'), findsWidgets);
-      expect(find.text('0 of 7'), findsOneWidget);
+      expect(find.text('—'), findsWidgets);
+      expect(find.text('No data yet'), findsWidgets);
+      expect(find.text('Not recorded'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -335,21 +332,19 @@ void main() {
       );
       await show(tester, WeeklyInsightsPanel(controller: c));
       expect(find.text('30 min'), findsWidgets);
+      expect(find.text('Limits reached'), findsOneWidget);
+      expect(find.text('1 of 1'), findsOneWidget);
+      expect(find.text('Social · 10 min over limit'), findsOneWidget);
+      expect(find.text('Discord'), findsOneWidget);
+      expect(find.text('windows:discord.exe'), findsNothing);
+      await tester.tap(find.byTooltip('About weekly insights'));
+      await tester.pumpAndSettle();
       expect(
-        find.textContaining(
-          '1 of 1 recorded days reached a current daily budget',
-        ),
+        find.textContaining('apply your current daily limits'),
         findsOneWidget,
       );
-      expect(
-        find.textContaining('not a history of past rule settings'),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining('This applies your current budgets'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('today’s budgets'), findsNothing);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -380,33 +375,34 @@ void main() {
         deviceName: 'all devices',
       ),
     );
-    expect(
-      find.text('Social: 10 min above the current limit on all devices'),
-      findsOneWidget,
-    );
-    expect(find.text('Limits reached on all devices: Social'), findsOneWidget);
-    expect(find.text('Budget comparison on all devices'), findsOneWidget);
-    expect(
-      find.textContaining('All devices together: 1 of 1 recorded days'),
-      findsOneWidget,
-    );
+    expect(find.text('All devices · Last 7 days'), findsOneWidget);
+    expect(find.text('Social · 10 min over limit'), findsOneWidget);
+    await tester.tap(find.byTooltip('About weekly insights'));
+    await tester.pumpAndSettle();
     expect(
       find.textContaining(
         RegExp('this.device|other devices', caseSensitive: false),
       ),
       findsNothing,
     );
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
 
     await show(
       tester,
-      WeeklyInsightsPanel(controller: c, deviceId: 'phone', deviceName: 'Pixel'),
+      WeeklyInsightsPanel(
+        controller: c,
+        deviceId: 'phone',
+        deviceName: 'Pixel',
+      ),
     );
-    expect(find.text('Limits reached on Pixel: Social'), findsOneWidget);
-    expect(
-      find.textContaining('On Pixel alone: 1 of 1 recorded days'),
-      findsOneWidget,
-    );
+    expect(find.text('Pixel · Last 7 days'), findsOneWidget);
+    await tester.tap(find.byTooltip('About weekly insights'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Pixel alone'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -512,8 +508,9 @@ void main() {
     expect(find.text('Focused on all devices'), findsOneWidget);
     expect(find.text('2 hr 30 min'), findsOneWidget);
     expect(find.text('2 hr 5 min focused'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('weekly-day-3')));
+    await tester.pumpAndSettle();
     expect(find.text('25 min focused'), findsOneWidget);
-    expect(find.textContaining('focused'), findsNWidgets(2));
     await show(
       tester,
       WeeklyInsightsPanel(
@@ -540,7 +537,7 @@ void main() {
     late AppController slow;
     late ScrollController scroll;
     final spinner = find.byType(CircularProgressIndicator);
-    final report = find.text('Recorded daily trend');
+    final report = find.text('Daily activity');
 
     Future<void> load(WidgetTester tester) => tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 300)),
@@ -594,21 +591,25 @@ void main() {
       await showPanel(tester);
       expect(spinner, findsNothing);
       expect(report, findsOneWidget);
-      scroll.jumpTo(300);
+      scroll.jumpTo(150);
       await tester.pump();
 
       now = now.add(const Duration(minutes: 1));
       await tester.pump(const Duration(minutes: 1));
       expect(spinner, findsNothing);
       expect(report, findsOneWidget);
-      expect(scroll.offset, 300);
+      expect(scroll.offset, 150);
       await load(tester);
       await tester.pump();
-      expect(scroll.offset, 300);
-      expect(find.textContaining('Snapshot updated 12:01 PM'), findsOneWidget);
+      expect(scroll.offset, 150);
 
       scroll.jumpTo(0);
       await tester.pump();
+      await tester.tap(find.byTooltip('About weekly insights'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Updated 12:01 PM'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Refresh weekly insights'));
       await tester.pump();
       expect(spinner, findsNothing);

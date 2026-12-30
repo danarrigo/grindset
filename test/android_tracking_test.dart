@@ -492,4 +492,37 @@ void main() {
     expect(controller.blockMessage, 'Scheduled restriction');
     expect(shows(), hasLength(1));
   });
+
+  test(
+    'skips redundant hasUsageAccess IPC when trackingStatus includes it',
+    () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.channel, (call) async {
+            calls.add(call);
+            switch (call.method) {
+              case 'trackingStatus':
+                return {
+                  'enabled': true,
+                  'running': true,
+                  'hasUsageAccess': true,
+                  'blockingEnabled': true,
+                  'error': null,
+                };
+              case 'foregroundSources':
+                return <String>[];
+              case 'readUsage':
+                return <Map<String, Object>>[];
+              case 'setEarnedTitle':
+              case 'setStudyAction':
+                return null;
+              default:
+                throw StateError('Unexpected Android request: ${call.method}');
+            }
+          });
+      calls.clear();
+      await controller.refresh();
+      expect(controller.accessGranted, isTrue);
+      expect(calls.where((c) => c.method == 'hasUsageAccess'), isEmpty);
+    },
+  );
 }

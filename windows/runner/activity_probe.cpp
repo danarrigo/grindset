@@ -570,10 +570,16 @@ ActivityProbe::ActivityProbe(flutter::BinaryMessenger* messenger, HWND window)
     MediaManager manager{nullptr};
     { const std::lock_guard<std::mutex> guard(state->mutex); manager = state->manager; }
     bool available = manager != nullptr;
-    bool playing = HasActiveAudio(media_pid);
-    if (manager && !playing) {
-      try { playing = IsPlaying(manager, media_pid); }
-      catch (const winrt::hresult_error&) { available = false; }
+    bool playing = false;
+    // Audio and media playback only matter after 3 minutes without input; skip
+    // cross-process COM/WinRT queries on the UI thread while the user is active.
+    constexpr DWORD kIdleThresholdMs = 3 * 60 * 1000;
+    if (idle_known && idle >= kIdleThresholdMs && pid != 0 && pid == foreground) {
+      playing = HasActiveAudio(media_pid);
+      if (manager && !playing) {
+        try { playing = IsPlaying(manager, media_pid); }
+        catch (const winrt::hresult_error&) { available = false; }
+      }
     }
     flutter::EncodableMap payload{
         {flutter::EncodableValue("current"), flutter::EncodableValue(pid != 0 && pid == foreground)},

@@ -16,6 +16,7 @@ class AndroidTrackingStatus {
     required this.enabled,
     required this.running,
     required this.blockingEnabled,
+    this.hasUsageAccess,
     this.instantAvailable = false,
     this.instantEnabled = false,
     this.error,
@@ -25,6 +26,7 @@ class AndroidTrackingStatus {
         enabled: value['enabled'] == true,
         running: value['running'] == true,
         blockingEnabled: value['blockingEnabled'] == true,
+        hasUsageAccess: value['hasUsageAccess'] as bool?,
         instantAvailable: value['instantAvailable'] == true,
         instantEnabled: value['instantEnabled'] == true,
         error: value['error'] as String?,
@@ -32,6 +34,7 @@ class AndroidTrackingStatus {
   final bool enabled;
   final bool running;
   final bool blockingEnabled;
+  final bool? hasUsageAccess;
 
   /// The Google Play edition can cover blocked apps the moment they open.
   final bool instantAvailable;

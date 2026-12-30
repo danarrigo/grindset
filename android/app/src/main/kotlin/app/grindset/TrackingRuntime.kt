@@ -205,6 +205,7 @@ object TrackingRuntime {
     private fun status(context: Context) = mapOf(
         "enabled" to enabled(context),
         "running" to serviceRunning(context),
+        "hasUsageAccess" to UsageReader.hasAccess(context),
         "blockingEnabled" to AppBlocker.permitted(context),
         "instantAvailable" to instantBlocking(context, enabledOnly = false),
         "instantEnabled" to instantBlocking(context, enabledOnly = true),
