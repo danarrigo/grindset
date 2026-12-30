@@ -17,6 +17,7 @@ import 'platform/app_updates.dart';
 import 'ui/appearance.dart';
 import 'ui/block_screen.dart';
 import 'ui/cloud_panel.dart';
+import 'ui/day_calendar.dart';
 import 'ui/duration_dialog.dart';
 import 'ui/desktop_shell.dart';
 import 'ui/breathing_screen.dart';
@@ -155,6 +156,8 @@ class _Home extends StatefulWidget {
   State<_Home> createState() => _HomeState();
 }
 
+enum _ActivityView { today, calendar, week }
+
 class _HomeState extends State<_Home> {
   AppController get c => widget.controller;
   ColorScheme get colors => Theme.of(context).colorScheme;
@@ -166,7 +169,7 @@ class _HomeState extends State<_Home> {
 
   /// The finished session whose follow-up was already offered.
   String? _offeredAfter;
-  bool _weeklyInsights = false;
+  _ActivityView _activityView = _ActivityView.today;
 
   /// Activity's device filter: null for all devices, else a device id.
   String? _activityDevice;

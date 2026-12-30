@@ -20,23 +20,26 @@ extension _ActivityPage on _HomeState {
     final header = <Widget>[
       _heading(
         'Activity',
-        subtitle: _weeklyInsights
-            ? 'This week on $deviceName'
-            : 'Today on $deviceName',
+        subtitle: switch (_activityView) {
+          _ActivityView.today => 'Today on $deviceName',
+          _ActivityView.calendar => 'Your day on $deviceName',
+          _ActivityView.week => 'This week on $deviceName',
+        },
       ),
       Wrap(
         spacing: 8,
+        runSpacing: 8,
         children: [
-          ChoiceChip(
-            label: const Text('Today'),
-            selected: !_weeklyInsights,
-            onSelected: (_) => _update(() => _weeklyInsights = false),
-          ),
-          ChoiceChip(
-            label: const Text('Weekly insights'),
-            selected: _weeklyInsights,
-            onSelected: (_) => _update(() => _weeklyInsights = true),
-          ),
+          for (final (view, label) in const [
+            (_ActivityView.today, 'Today'),
+            (_ActivityView.calendar, 'Calendar'),
+            (_ActivityView.week, 'Weekly insights'),
+          ])
+            ChoiceChip(
+              label: Text(label),
+              selected: _activityView == view,
+              onSelected: (_) => _update(() => _activityView = view),
+            ),
         ],
       ),
       if (remote.isNotEmpty) ...[
@@ -65,7 +68,16 @@ extension _ActivityPage on _HomeState {
       ],
       const SizedBox(height: 20),
     ];
-    if (_weeklyInsights) {
+    if (_activityView == _ActivityView.calendar) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ...header,
+          DayCalendar(controller: c, deviceId: device),
+        ],
+      );
+    }
+    if (_activityView == _ActivityView.week) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

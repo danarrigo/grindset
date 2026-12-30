@@ -2848,7 +2848,21 @@ void main() {
     expect(find.text('Today on this device'), findsOneWidget);
     expect(find.text('WhatsApp'), findsNothing);
 
+    await tester.tap(find.text('Calendar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your day on this device'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('YouTube, 9:00 AM – 9:20 AM, 20 min'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('All devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your day on all devices'), findsOneWidget);
+    expect(
+      find.bySemanticsLabel('YouTube, 9:00 AM – 9:30 AM, 30 min'),
+      findsOneWidget,
+    );
+
     await tester.tap(find.text('Weekly insights'));
     await tester.pumpAndSettle();
     expect(find.text('This week on all devices'), findsOneWidget);
