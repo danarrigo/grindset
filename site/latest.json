@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.20.0",
-  "notes": "Turning earned time off and on again no longer gives back the minutes you used that day. In Edge, the new tab page no longer counts as MSN or gets closed by a rule for it. Update Grindset on all your devices together, or they can show different earned minutes."
+  "version": "1.21.0",
+  "notes": "New: the Calendar in Activity shows your day as time blocks, named after the app or site you used most. Grindset also warns you before your earned minutes start over at midnight, and vivo's card app no longer counts as use."
 }
