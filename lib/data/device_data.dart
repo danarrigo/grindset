@@ -31,6 +31,9 @@ class DeviceData {
       }
     }
     await authStorage?.clearForReset();
+    if (controller.tracker.isAndroid) {
+      await controller.tracker.forgetAndroidBlocks();
+    }
     await controller.store.clearLocalData();
     final logos = controller.siteLogos?.directory;
     if (logos != null) {
