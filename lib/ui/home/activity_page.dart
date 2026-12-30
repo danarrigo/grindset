@@ -15,7 +15,7 @@ extension _ActivityPage on _HomeState {
     final deviceName = device == null
         ? 'all devices'
         : device == c.deviceId
-        ? 'this device'
+        ? (c.deviceName ?? 'this device')
         : remote.firstWhere((d) => d['id'] == device)['label'] as String;
     final header = <Widget>[
       _heading(
@@ -50,7 +50,7 @@ extension _ActivityPage on _HomeState {
           children: [
             for (final (id, label) in [
               (null, 'All devices'),
-              (c.deviceId, 'This device'),
+              (c.deviceId, c.deviceName ?? 'This device'),
               for (final d in remote)
                 (
                   d['id'] as String,

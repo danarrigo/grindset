@@ -125,6 +125,9 @@ class _CloudServer {
     };
   }
   final revoked = <String>{};
+  final deviceLabels = <String, String>{'phone': 'Android device'};
+  final renamed = <({String id, String label})>[];
+  bool trackAllDevices = false;
   bool refuseDevices = false;
 
   /// What Auth answers about a sign-in that is over, as a code.
@@ -524,17 +527,21 @@ class _CloudServer {
           afterUsagePage?.call();
         }
       } else if (path == '/rest/v1/devices' && request.method == 'GET') {
+        final entries = trackAllDevices
+            ? deviceLabels.entries
+            : deviceLabels.entries.where((e) => e.key == 'phone');
         response = [
-          {
-            'user_id': _owner,
-            'id': 'phone',
-            'label': 'Android device',
-            'platform': 'Android',
-            'last_seen_at': '2026-11-10T10:00:00Z',
-            'revoked_at': revoked.contains('phone')
-                ? '2026-11-10T10:00:00Z'
-                : null,
-          },
+          for (final entry in entries)
+            {
+              'user_id': _owner,
+              'id': entry.key,
+              'label': entry.value,
+              'platform': entry.key == 'phone' ? 'Android' : 'Windows',
+              'last_seen_at': '2026-11-10T10:00:00Z',
+              'revoked_at': revoked.contains(entry.key)
+                  ? '2026-11-10T10:00:00Z'
+                  : null,
+            },
         ];
       } else if (path == '/rest/v1/devices' && request.method == 'POST') {
         final decoded = jsonDecode(body);
@@ -555,11 +562,27 @@ class _CloudServer {
             for (final row in upserted)
               {
                 ...row,
+                'label': deviceLabels.putIfAbsent(
+                  row['id'] as String,
+                  () => row['label'] as String,
+                ),
                 'revoked_at': null,
                 if (sendServerTime) 'last_seen_at': _stamp(),
               },
           ];
           deviceDelay?.call();
+        }
+      } else if (path == '/rest/v1/rpc/rename_device') {
+        final params = jsonDecode(body) as Map;
+        final id = params['p_device_id'] as String;
+        final label = (params['p_label'] as String).trim();
+        if (label.isEmpty || label.length > 120) {
+          request.response.statusCode = 400;
+          response = {'code': '22023', 'message': 'Invalid device name'};
+        } else {
+          renamed.add((id: id, label: label));
+          if (!revoked.contains(id)) deviceLabels[id] = label;
+          request.response.statusCode = 204;
         }
       } else if (path == '/rest/v1/rpc/revoke_device') {
         revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
@@ -3905,6 +3928,72 @@ void main() {
       expect(sync.clockAhead, isNotNull);
       await client.auth.signOut(scope: SignOutScope.local);
       expect(sync.clockAhead, isNull);
+    });
+  });
+
+  group('device renaming', () {
+    test('renames remote devices, pushes pending local rename, and adopts remote renames', () async {
+      server.trackAllDevices = true;
+      final store = LocalStore.memory();
+      final client = SupabaseClient(
+        server.url,
+        'test-key',
+        authOptions: const AuthClientOptions(autoRefreshToken: false),
+      );
+      final sync = CloudSync(client: client, store: store);
+      final controller = AppController(
+        store: store,
+        tracker: _Windows(),
+        clock: () => DateTime.utc(2026, 11, 10, 12),
+      );
+      addTearDown(() async {
+        controller.dispose();
+        await sync.close();
+        await store.close();
+        client.dispose();
+      });
+      await controller.initialize(poll: false);
+      await client.auth.signInWithPassword(
+        email: 'user@example.test',
+        password: 'password123',
+      );
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: DateTime.utc(2026, 11, 10),
+      );
+      expect(server.deviceLabels[controller.deviceId], 'Windows device');
+      expect(controller.deviceName, isNull);
+
+      // Rename a sibling device directly.
+      await sync.renameDevice('phone', '  Pixel 9  ');
+      expect(server.deviceLabels['phone'], 'Pixel 9');
+      expect(
+        sync.devices.firstWhere((d) => d['id'] == 'phone')['label'],
+        'Pixel 9',
+      );
+
+      // Rename this device locally (offline-style) and sync it up.
+      await controller.setDeviceName('Desk PC');
+      expect(controller.deviceName, 'Desk PC');
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: DateTime.utc(2026, 11, 10),
+      );
+      expect(server.deviceLabels[controller.deviceId], 'Desk PC');
+      expect(await store.setting('device_name_pending'), 'false');
+
+      // Another device renames this PC on the server; next sync adopts it.
+      server.deviceLabels[controller.deviceId] = 'Studio PC';
+      await sync.synchronize(
+        deviceId: controller.deviceId,
+        platform: 'Windows',
+        since: DateTime.utc(2026, 11, 10),
+      );
+      await controller.reloadSharedState();
+      expect(server.deviceLabels[controller.deviceId], 'Studio PC');
+      expect(controller.deviceName, 'Studio PC');
     });
   });
 }

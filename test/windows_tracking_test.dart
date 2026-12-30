@@ -19,12 +19,18 @@ class _Alerts extends CompletionAlerts {
 class _Windows extends NativeTracker {
   String source = 'windows:player.exe';
   Object? fail;
+  int browserScans = 0;
   @override
   bool get isWindows => true;
   @override
   Future<bool> setWindowsForegroundWatch(bool enabled) async => true;
   @override
   bool get isAndroid => false;
+  @override
+  Set<String> installedBrowsers() {
+    browserScans++;
+    return const {'windows:chrome.exe'};
+  }
   @override
   ForegroundApp foreground() {
     if (fail case final error?) throw error;
@@ -402,6 +408,61 @@ void main() {
       failWatchOff = false;
       await controller.enableTracking();
       expect(controller.runtimeCheckedAt, now);
+    },
+  );
+
+  test(
+    'skips windowsActivity IPC while Grindset itself is in the foreground',
+    () async {
+      var activityCalls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(NativeTracker.windowsChannel, (call) async {
+            if (call.method == 'activityState') activityCalls++;
+            return {
+              'current': true,
+              'idleMs': 0,
+              'idleKnown': true,
+              'mediaAvailable': true,
+              'mediaPlaying': false,
+            };
+          });
+      final tracker = controller.tracker as _Windows;
+      tracker.source = 'windows:grindset.exe';
+      await controller.refresh();
+      expect(activityCalls, 0);
+      expect(controller.runtimeCheckedAt, now);
+      tracker.source = 'windows:player.exe';
+      await controller.refresh();
+      expect(activityCalls, 1);
+    },
+  );
+
+  test(
+    'caches installed browsers across foreground switches and skips idle rebuilds',
+    () async {
+      final tracker = controller.tracker as _Windows;
+      tracker.source = 'windows:grindset.exe';
+      await controller.refresh();
+      expect(tracker.browserScans, 1);
+
+      var notifications = 0;
+      controller.addListener(() => notifications++);
+      for (var i = 0; i < 10; i++) {
+        now = now.add(const Duration(seconds: 1));
+        await controller.refresh();
+      }
+      expect(notifications, 0);
+
+      tracker.source = 'windows:player.exe';
+      await controller.refresh();
+      tracker.source = 'windows:grindset.exe';
+      await controller.refresh();
+      expect(tracker.browserScans, 1);
+
+      now = now.add(const Duration(minutes: 11));
+      tracker.source = 'windows:player.exe';
+      await controller.refresh();
+      expect(tracker.browserScans, 2);
     },
   );
 }

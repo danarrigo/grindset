@@ -77,58 +77,99 @@ class GrindsetApp extends StatefulWidget {
 
 class _GrindsetAppState extends State<GrindsetApp> {
   final _home = GlobalKey<_HomeState>();
+  late ThemeMode _themeMode;
+  late bool _showingWindowsBlock;
+
+  Listenable get _source => widget.changes ?? widget.controller;
+  ThemeMode get _currentThemeMode =>
+      widget.themeMode ?? widget.controller.themeMode;
+  bool get _currentWindowsBlock =>
+      widget.controller.tracker.isWindows &&
+      widget.controller.blockedSource != null;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.changes ?? widget.controller,
-    builder: (context, _) => MaterialApp(
-      title: 'Grindset',
-      debugShowCheckedModeBanner: false,
-      theme: grindsetTheme(Brightness.light),
-      darkTheme: grindsetTheme(Brightness.dark),
-      themeMode: widget.themeMode ?? widget.controller.themeMode,
-      // The Windows block covers every route, open dialogs included, while
-      // the pages stay mounted underneath.
-      builder: (context, navigator) => Stack(
-        fit: StackFit.expand,
-        children: [
-          navigator!,
-          if (widget.controller.tracker.isWindows &&
-              widget.controller.blockedSource != null)
-            Theme(
-              data: grindsetTheme(Brightness.dark),
-              child: HeroControllerScope.none(
-                child: Navigator(
-                  onGenerateRoute: (_) => PageRouteBuilder<void>(
-                    pageBuilder: (context, _, _) => ListenableBuilder(
-                      listenable: widget.changes ?? widget.controller,
-                      builder: (context, _) {
-                        final source = widget.controller.blockedSource;
-                        return Scaffold(
-                          body: source == null
-                              ? const SizedBox.shrink()
-                              : _home.currentState?._blocked(context, source) ??
-                                    const SizedBox.shrink(),
-                        );
-                      },
-                    ),
+  void initState() {
+    super.initState();
+    _themeMode = _currentThemeMode;
+    _showingWindowsBlock = _currentWindowsBlock;
+    _source.addListener(_syncRoot);
+  }
+
+  @override
+  void didUpdateWidget(covariant GrindsetApp oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldSource = oldWidget.changes ?? oldWidget.controller;
+    if (oldSource != _source) {
+      oldSource.removeListener(_syncRoot);
+      _source.addListener(_syncRoot);
+    }
+    _themeMode = _currentThemeMode;
+    _showingWindowsBlock = _currentWindowsBlock;
+  }
+
+  void _syncRoot() {
+    final nextTheme = _currentThemeMode;
+    final nextBlock = _currentWindowsBlock;
+    if (nextTheme == _themeMode && nextBlock == _showingWindowsBlock) return;
+    setState(() {
+      _themeMode = nextTheme;
+      _showingWindowsBlock = nextBlock;
+    });
+  }
+
+  @override
+  void dispose() {
+    _source.removeListener(_syncRoot);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'Grindset',
+    debugShowCheckedModeBanner: false,
+    theme: grindsetTheme(Brightness.light),
+    darkTheme: grindsetTheme(Brightness.dark),
+    themeMode: _themeMode,
+    // The Windows block covers every route, open dialogs included, while
+    // the pages stay mounted underneath.
+    builder: (context, navigator) => Stack(
+      fit: StackFit.expand,
+      children: [
+        navigator!,
+        if (_showingWindowsBlock)
+          Theme(
+            data: grindsetTheme(Brightness.dark),
+            child: HeroControllerScope.none(
+              child: Navigator(
+                onGenerateRoute: (_) => PageRouteBuilder<void>(
+                  pageBuilder: (context, _, _) => ListenableBuilder(
+                    listenable: _source,
+                    builder: (context, _) {
+                      final source = widget.controller.blockedSource;
+                      return Scaffold(
+                        body: source == null
+                            ? const SizedBox.shrink()
+                            : _home.currentState?._blocked(context, source) ??
+                                  const SizedBox.shrink(),
+                      );
+                    },
                   ),
                 ),
               ),
             ),
-        ],
-      ),
-      home: _Home(
-        key: _home,
-        controller: widget.controller,
-        cloud: widget.cloud,
-        startupWarning: widget.startupWarning,
-        enableStartup: widget.enableStartup,
-        exportData: widget.exportData,
-        resetDevice: widget.resetDevice,
-        changes: widget.changes,
-        openLink: widget.openLink,
-      ),
+          ),
+      ],
+    ),
+    home: _Home(
+      key: _home,
+      controller: widget.controller,
+      cloud: widget.cloud,
+      startupWarning: widget.startupWarning,
+      enableStartup: widget.enableStartup,
+      exportData: widget.exportData,
+      resetDevice: widget.resetDevice,
+      changes: widget.changes,
+      openLink: widget.openLink,
     ),
   );
 }
@@ -925,15 +966,18 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  static final ThemeData _lightFocusTheme = grindsetTheme(
+    Brightness.light,
+  ).copyWith(scaffoldBackgroundColor: FocusPalette.light.background);
+  static final ThemeData _darkFocusTheme = grindsetTheme(
+    Brightness.dark,
+  ).copyWith(scaffoldBackgroundColor: FocusPalette.dark.background);
+
   /// The app's theme with the Focus page's own background.
-  ThemeData _focusTheme(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    return grindsetTheme(brightness).copyWith(
-      scaffoldBackgroundColor: brightness == Brightness.dark
-          ? FocusPalette.dark.background
-          : FocusPalette.light.background,
-    );
-  }
+  ThemeData _focusTheme(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark
+      ? _darkFocusTheme
+      : _lightFocusTheme;
 
   Widget _focusHome() {
     final theme = _focusTheme(context);

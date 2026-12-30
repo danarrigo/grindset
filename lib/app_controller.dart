@@ -219,6 +219,9 @@ class AppController extends ChangeNotifier {
 
   /// The browsers Windows lists as installed, also those the catalog lacks.
   Set<String> _installedBrowsers = const {};
+  DateTime? _installedBrowsersAt;
+  static const _browserRefreshInterval = Duration(minutes: 10);
+  Object? _lastUiSignature;
 
   bool _isBrowser(String source) =>
       serviceFor(source)?.category == 'Whole browser' ||
@@ -1403,6 +1406,7 @@ class AppController extends ChangeNotifier {
   static bool _sameSecond(DateTime a, DateTime b) =>
       a.millisecondsSinceEpoch ~/ 1000 == b.millisecondsSinceEpoch ~/ 1000;
   String deviceId = '';
+  String? deviceName;
   String timezone = 'UTC';
   tz.Location get location => tz.getLocation(timezone);
   List<UsageInterval> usage = [];
@@ -1528,6 +1532,10 @@ class AppController extends ChangeNotifier {
   }) async {
     deviceId = await store.setting('device_id') ?? _uuid.v4();
     await store.saveSetting('device_id', deviceId);
+    final savedDeviceName = (await store.setting('device_name'))?.trim();
+    deviceName = savedDeviceName == null || savedDeviceName.isEmpty
+        ? null
+        : savedDeviceName;
     startupNotices.clear();
     timezone = await store.setting('timezone') ?? initialTimezone;
     try {
@@ -1706,13 +1714,46 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<void> reloadUsage() async {
+  Future<void> reloadUsage() => _reloadUsage(alwaysNotify: true);
+
+  Future<void> _reloadUsage({bool alwaysNotify = false}) async {
     final (start, _) = accountDay(now, location);
     final recorded = await store.usage(from: start);
-    aiPasses = await store.aiPasses();
-    studyPeriods = await store.studyPeriods();
+    final nextPasses = await store.aiPasses();
+    final nextStudy = await store.studyPeriods();
+    final changed =
+        alwaysNotify ||
+        !_sameUsage(usage, recorded) ||
+        !_samePasses(aiPasses, nextPasses) ||
+        !_sameStudy(studyPeriods, nextStudy);
+    aiPasses = nextPasses;
+    studyPeriods = nextStudy;
     usage = recorded;
-    _changed();
+    if (changed) _changed();
+  }
+
+  static bool _sameUsage(List<UsageInterval> a, List<UsageInterval> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].end != b[i].end) return false;
+    }
+    return true;
+  }
+
+  static bool _samePasses(List<AiPass> a, List<AiPass> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].end != b[i].end) return false;
+    }
+    return true;
+  }
+
+  static bool _sameStudy(List<StudyPeriod> a, List<StudyPeriod> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id || a[i].end != b[i].end) return false;
+    }
+    return true;
   }
 
   Future<void> _loadSharedRevisions() async {
@@ -1729,6 +1770,10 @@ class AppController extends ChangeNotifier {
     if (_disposed || _resetting) return;
     await store.transaction(() async {
       rules = await store.rules();
+      final savedDeviceName = (await store.setting('device_name'))?.trim();
+      deviceName = savedDeviceName == null || savedDeviceName.isEmpty
+          ? null
+          : savedDeviceName;
       timezone = await store.setting('timezone') ?? timezone;
       tz.getLocation(timezone);
       focusHours = await _loadFocusHours();
@@ -1778,6 +1823,21 @@ class AppController extends ChangeNotifier {
     await _updateCompletionAlerts();
     if (_disposed || _resetting) return;
     await reloadUsage();
+  }
+
+  Future<void> setDeviceName(String name) async {
+    if (_resetting) throw StateError('Device reset is in progress.');
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw ArgumentError('Choose a device name between 1 and 120 characters.');
+    }
+    await store.transaction(() async {
+      await store.saveSetting('device_name', trimmed);
+      await store.saveSetting('device_name_pending', 'true');
+    });
+    deviceName = trimmed;
+    _changed();
+    onSharedChange?.call();
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -2810,7 +2870,7 @@ class AppController extends ChangeNotifier {
         await _adoptAndroidStatus(android);
       }
       if (trackingEnabled && tracker.supported) {
-        accessGranted = await tracker.hasAccess();
+        accessGranted = android?.hasUsageAccess ?? await tracker.hasAccess();
         if (!accessGranted) {
           _openInterval = null;
           _previousObservation = null;
@@ -2824,7 +2884,12 @@ class AppController extends ChangeNotifier {
           if (current?.source != _foregroundSource) {
             _foregroundSource = current?.source;
             _foregroundSince = now;
-            _installedBrowsers = tracker.installedBrowsers();
+            if (_installedBrowsersAt == null ||
+                now.difference(_installedBrowsersAt!) >=
+                    _browserRefreshInterval) {
+              _installedBrowsers = tracker.installedBrowsers();
+              _installedBrowsersAt = now;
+            }
           }
           if (current == null && blockedSource != null && !_holdingWindowsBlock) {
             dismissBlock();
@@ -2834,7 +2899,10 @@ class AppController extends ChangeNotifier {
               restrictionForSource(blockedSource!) == null) {
             dismissBlock();
           }
-          if (current != null) {
+          if (current != null && current.source == 'windows:grindset.exe') {
+            _addressBar = null;
+            current = null;
+          } else if (current != null) {
             // Without the extension, the site comes from the address bar.
             final browser =
                 _isBrowser(current.source) &&
@@ -3002,7 +3070,7 @@ class AppController extends ChangeNotifier {
         }
       }
       if (_disposed || _resetting) return;
-      if (tick % 5 == 0) await reloadUsage();
+      if (tick % 5 == 0) await _reloadUsage();
       await _checkBudgetWarnings();
       if (tracker.isWindows && trackingEnabled) runtimeCheckedAt = now;
       trackingError = android?.error;
@@ -3018,7 +3086,11 @@ class AppController extends ChangeNotifier {
       _refreshing = false;
       _refreshDone?.complete();
       _refreshDone = null;
-      if (!_disposed) _changed();
+      if (!_disposed &&
+          ((session?.running(now) ?? false) ||
+              _uiTickSignature() != _lastUiSignature)) {
+        _changed();
+      }
       if (_foregroundCheckPending) requestForegroundCheck();
     }
   }
@@ -3319,7 +3391,35 @@ class AppController extends ChangeNotifier {
     _changed();
   }
 
+  Object _uiTickSignature() {
+    final at = now;
+    final active = session;
+    return (
+      running: active?.running(at) ?? false,
+      paused: pausedFocus?.id,
+      sessionId: active?.id,
+      tracking: trackingEnabled,
+      access: accessGranted,
+      bgRunning: backgroundTrackingRunning,
+      androidBlock: androidBlockingEnabled,
+      instantAvail: instantBlockingAvailable,
+      instantOn: instantBlockingEnabled,
+      error: trackingError,
+      blocked: blockedSource,
+      blockMsg: blockMessage,
+      focusHours: inFocusHours,
+      onBreak: onBreak,
+      study: studySwitch,
+      minute: at.millisecondsSinceEpoch ~/ 60000,
+      passes: passes.values.where(at.isBefore).length,
+      usageCount: usage.length,
+      historyCount: history.length,
+      browserPaired: browserBridge?.lastPolicyRequestAt != null,
+    );
+  }
+
   void _changed() {
+    _lastUiSignature = _uiTickSignature();
     // On Windows a tracking problem is a notification, once when it starts,
     // not a notice on every page.
     final error = trackingError;
