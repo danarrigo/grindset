@@ -58,6 +58,41 @@ class TrackingRuntimeTest {
         assertTrue(readInterrupted(null, { true }, { true }, 3L, { 4L }))
     }
 
+    private class FakeLock : AwakeLock {
+        val calls = mutableListOf<String>()
+        override fun acquire(millis: Long) { calls += "acquire $millis" }
+        override fun release() { calls += "release" }
+    }
+
+    @Test
+    fun stayingAwakeHoldsOneLockUntilItIsLetGo() {
+        val made = mutableListOf<FakeLock>()
+        val hold = AwakeHold()
+        val create = { FakeLock().also { made += it } }
+        hold.letGo()
+        hold.keep(60_000L, create)
+        hold.keep(30_000L, create)
+        assertEquals(1, made.size)
+        hold.letGo()
+        hold.letGo()
+        assertEquals(listOf("acquire 60000", "acquire 30000", "release"), made.single().calls)
+        hold.keep(1L, create)
+        assertEquals(listOf("acquire 1"), made[1].calls)
+    }
+
+    @Test
+    fun stayingAwakeNeedsAPositiveTime() {
+        val hold = AwakeHold()
+        for (millis in listOf(0L, -1L, Long.MIN_VALUE)) {
+            try {
+                hold.keep(millis) { throw AssertionError("took a lock") }
+                throw AssertionError("accepted $millis")
+            } catch (error: IllegalArgumentException) {
+                assertEquals("Choose how long to stay awake.", error.message)
+            }
+        }
+    }
+
     @Test
     fun onlyANewScreenOnARunningEngineAsksDartAgain() {
         assertEquals(LaunchStep.NONE, launchStep(restored = false, engineWasRunning = false))
