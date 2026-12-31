@@ -33,6 +33,8 @@ Running out of earned time does not lock everything. While strict mode is on, ea
 - turning off earned time or earning faster,
 - deleting a rule that gates earned time or saving it less strict,
 - changing the timezone, which moves the start of the day and could count earlier focus again,
+- marking past use as study, and applying a saved offline edit from a sync conflict,
+- stopping tracking from the app, disconnecting the browser extension, resetting the device, deleting the account in the app,
 - turning strict mode off.
 
 Stricter changes still work, and rules that only track can still be loosened or deleted. So does switching focus profiles, which never changes what needs earned time. Focusing until a minute is earned lifts it.
@@ -49,4 +51,4 @@ Each app checks the lock on its own device, from the state it has synced. The se
 
 - **Windows**: Quit in the tray always works. Versions up to 1.9.0 disabled Quit during a lock and used a per-user scheduled task named `Grindset strict mode` to reopen Grindset every minute. The installed app now deletes that task each time it starts. Runs with `--data-dir` leave it alone. The installer still pauses the task during an update and deletes it on uninstall.
 - **Android**: since v1.6.36, the notification's **Stop tracking** button always works, and strict mode does not cover uninstall screens. Grindset does not stop anyone from removing permissions in Settings.
-- **Browsers on Windows**: while strict mode is locked and websites are blocked, Grindset blocks a browser in front as a whole app only when neither its extension reports nor its address bar can be read, after about 10 seconds of grace. A browser the extension does not support is blocked with a message to use Chrome, Edge, Firefox or Zen. See [websites on Windows without the extension](windows-address-bar.md).
+- **Browsers on Windows**: while strict mode is locked, or no earned time is left, and websites are blocked, Grindset blocks a browser in front as a whole app only when neither its extension reports nor its address bar can be read, after about 10 seconds of grace. A browser the extension does not support is blocked with a message to use Chrome, Edge, Firefox or Zen. See [websites on Windows without the extension](windows-address-bar.md).

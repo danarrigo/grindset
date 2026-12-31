@@ -1530,6 +1530,30 @@ void main() {
   );
 
   test(
+    'in strict mode with no earned time left, a browser without the extension '
+    'is blocked',
+    () async {
+      await controller.saveRule(
+        ActivityRule(id: 'video', name: 'Video', sources: ['web:video.test']),
+      );
+      await controller.setStrictMode(true);
+      expect(controller.strictLock, isNull);
+      expect(controller.outOfEarnedTime, isTrue);
+      await controller.refresh();
+      expect(controller.restrictionForSource(source), isNull);
+      now = now.add(const Duration(seconds: 11));
+      await controller.refresh();
+      expect(
+        controller.restrictionForSource(source),
+        'Strict mode: turn on the Grindset extension in this browser to use it '
+        'while no earned time is left.',
+      );
+      controller.strictMode = false;
+      expect(controller.restrictionForSource(source), isNull);
+    },
+  );
+
+  test(
     'in strict mode, a new tab does not block a browser whose sites it can read',
     () async {
       Object? bar = 'docs.test';

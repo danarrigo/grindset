@@ -273,6 +273,25 @@ void main() {
     await controller.deleteRule('games');
   });
 
+  test('with no earned time left, tracking goes on and the device is not '
+      'reset', () async {
+    controller.history = [earlierFocus];
+    await store.saveSetting('tracking_enabled', 'true');
+    controller.trackingEnabled = true;
+    controller.history = [];
+    expect(controller.strictLock, isNull);
+    expect(controller.earnedLock, 'while no earned time is left');
+    await expectLater(controller.disableTracking(), throwsA(locked));
+    await expectLater(controller.prepareForReset(), throwsA(locked));
+    expect(controller.trackingEnabled, isTrue);
+    expect(await store.setting('tracking_enabled'), 'true');
+    // Android stopping it, and a deleted account, are not asked.
+    await controller.disableTracking(notifyNative: false);
+    expect(controller.trackingEnabled, isFalse);
+    controller.accountDeleted = true;
+    await controller.prepareForReset();
+  });
+
   test('during a focus session nothing can be loosened', () async {
     await controller.startSession(
       const Duration(minutes: 25),

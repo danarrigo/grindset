@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -80,4 +81,106 @@ void main() {
 
     expect(directory.existsSync(), isFalse);
   });
+
+  group('the Lockin folder', () {
+    late Directory directory;
+    setUp(() {
+      directory = Directory(p.join(root.path, 'Grindset', 'Grindset'));
+      at('app.lockin/lockin').parent.createSync(recursive: true);
+      Directory(p.join(root.path, 'app.lockin', 'lockin')).createSync();
+      at('app.lockin/lockin/lockin.sqlite').writeAsStringSync('db');
+      at('app.lockin/lockin/lockin.sqlite-wal').writeAsStringSync('wal');
+      at('app.lockin/lockin/settings.json').writeAsStringSync('{}');
+    });
+
+    void expectUntouched() {
+      expect(at('app.lockin/lockin/lockin.sqlite').readAsStringSync(), 'db');
+      expect(
+        at('app.lockin/lockin/lockin.sqlite-wal').readAsStringSync(),
+        'wal',
+      );
+      expect(at('app.lockin/lockin/settings.json').existsSync(), isTrue);
+      expect(at('Grindset/Grindset/lockin.sqlite').existsSync(), isFalse);
+    }
+
+    void expectMoved({String wal = 'wal'}) {
+      expect(at('Grindset/Grindset/lockin.sqlite').readAsStringSync(), 'db');
+      expect(
+        at('Grindset/Grindset/lockin.sqlite-wal').readAsStringSync(),
+        wal,
+      );
+      expect(Directory(p.join(root.path, 'app.lockin')).existsSync(), isFalse);
+    }
+
+    test('stays whole while Lockin has it open, and moves once it is closed',
+        () async {
+      final release = await _holdLock(
+        at('app.lockin/lockin/lockin.sqlite.instance'),
+      );
+      await expectLater(moveLegacyWindowsData(directory), throwsStateError);
+      expectUntouched();
+      await release();
+      await moveLegacyWindowsData(directory);
+      expectMoved();
+      expect(
+        at('Grindset/Grindset/lockin.sqlite.instance').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('stays whole when a file cannot move, and moves on the next start',
+        () async {
+      final inTheWay = Directory(
+        p.join(directory.path, 'lockin.sqlite-wal', 'x'),
+      )..createSync(recursive: true);
+      await expectLater(
+        moveLegacyWindowsData(directory),
+        throwsA(isA<FileSystemException>()),
+      );
+      expectUntouched();
+      inTheWay.parent.deleteSync(recursive: true);
+      await moveLegacyWindowsData(directory);
+      expectMoved();
+    });
+
+    test('goes on after a move that was cut off', () async {
+      at('app.lockin/lockin/lockin.sqlite-wal').deleteSync();
+      directory.createSync(recursive: true);
+      at('Grindset/Grindset/lockin.sqlite-wal').writeAsStringSync('moved');
+      await moveLegacyWindowsData(directory);
+      expectMoved(wal: 'moved');
+    });
+
+    test('keeps the journal next to the database over one left by a move that '
+        'was cut off', () async {
+      directory.createSync(recursive: true);
+      at('Grindset/Grindset/lockin.sqlite-wal').writeAsStringSync('stale');
+      await moveLegacyWindowsData(directory);
+      expectMoved();
+    });
+  });
+}
+
+/// Locks [file] as a running app does, and returns what lets it go. POSIX
+/// locks do not hold within one process, so there another one takes it.
+Future<Future<void> Function()> _holdLock(File file) async {
+  if (Platform.isWindows) {
+    final lock = file.openSync(mode: FileMode.append)
+      ..lockSync(FileLock.exclusive);
+    return lock.close;
+  }
+  final holder = await Process.start('python3', [
+    '-c',
+    'import fcntl, sys\n'
+        'f = open(sys.argv[1], "a")\n'
+        'fcntl.lockf(f, fcntl.LOCK_EX)\n'
+        'print("locked", flush=True)\n'
+        'sys.stdin.read()',
+    file.path,
+  ]);
+  await holder.stdout.transform(utf8.decoder).first;
+  return () async {
+    await holder.stdin.close();
+    await holder.exitCode;
+  };
 }

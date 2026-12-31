@@ -100,7 +100,7 @@ extension _SettingsPage on _HomeState {
                           onPressed: _busy
                               ? null
                               : () => _run(() async {
-                                  c.requireUnlocked(
+                                  c.requireEarnedUnlocked(
                                     'disconnect the browser extension',
                                   );
                                   await c.browserBridge!.disconnect();

@@ -4,7 +4,7 @@
 
 Settings > **Export data** creates a private JSON archive. Windows uses a save dialog. Android uses the system document picker and needs no broad storage permission. Cancelling the picker changes no app data.
 
-Grindset first takes a consistent SQLite snapshot, then writes it out on a background thread in batches of at most 500 rows. The archive holds settings from a fixed allowlist, all confirmed and pending intervals, AI pass times, timer history, the confirmed shared state, offline edits not yet uploaded, and saved conflicts. The live database is not kept open while the user picks where to save. Grindset deletes its private temporary snapshot and output folders afterwards.
+Grindset first takes a consistent SQLite snapshot, then writes it out on a background thread in batches of at most 500 rows. The archive holds settings from a fixed allowlist, all confirmed and pending intervals, AI pass times, timer history, the confirmed shared state, offline edits not yet uploaded, and saved conflicts. The live database is not kept open while the user picks where to save. Reasons given for unlocking something are left out once they are 8 days old. Grindset deletes its private temporary snapshot and output folders afterwards.
 
 Suggested filenames follow `grindset-export-*.json`. Format `grindset-export`, version `1`, which older versions named `lockin-export`, records the export time in UTC and the SQLite schema version. Table rows keep their stored fields, and interval timestamps are UTC epoch milliseconds. Table fields and settings that hold JSON stay as JSON strings. The archive leaves out auth credentials, browser pairing tokens and settings this version does not know. Device and account identifiers and activity timestamps are personal data. The archive is not anonymous, so store it securely. Grindset cannot import an archive.
 
@@ -18,7 +18,7 @@ To change accounts, export anything you want to keep and choose **Reset this dev
 
 A runtime backed by a file holds an OS lock on its journal until SQLite closes. A second Windows instance using the same folder cannot keep writing after a reset. It gets a startup error, which the user can close, pointing to the app already in the tray. If the process dies, the OS releases the lock. Grindset does not treat a leftover lock file as a live owner.
 
-[Strict mode](strict-mode.md) refuses a reset while it is locked.
+[Strict mode](strict-mode.md) refuses a reset while it is locked or no earned time is left.
 
 Reset affects only this device:
 

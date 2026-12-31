@@ -4098,4 +4098,78 @@ void main() {
     expect(find.text('Games'), findsNothing);
     expect(find.text('Social media'), findsOneWidget);
   });
+
+  // Earned time runs out with nothing else blocking: no strict lock holds then,
+  // only the earned one.
+  for (final (what, button) in [
+    ('disconnect the browser extension', 'Disconnect'),
+    ('reset this device', 'Reset this device'),
+  ]) {
+    testWidgets('with no earned time left, Settings does not $what at once', (
+      tester,
+    ) async {
+      var now = DateTime.utc(2026, 11, 10, 10);
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: _WindowsTracker(),
+        clock: () => now,
+      );
+      await controller.initialize(poll: false);
+      controller.onboarded = true;
+      addTearDown(() async {
+        controller.dispose();
+        await store.close();
+      });
+      await store.saveSetting('browser_pair_token', 'paired-token');
+      controller.browserBridge = BrowserBridge(
+        store: store,
+        now: () => now,
+        trackingEnabled: () => controller.trackingEnabled,
+        restrictions: controller.websiteRestrictions,
+      );
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.setStrictMode(true);
+      expect(controller.strictLock, isNull);
+      expect(controller.outOfEarnedTime, isTrue);
+      var resets = 0;
+      viewport(tester, const Size(1120, 900));
+      await tester.pumpWidget(
+        GrindsetApp(controller: controller, resetDevice: () async => resets++),
+      );
+      await tester.pumpAndSettle();
+      await navigate(tester, 4);
+      Future<void> press() async {
+        await tester.ensureVisible(find.text(button));
+        await tester.tap(find.text(button));
+        await tester.pumpAndSettle();
+      }
+
+      await press();
+      expect(
+        find.text(
+          "Strict mode: you can't $what while no earned time is left.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Reset and close'), findsNothing);
+      expect(await store.setting('browser_pair_token'), 'paired-token');
+
+      controller.strictMode = false;
+      await controller.setUnlockPause(30);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text(button));
+      await tester.tap(find.text(button));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Why do you need this?'), findsOneWidget);
+      await tester.tap(find.text('Never mind'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reset and close'), findsNothing);
+      expect(await store.setting('browser_pair_token'), 'paired-token');
+      expect(resets, 0);
+    });
+  }
 }

@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../core/activity.dart';
 
 /// Website logos, fetched once from the site itself and kept on disk.
@@ -93,17 +95,15 @@ class SiteLogos {
     return false;
   }
 
-  static bool _allowedTargetHost(String targetHost, String baseHost) {
+  /// Whether an icon or redirect for [baseHost] may come from [targetHost]:
+  /// the site itself or below it. Its parent may be a public suffix, as
+  /// `co.uk` or `github.io` are, where anyone can have a name.
+  @visibleForTesting
+  static bool allowedTargetHost(String targetHost, String baseHost) {
     final target = websiteHost(targetHost);
     final base = websiteHost(baseHost);
     if (target == null || base == null || !_isPublicHost(target)) return false;
-    if (target == base || target.endsWith('.$base')) return true;
-    final baseParts = base.split('.');
-    if (baseParts.length >= 2) {
-      final parent = baseParts.sublist(baseParts.length - 2).join('.');
-      if (target == parent || target.endsWith('.$parent')) return true;
-    }
-    return false;
+    return target == base || target.endsWith('.$base');
   }
 
   static String _cacheFileName(String host) =>
@@ -120,7 +120,7 @@ class SiteLogos {
     Uint8List? logo;
     Uint8List? old;
     try {
-      final stat = file.statSync();
+      final stat = await file.stat();
       if (stat.type == FileSystemEntityType.file) {
         final saved = stat.size == 0 ? null : await file.readAsBytes();
         if (DateTime.now().difference(stat.modified) <
@@ -217,7 +217,7 @@ class SiteLogos {
         if (uri.scheme != 'https' ||
             uri.userInfo.isNotEmpty ||
             (uri.hasPort && uri.port != 443) ||
-            !_allowedTargetHost(uri.host, host) ||
+            !allowedTargetHost(uri.host, host) ||
             !tried.add(uri) ||
             tried.length > 6) {
           continue;
@@ -253,7 +253,7 @@ class SiteLogos {
         if (current.scheme != 'https' ||
             current.userInfo.isNotEmpty ||
             (current.hasPort && current.port != 443) ||
-            !_allowedTargetHost(current.host, baseHost)) {
+            !allowedTargetHost(current.host, baseHost)) {
           return null;
         }
         final resolved = await InternetAddress.lookup(

@@ -73,6 +73,11 @@ class CloudSync extends ChangeNotifier {
   static const _allowedAhead = Duration(minutes: 5);
   Duration? _clockAhead;
 
+  /// The longest interval and interval id the server takes. A longer interval
+  /// goes up cut short, as refusing one would refuse its whole batch.
+  static const _maxUsage = Duration(hours: 25);
+  static const _maxUsageId = 200;
+
   /// How far this device's clock was ahead of the server at the last sync,
   /// when that is too far for new sessions to be accepted.
   Duration? get clockAhead => signedIn ? _clockAhead : null;
@@ -301,7 +306,9 @@ class CloudSync extends ChangeNotifier {
           : today;
       final pending = <UsageInterval>[];
       for (final interval in await store.usage(pendingOnly: true)) {
-        if (syncableSource(interval.source)) {
+        if (_startsAfter(interval.end, latestStart)) continue;
+        if (syncableSource(interval.source) &&
+            interval.id.length <= _maxUsageId) {
           pending.add(interval);
         } else {
           // The server would refuse the whole batch over it; keep it here.
@@ -319,7 +326,15 @@ class CloudSync extends ChangeNotifier {
         await client
             .from('usage_intervals')
             .upsert(
-              batch.map((i) => {...i.toJson(), 'user_id': user.id}).toList(),
+              [
+                for (final i in batch)
+                  {
+                    ...i.toJson(),
+                    if (i.end.difference(i.start) > _maxUsage)
+                      'ended_at': i.start.add(_maxUsage).toIso8601String(),
+                    'user_id': user.id,
+                  },
+              ],
               onConflict: 'user_id,id',
             )
             .timeout(_requestTimeout);
@@ -348,6 +363,10 @@ class CloudSync extends ChangeNotifier {
       await _downloadPasses(user.id, exemptSince);
       await _downloadStudy(user.id, exemptSince);
       _pendingReload = true;
+      // A rename made while the devices are on their way is newer than they
+      // are, also when it was confirmed meanwhile.
+      final nameBefore = await store.setting('device_name');
+      final renaming = await store.setting('device_name_pending') == 'true';
       final confirmedDevices = await client
           .from('devices')
           .select()
@@ -371,16 +390,23 @@ class CloudSync extends ChangeNotifier {
       final serverLabel = (ownDevice?['label'] as String?)?.trim();
       if (serverLabel != null &&
           serverLabel.isNotEmpty &&
-          await store.setting('device_name_pending') != 'true') {
-        final localName = (await store.setting('device_name'))?.trim();
-        final desired = serverLabel == defaultLabel &&
-                (localName == null || localName.isEmpty)
-            ? null
-            : serverLabel;
-        if (desired != null && desired != localName) {
-          await store.saveSetting('device_name', desired);
-          _pendingReload = true;
-        }
+          !renaming) {
+        await store.transaction(() async {
+          final saved = await store.setting('device_name');
+          if (saved != nameBefore ||
+              await store.setting('device_name_pending') == 'true') {
+            return;
+          }
+          final localName = saved?.trim();
+          final desired = serverLabel == defaultLabel &&
+                  (localName == null || localName.isEmpty)
+              ? null
+              : serverLabel;
+          if (desired != null && desired != localName) {
+            await store.saveSetting('device_name', desired);
+            _pendingReload = true;
+          }
+        });
       }
       lastSync = completed;
     } catch (error) {
@@ -556,22 +582,21 @@ class CloudSync extends ChangeNotifier {
     if (upload) {
       final value = decodeEarnedTime(local);
       // The server starts a new row that is on now. Without a row the whole
-      // day counted, which only a row that was turned off keeps.
+      // day counted, which it keeps when asked to.
       final keepsDay =
           joined && rows.isEmpty && value.enabled && value.enabledAt == null;
-      for (final enabled in [if (keepsDay) false, value.enabled]) {
-        final saved = await client
-            .from('earned_time')
-            .upsert({
-              'user_id': owner,
-              'enabled': enabled,
-              'focus_minutes': value.focusMinutes,
-            }, onConflict: 'user_id')
-            .select()
-            .timeout(_requestTimeout);
-        _checkActive(owner);
-        if (saved.isNotEmpty) confirmed = saved.first;
-      }
+      final saved = await client
+          .rpc(
+            'save_earned_time',
+            params: {
+              'p_enabled': value.enabled,
+              'p_focus_minutes': value.focusMinutes,
+              'p_keep_day': keepsDay,
+            },
+          )
+          .timeout(_requestTimeout);
+      _checkActive(owner);
+      confirmed = Map<String, dynamic>.from(saved as Map);
     }
     // A change made here meanwhile stays pending for the next sync.
     await store.transaction(() async {
@@ -809,18 +834,24 @@ class CloudSync extends ChangeNotifier {
     if (focusEnd != null) await upload([focusEnd]);
     final focus = await _shared.pending(focusOnly: true);
     final next = focus.firstOrNull;
+    String? heldBack;
     if (next != null &&
         (_startsAfter(next.start, latestStart) ||
             (fast &&
                 serverNow != null &&
                 await _shared.waitsForLastEnd(next, serverNow)))) {
       await _shared.rememberWaitingFocus(next);
+      heldBack = next.value?['id'] as String?;
     } else {
       await upload(focus);
     }
     final pending = [
       for (final change in await _shared.pending(excludeFocus: true))
-        if (!_startsAfter(change.start, latestStart)) change,
+        // The history of a session that waits would show on other devices
+        // before the session itself, and stay there if it loses.
+        if (!_startsAfter(change.start, latestStart) &&
+            !(change.kind == 'session' && change.id == heldBack))
+          change,
     ];
     for (var offset = 0; offset < pending.length; offset += 100) {
       await upload(pending.skip(offset).take(100).toList());

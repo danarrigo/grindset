@@ -185,7 +185,7 @@ class _CloudPanelState extends State<CloudPanel> {
     } else {
       await auth.signInWithPassword(email: email, password: _password.text);
     }
-    _password.clear();
+    if (mounted) _password.clear();
     final owner = await widget.controller.store.setting('cloud_owner');
     final signedIn = auth.currentUser;
     if (owner != null && signedIn != null && owner != signedIn.id) {
@@ -328,12 +328,14 @@ class _CloudPanelState extends State<CloudPanel> {
   }
 
   Future<void> _deleteAccount() async {
-    if (widget.controller.strictLock != null) {
+    if ((widget.controller.strictLock ?? widget.controller.earnedLock) !=
+        null) {
       return _run(
-        () async => widget.controller.requireUnlocked('delete your account'),
+        () async =>
+            widget.controller.requireEarnedUnlocked('delete your account'),
       );
     }
-    if (widget.controller.needsUnlockPause) {
+    if (widget.controller.needsEarnedUnlockPause) {
       final reason = await showDialog<String>(
         context: context,
         barrierDismissible: false,
@@ -347,7 +349,7 @@ class _CloudPanelState extends State<CloudPanel> {
       await _run(
         () => widget.controller.recordUnlock('delete your account', reason),
       );
-      if (!mounted || widget.controller.needsUnlockPause) return;
+      if (!mounted || widget.controller.needsEarnedUnlockPause) return;
     }
     final confirmed = await showDialog<bool>(
       context: context,
@@ -375,7 +377,7 @@ class _CloudPanelState extends State<CloudPanel> {
     );
     if (confirmed != true || !mounted) return;
     await _run(() async {
-      widget.controller.requireUnlocked('delete your account');
+      widget.controller.requireEarnedUnlocked('delete your account');
       await widget.cloud!.client.rpc<dynamic>('delete_account');
       widget.controller.accountDeleted = true;
       await widget.resetDevice!();

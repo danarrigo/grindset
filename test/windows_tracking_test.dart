@@ -318,6 +318,26 @@ void main() {
     },
   );
 
+  test('how long the address bar was left alone comes with typing', () async {
+    for (final (sent, idle) in [
+      (6000, const Duration(seconds: 6)),
+      (null, Duration.zero),
+    ]) {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            NativeTracker.windowsChannel,
+            (_) async => {
+              'current': true,
+              'host': 'video.test',
+              'typing': true,
+              'typingIdleMs': ?sent,
+            },
+          );
+      final status = await _Windows().windowsActivity(42, browser: true);
+      expect(status.typingIdle, idle);
+    }
+  });
+
   test(
     'disabling tracking while windowsActivity is awaiting does not block or record',
     () async {

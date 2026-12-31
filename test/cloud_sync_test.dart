@@ -139,6 +139,8 @@ class _CloudServer {
   Completer<void>? uploadArrived;
   Completer<void>? earnedGate;
   Completer<void>? earnedArrived;
+  Completer<void>? devicesGate;
+  Completer<void>? devicesArrived;
 
   /// The server refuses a start more than 5 minutes after its own time.
   bool _tooFarAhead(Object? startedAt) => DateTime.parse(
@@ -337,7 +339,11 @@ class _CloudServer {
                           ) ||
                           end.isAfter(now.add(const Duration(minutes: 1)))))) {
                 applied = false;
-              } else if (ends(incoming).isAfter(end)) {
+              } else if (!paused &&
+                  !DateTime.parse(
+                    incoming['started_at'] as String,
+                  ).isBefore(end) &&
+                  ends(incoming).isAfter(end)) {
                 applied = true;
               }
             }
@@ -497,6 +503,27 @@ class _CloudServer {
           request.response.statusCode = 503;
           response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
         } else if ((jsonDecode(body) as List).any(
+          (row) => _tooFarAhead(row['ended_at']),
+        )) {
+          request.response.statusCode = 400;
+          response = {
+            'code': '22007',
+            'message': 'Usage is too far in the future',
+          };
+        } else if ((jsonDecode(body) as List).any(
+          (row) =>
+              (row['id'] as String).length > 200 ||
+              DateTime.parse(row['ended_at'] as String).difference(
+                    DateTime.parse(row['started_at'] as String),
+                  ) >
+                  const Duration(hours: 25),
+        )) {
+          request.response.statusCode = 400;
+          response = {
+            'code': '23514',
+            'message': 'new row for relation "usage_intervals" violates check constraint "usage_length"',
+          };
+        } else if ((jsonDecode(body) as List).any(
           (row) =>
               (row['source'] as String).startsWith('windows:') &&
               !(row['source'] as String).endsWith('.exe'),
@@ -527,9 +554,12 @@ class _CloudServer {
           afterUsagePage?.call();
         }
       } else if (path == '/rest/v1/devices' && request.method == 'GET') {
+        final labels = Map.of(deviceLabels);
+        if (!(devicesArrived?.isCompleted ?? true)) devicesArrived!.complete();
+        await devicesGate?.future;
         final entries = trackAllDevices
-            ? deviceLabels.entries
-            : deviceLabels.entries.where((e) => e.key == 'phone');
+            ? labels.entries
+            : labels.entries.where((e) => e.key == 'phone');
         response = [
           for (final entry in entries)
             {
@@ -587,22 +617,25 @@ class _CloudServer {
       } else if (path == '/rest/v1/rpc/revoke_device') {
         revoked.add((jsonDecode(body) as Map)['p_device_id'] as String);
         request.response.statusCode = 204;
-      } else if (path == '/rest/v1/earned_time' && request.method == 'POST') {
+      } else if (path == '/rest/v1/rpc/save_earned_time') {
         if (!(earnedArrived?.isCompleted ?? true)) earnedArrived!.complete();
         await earnedGate?.future;
-        final decoded = jsonDecode(body);
-        final row = Map<String, dynamic>.from(
-          (decoded is List ? decoded.single : decoded) as Map,
-        );
+        final params = jsonDecode(body) as Map;
+        final row = <String, dynamic>{
+          'user_id': _owner,
+          'enabled': params['p_enabled'],
+          'focus_minutes': params['p_focus_minutes'],
+        };
         earnedUploads.add(Map.of(row));
-        // Clients send no column that a server without it would refuse.
-        expect(row.keys, unorderedEquals(['user_id', 'enabled', 'focus_minutes']));
         if (failEarnedOn && row['enabled'] == true) {
           request.response.statusCode = 500;
           response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
         } else {
+          if (params['p_keep_day'] == true && earnedTime == null) {
+            earnedTime = _saveEarnedTime({...row, 'enabled': false});
+          }
           earnedTime = _saveEarnedTime(row);
-          response = [earnedTime];
+          response = earnedTime!;
         }
       } else if (path == '/rest/v1/earned_time') {
         response = [?earnedTime];
@@ -2097,6 +2130,7 @@ void main() {
       server.failEarnedOn = true;
       await expectLater(synced(desktop), throwsA(isA<PostgrestException>()));
       expect(await store.setting('earned_time_pending'), 'true');
+      expect(server.earnedTime, isNull, reason: 'Other devices see no step.');
       server.failEarnedOn = false;
       await synced(desktop);
       expect(server.earnedTime, containsPair('enabled', true));
@@ -3732,6 +3766,75 @@ void main() {
       end: start.add(const Duration(minutes: 5)),
     );
 
+    test('the history of a session that waits for the end of another device\'s '
+        'waits with it', () async {
+      final last = await startShared(120);
+      await desktop.endSession();
+      wait(const Duration(seconds: 5));
+      await startFocus(90);
+      final next = desktop.session!;
+      // Within the 5 minutes the server allows, but over before the last end.
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      expect(sharedFocus()!['id'], last.id);
+      expect(sent('focus', next.id), isEmpty);
+      expect(sharedSession(next.id), isNull);
+      expect(await waiting(), unorderedEquals(['focus', 'session']));
+
+      // Another device focuses first: nothing of the waiting one is left.
+      ahead = Duration.zero;
+      wait(const Duration(minutes: 1));
+      fromPhone('focus', 'active', phoneSession(time, 90).toJson());
+      wait(const Duration(minutes: 4));
+      await syncDesktop();
+      expect(desktop.session!.id, 'phone');
+    });
+
+    test('a session that never ran before it lost leaves no history', () async {
+      await startFocus(90);
+      final session = desktop.session!;
+      await syncDesktop();
+      expect(await store.setting('waiting_focus'), session.id);
+      // The clock is set right at once, so the session is still to come.
+      ahead = Duration.zero;
+      wait(const Duration(minutes: 56));
+      fromPhone('focus', 'active', phoneSession(time, 90).toJson());
+      await syncDesktop();
+      await syncDesktop();
+      expect(desktop.session!.id, 'phone');
+      expect(desktop.history.map((s) => s.id), isNot(contains(session.id)));
+      expect(sharedSession(session.id), isNull);
+      expect(await waiting(), isEmpty);
+    });
+
+    test('usage waits while the server would refuse its end', () async {
+      final start = deviceNow().subtract(const Duration(minutes: 10));
+      UsageInterval used(String id, DateTime start, Duration length) =>
+          UsageInterval(
+            id: id,
+            deviceId: desktop.deviceId,
+            source: 'web:example.test',
+            start: start,
+            end: start.add(length),
+          );
+      await store.putUsage(used('new', start, const Duration(minutes: 10)));
+      await store.putUsage(
+        used('across', time, const Duration(minutes: 5, milliseconds: 1)),
+      );
+      await store.putUsage(used('exactly', time, const Duration(minutes: 5)));
+      await syncDesktop();
+      expect(sync.lastError, isNull);
+      expect(server.uploaded.map((u) => u['id']), ['exactly']);
+      expect(
+        (await store.usage(pendingOnly: true)).map((u) => u.id),
+        unorderedEquals(['new', 'across']),
+      );
+      wait(const Duration(minutes: 56));
+      await syncDesktop();
+      expect(server.uploaded, hasLength(3));
+      expect(await store.usage(pendingOnly: true), isEmpty);
+    });
+
     test('a pass and a study period wait while others go up', () async {
       await store.putAiPasses([
         pass('new', deviceNow()),
@@ -3931,7 +4034,81 @@ void main() {
     });
   });
 
+  test('usage longer than the server takes goes up cut short, and an id it '
+      'refuses stays here', () async {
+    final start = since.add(const Duration(hours: 1));
+    UsageInterval used(String id, Duration length) => UsageInterval(
+      id: id,
+      deviceId: 'desktop',
+      source: 'web:example.test',
+      start: start,
+      end: start.add(length),
+    );
+    await store.putUsage(used('film', const Duration(hours: 30)));
+    await store.putUsage(used('i' * 201, const Duration(hours: 1)));
+    await store.putUsage(used('usual', const Duration(hours: 1)));
+    await sync.synchronize(
+      deviceId: 'desktop',
+      platform: 'Windows',
+      since: since,
+    );
+    expect(sync.lastError, isNull);
+    expect(
+      {for (final row in server.uploaded) row['id']: row['ended_at']},
+      {
+        'film': start.add(const Duration(hours: 25)).toIso8601String(),
+        'usual': start.add(const Duration(hours: 1)).toIso8601String(),
+      },
+    );
+    expect(await store.usage(pendingOnly: true), isEmpty);
+    expect(
+      (await store.usage()).firstWhere((u) => u.id == 'film').end,
+      start.add(const Duration(hours: 30)),
+    );
+  });
+
   group('device renaming', () {
+    for (final (name, before, after, confirmed) in [
+      ('before the server confirms it', false, false, false),
+      ('that is confirmed meanwhile', false, false, true),
+      ('made just before', true, false, true),
+      ('made twice', true, true, true),
+    ]) {
+      test('a rename $name while a sync is on its way stays', () async {
+        server.trackAllDevices = true;
+        await store.saveSetting('device_name', 'Old PC');
+        server.deviceLabels['desktop'] = 'Old PC';
+        Future<void> rename(String to) async {
+          await store.saveSetting('device_name', to);
+          await store.saveSetting('device_name_pending', 'true');
+        }
+
+        Future<void> run() => sync.synchronize(
+          deviceId: 'desktop',
+          platform: 'Windows',
+          since: since,
+        );
+        if (before) server.afterUsagePage = () => rename('New PC');
+        server.devicesArrived = Completer<void>();
+        server.devicesGate = Completer<void>();
+        final running = run();
+        await server.devicesArrived!.future;
+        server.afterUsagePage = null;
+        final name = after ? 'Newest PC' : 'New PC';
+        if (!before || after) await rename(name);
+        if (confirmed) {
+          await sync.renameDevice('desktop', name);
+          await store.saveSetting('device_name_pending', 'false');
+        }
+        server.devicesGate!.complete();
+        await running;
+        expect(await store.setting('device_name'), name);
+        await run();
+        expect(await store.setting('device_name'), name);
+        expect(server.deviceLabels['desktop'], name);
+      });
+    }
+
     test('renames remote devices, pushes pending local rename, and adopts remote renames', () async {
       server.trackAllDevices = true;
       final store = LocalStore.memory();

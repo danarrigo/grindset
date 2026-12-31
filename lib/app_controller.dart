@@ -192,6 +192,10 @@ class AppController extends ChangeNotifier {
         : null;
   }
 
+  /// How long after the last change to its text an address bar still counts as
+  /// being typed in. As kTypingGraceMs in windows/runner/address_text.h.
+  static const typingGrace = Duration(seconds: 5);
+
   /// Closes a blocked site's tab in the front browser. Returns whether it did.
   Future<bool> _closeBlockedSite(ForegroundApp browser, String host) async {
     final reason = restrictionForSource('web:$host');
@@ -1243,11 +1247,18 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _logUnlock(DateTime at, String what, String reason) async {
-    final kept = [
+    await _saveUnlocks([
       (at: at, what: what, reason: reason),
-      for (final u in unlocks)
-        if (at.difference(u.at) < const Duration(days: 8)) u,
-    ];
+      ..._recentUnlocks(at),
+    ]);
+  }
+
+  List<UnlockRecord> _recentUnlocks(DateTime at) => [
+    for (final u in unlocks)
+      if (at.difference(u.at) < unlocksKept) u,
+  ];
+
+  Future<void> _saveUnlocks(List<UnlockRecord> kept) async {
     await store.saveSetting(
       'unlock_log',
       jsonEncode([
@@ -1283,6 +1294,8 @@ class AppController extends ChangeNotifier {
     } on Object {
       unlocks = const [];
     }
+    final recent = _recentUnlocks(now);
+    if (recent.length < unlocks.length) await _saveUnlocks(recent);
     try {
       final saved =
           jsonDecode(await store.setting('unlock_passes') ?? '{}') as Map;
@@ -1945,11 +1958,9 @@ class AppController extends ChangeNotifier {
     return _dailyUsed[rule.id] ??= ruleUsage(rule);
   }
 
-  /// Whether a focus session shuts [rule]'s apps. With earned time on, that
-  /// goes for every rule that needs it, except one a focus profile left out.
-  bool shutsDuringFocus(ActivityRule rule) =>
-      rule.focusBlock ||
-      (earnedTimeEnabled && rule.gatesEarnedTime && rule.blocks);
+  /// Whether a focus session shuts [rule]'s apps. A rule a focus profile left
+  /// out stays open, whatever its limits and times.
+  bool shutsDuringFocus(ActivityRule rule) => rule.focusBlock;
 
   /// When [source], open now, gets blocked within [blockWarningLead] if it
   /// stays in use, and why. Null when it does not, or is blocked already.
@@ -2759,7 +2770,7 @@ class AppController extends ChangeNotifier {
     bool checkUnlock = true,
   }) async {
     // Android stopping on its own is reported with notifyNative false.
-    if (notifyNative && checkUnlock) requireUnlocked('stop tracking');
+    if (notifyNative && checkUnlock) requireEarnedUnlocked('stop tracking');
     if (tracker.isAndroid && notifyNative) {
       await tracker.setAndroidTracking(false);
     }
@@ -2777,6 +2788,7 @@ class AppController extends ChangeNotifier {
     _webInterval = null;
     _lastWebObservation = null;
     dismissBlock();
+    _changed();
   }
 
   Future<void> _adoptAndroidStatus(AndroidTrackingStatus status) async {
@@ -2794,6 +2806,9 @@ class AppController extends ChangeNotifier {
   }
 
   void dismissBlock() {
+    if (blockedSource == null && blockMessage == null && !_holdingWindowsBlock) {
+      return;
+    }
     _holdingWindowsBlock = false;
     if (tracker.isAndroid && blockedSource != null) {
       unawaited(
@@ -2809,7 +2824,7 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> prepareForReset() async {
-    if (!accountDeleted) requireUnlocked('reset this device');
+    if (!accountDeleted) requireEarnedUnlocked('reset this device');
     final hadTimer = _timer != null;
     _resetting = true;
     _timer?.cancel();
@@ -2916,9 +2931,11 @@ class AppController extends ChangeNotifier {
             inFront = activity.current;
             var host = activity.host;
             // While another address is typed, a blocked site is not in front any
-            // more: closing it would close the new tab.
+            // more: closing it would close the new tab. That only holds while
+            // the typing goes on.
             final leaving =
                 activity.typing &&
+                activity.typingIdle < typingGrace &&
                 host != null &&
                 restrictionForSource('web:$host') != null;
             if (leaving) host = null;
@@ -3317,7 +3334,9 @@ class AppController extends ChangeNotifier {
     String source, {
     Map<ActivityRule, String?>? reasons,
   }) {
-    final lock = source.startsWith('windows:') ? strictLock : null;
+    final lock = source.startsWith('windows:')
+        ? strictLock ?? earnedLock
+        : null;
     if (lock != null && _browserWithoutExtension(source)) {
       return BrowserBridge.supports(source)
           ? 'Strict mode: turn on the Grindset extension in this browser to use it $lock.'
@@ -3350,15 +3369,11 @@ class AppController extends ChangeNotifier {
           : reasons[rule] = decide();
       if (reason != null) break;
     }
-    // The rule is the ceiling; earned time is a second budget under it. A
-    // focus session shuts it too, except for a rule a focus profile left out.
+    // The rule is the ceiling; earned time is a second budget under it.
     if (reason == null && earnedTimeEnabled) {
       final gating = _gatingRules.where(
         (r) => r.sources.any((c) => matchesSource(c, source)),
       );
-      if (!breaking && focusing && gating.any((r) => r.blocks)) {
-        return 'Focus session in progress';
-      }
       if (gating.isNotEmpty && earnedLeft <= 0) return noEarnedTime;
     }
     return reason;

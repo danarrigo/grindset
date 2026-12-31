@@ -8,6 +8,9 @@ import 'package:sqlite3/sqlite3.dart' as sql;
 
 import '../core/activity.dart';
 
+/// How long the reasons given for unlocking something are kept.
+const unlocksKept = Duration(days: 8);
+
 /// SQLite owns durable local state; no cloud connection is required to use it.
 class LocalStore extends GeneratedDatabase {
   LocalStore(super.executor) : _lease = null;
@@ -364,6 +367,21 @@ class LocalStore extends GeneratedDatabase {
   }
 }
 
+/// The reasons in [log] still kept [at] then. They are only dropped from
+/// storage when Grindset starts or logs another.
+String _withoutOldUnlocks(String log, DateTime at) {
+  try {
+    return jsonEncode([
+      for (final entry in jsonDecode(log) as List)
+        if (DateTime.tryParse('${(entry as Map)['at']}') case final given
+            when given == null || at.difference(given) < unlocksKept)
+          entry,
+    ]);
+  } on Object {
+    return log;
+  }
+}
+
 Future<void> _exportInBackground(
   ({String snapshot, String destination, String exportedAt, int schema}) data,
 ) => Isolate.run(() => _writeArchive(data));
@@ -416,6 +434,12 @@ void _writeArchive(
       if (publicSettings.contains(row['key'])) {
         settings[row['key'] as String] = row['value'] as String;
       }
+    }
+    if (settings['unlock_log'] case final log?) {
+      settings['unlock_log'] = _withoutOldUnlocks(
+        log,
+        DateTime.parse(data.exportedAt),
+      );
     }
     final header = jsonEncode({
       'format': 'grindset-export',

@@ -143,7 +143,7 @@ void main() {
     });
   });
 
-  testWidgets('a limit that earned time shuts during focus is on the list', (
+  testWidgets('only a limit that blocks while focusing is on the list', (
     tester,
   ) async {
     await show(tester);
@@ -159,11 +159,17 @@ void main() {
     await rebuild(tester);
     final semantics = tester.ensureSemantics();
     final listed = find.bySemanticsLabel(RegExp('to keep shut.*YouTube'));
-    expect(listed, findsOneWidget);
-    // Without earned time a session leaves it open.
-    await controller.setEarnedTime(enabled: false, focusMinutes: 5);
-    await rebuild(tester);
+    // A session leaves it open, with earned time on too.
+    expect(controller.earnedTimeEnabled, isTrue);
     expect(listed, findsNothing);
+    await controller.saveRule(
+      ActivityRule.fromJson({
+        ...controller.rules.single.toJson(),
+        'focus_block': true,
+      }),
+    );
+    await rebuild(tester);
+    expect(listed, findsOneWidget);
     semantics.dispose();
   });
 

@@ -52,6 +52,7 @@ class WindowsActivityStatus {
     this.host,
     this.newTab = false,
     this.typing = false,
+    this.typingIdle = Duration.zero,
   });
   factory WindowsActivityStatus.fromMap(Map<String, dynamic> value) =>
       WindowsActivityStatus(
@@ -63,6 +64,7 @@ class WindowsActivityStatus {
         host: websiteHost(value['host'] as String? ?? ''),
         newTab: value['host'] == '',
         typing: value['typing'] == true,
+        typingIdle: Duration(milliseconds: value['typingIdleMs'] as int? ?? 0),
       );
   final bool current;
   final Duration idle;
@@ -79,6 +81,9 @@ class WindowsActivityStatus {
   /// Whether another address is being typed, so [host] is the site that was
   /// there before.
   final bool typing;
+
+  /// How long ago the text in the address bar last changed, while [typing].
+  final Duration typingIdle;
 }
 
 class ForegroundApp {
