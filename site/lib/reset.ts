@@ -1,4 +1,4 @@
-import { errorText, project, publicKey, type Fetch, type Result } from "./supabase";
+import { endSession, errorText, project, publicKey, type Fetch, type Result } from "./supabase";
 
 export const resetPage = "https://grindset.now/reset-password/";
 
@@ -53,7 +53,11 @@ export async function setPassword(fetch: Fetch, token: string, password: string)
       headers: { apikey: publicKey, "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ password }),
     });
-    if (response.ok) return { ok: true, message: "Password changed. Open Grindset and sign in with your new password." };
+    if (response.ok) {
+      // Whoever knew the old password is signed out too, and so is this link.
+      await endSession(fetch, token, "global");
+      return { ok: true, message: "Password changed. Open Grindset and sign in with your new password." };
+    }
     if (response.status >= 500) {
       return { ok: false, message: "Grindset's server had a problem saving your password. Try again in a moment." };
     }

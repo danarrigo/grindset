@@ -102,3 +102,17 @@ test("useAction prevents double-submit and recovers busy state if work throws", 
   expect(await screen.findByText("Something went wrong. Please try again.")).toBeTruthy();
   expect(screen.getByTestId("busy").textContent).toBe("false");
 });
+
+test("a saved password ends every sign-in and leaves no form to send the token again", async () => {
+  const fetch = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetch);
+  window.history.replaceState(null, "", "/reset-password/#access_token=t&type=recovery");
+  render(<ResetForm />);
+  fireEvent.change(await screen.findByLabelText("New password"), { target: { value: "longenough" } });
+  fireEvent.change(screen.getByLabelText("Repeat new password"), { target: { value: "longenough" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save new password" }));
+  expect(await screen.findByText(/Password changed/)).toBeTruthy();
+  expect(fetch.mock.calls.map(([url]) => String(url).split("/auth/v1/")[1])).toEqual(["user", "logout?scope=global"]);
+  expect(screen.queryByLabelText("New password")).toBeNull();
+  expect(screen.queryByLabelText("Email")).toBeNull();
+});

@@ -7,17 +7,18 @@ export default function Privacy() {
   return (
     <DocPage title="Privacy policy">
       <>
-    <p>Last updated 27 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
+    <p>Last updated 31 December 2026. This policy covers the Grindset apps for Android and Windows, the Grindset browser extension and this website.</p>
 
     <h2>The short version</h2>
     <ul>
       <li>Grindset works without an account. Without one, everything stays on your device.</li>
-      <li>It records which app or website was in use and for how long. It never records what is on your screen, what you type, page titles or full web addresses.</li>
+      <li>It records which app or website was in use and for how long. Its records never include what is on your screen, what you type, page titles or full web addresses.</li>
       <li>No ads and no tracking in the apps. Your data is never sold or shared for advertising.</li>
     </ul>
 
     <h2>What Grindset stores on your device</h2>
     <p>When you turn on activity tracking, Grindset stores the identifier of the app in use, such as <code>com.google.android.youtube</code>, or the website&apos;s domain, such as <code>youtube.com</code>, with the times it was in use. It also stores your rules, focus and break history, time you marked as study, settings and, for about a week, the reasons you gave for unlocking something. Grindset uses this to show your activity, enforce limits and block the apps and sites you chose.</p>
+    <p>When the browser extension blocks a page, the blocked tab keeps that page&apos;s full address in its own address, after the <code>#</code>, so it can take you back there once the block ends or an AI gives you a few minutes. That address stays in your browser, which may keep it in its own history. The extension sends Grindset only the website&apos;s domain.</p>
 
     <h2>Android permissions</h2>
     <ul>
@@ -37,7 +38,7 @@ export default function Privacy() {
     <p>To show a website&apos;s logo, for example in your rules, in Activity or where you pick apps and sites, Grindset asks that website directly for its icon, like a browser visiting its home page. The request carries no account or activity data. No third-party icon service is used.</p>
 
     <h2>Update checks</h2>
-    <p>While they run, the Windows app and the Android app from our website ask grindset.now whether a newer version exists, at most once a day. You can also check yourself in Settings. The request carries no account data, activity data or identifier. Like any web request, it shows your IP address to the website&apos;s host, <a href="https://vercel.com/legal/privacy-policy">Vercel</a>. The Google Play edition does not check daily, because Google Play updates it. Downloading an update opens your browser, and nothing installs by itself.</p>
+    <p>While they run, the Windows app and the Android app from our website ask grindset.now whether a newer version exists, at most once a day. You can also check yourself in Settings. The request carries no account data, activity data or identifier. Like any web request, it shows your IP address to the website&apos;s host, <a href="https://vercel.com/legal/privacy-policy">Vercel</a>. Vercel passes the request on to GitHub Pages (<code>danarrigo.github.io</code>), where the version file is kept. The Google Play edition does not check daily, because Google Play updates it. Downloading an update opens your browser, and nothing installs by itself. Downloads come from GitHub Releases, so <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement">GitHub</a> sees your IP address when you download Grindset or open its release page.</p>
     <p>The browser extension tells the Windows app its own version, so the app can say when it is out of date. This stays on your computer.</p>
 
 

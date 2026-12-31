@@ -57,8 +57,9 @@ test("new password is saved with the link's sign-in, and failures distinguish ex
   expect((await setPassword(fetch, "tok", "longenough")).ok).toBe(true);
   expect(calls[0].options.method).toBe("PUT");
   expect(calls[0].options.headers.Authorization).toBe("Bearer tok");
+  expect(calls).toHaveLength(2);
   expect((await setPassword(fetch, "tok", "1234567")).message).toMatch(/at least 8/);
-  expect(calls).toHaveLength(1);
+  expect(calls).toHaveLength(2);
 
   const unauth = await setPassword(server([{ status: 401 }]).fetch, "old", "longenough");
   expect(unauth.ok).toBe(false);
@@ -81,4 +82,24 @@ test("new password is saved with the link's sign-in, and failures distinguish ex
   expect(
     (await setPassword(server([{ status: 422, body: { msg: "New password should be different from the old password." } }]).fetch, "t", "longenough")).message,
   ).toMatch(/different/);
+});
+
+test("a saved password signs every device out, and a failed sign-out changes nothing for the person", async () => {
+  for (const answer of [{ status: 204 }, { status: 500 }, new Error("offline")]) {
+    const { calls, fetch } = server([{ status: 200 }, answer]);
+    const result = await setPassword(fetch, "tok", "longenough");
+    expect(result.ok).toBe(true);
+    expect(result.message).toMatch(/Password changed/);
+    expect(calls[1].url).toBe(`${project}/auth/v1/logout?scope=global`);
+    expect(calls[1].options.method).toBe("POST");
+    expect(calls[1].options.headers.Authorization).toBe("Bearer tok");
+  }
+});
+
+test("a password that was not saved signs nobody out", async () => {
+  for (const status of [401, 422, 503]) {
+    const { calls, fetch } = server([{ status }]);
+    expect((await setPassword(fetch, "tok", "longenough")).ok).toBe(false);
+    expect(calls).toHaveLength(1);
+  }
 });

@@ -21,6 +21,12 @@ export function confirmationState(search: string, hash: string): Confirmation {
   };
 }
 
+// The sign-in a confirmation link carries, which nothing here needs.
+export function confirmationToken(hash: string): string | null {
+  const params = new URLSearchParams(hash.replace(/^#/, ""));
+  return params.get("type") === "signup" ? params.get("access_token") || null : null;
+}
+
 // A password reset link that landed here (the sign-in server's default page)
 // belongs to the reset page, which needs the one-time sign-in it carries.
 export function recoveryRedirect(hash: string): string | null {
