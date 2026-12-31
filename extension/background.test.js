@@ -685,3 +685,41 @@ test("a lost pairing lifts the rules, so the blocked page may open the site", as
   const lost = await browser.send({type: "refresh", domain: "youtube.com"}, "blocked.html");
   assert.deepEqual(lost, {ok: false, error: "Pair this browser with Grindset again.", offline: false, open: true});
 });
+
+test("an answer to an old token does not remove the one paired meanwhile", async () => {
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  let token = "old";
+  let removed = 0;
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token}), remove: async () => { removed++; token = undefined; }}},
+    declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}, onClicked: event("clicked")},
+    tabs: {query: async () => [], onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {onFocusChanged: event("focus")},
+    idle: {queryState: async () => "active", onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  const sent = [];
+  globalThis.fetch = async (_url, options) => {
+    sent.push(options.headers.Authorization);
+    if (options.headers.Authorization === "Bearer old") {
+      token = "new";
+      return {ok: false, status: 401, json: async () => ({})};
+    }
+    return {ok: true, status: 200, json: async () => ({enabled: false})};
+  };
+  await import(`./background.js?case=token-race-${Date.now()}`);
+  await listeners.alarm();
+  assert.ok(sent.includes("Bearer old"));
+  assert.equal(removed, 0);
+  assert.equal(token, "new");
+  await listeners.alarm();
+  assert.equal(sent.at(-1), "Bearer new");
+
+  globalThis.fetch = async () => ({ok: false, status: 401, json: async () => ({})});
+  await listeners.alarm();
+  assert.ok(removed > 0, "a refused current token is still removed");
+  assert.equal(token, undefined);
+});

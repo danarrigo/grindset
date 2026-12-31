@@ -92,7 +92,8 @@ async function refresh() {
     return;
   }
   $("status").textContent = "";
-  entry = restrictionForHost(result.config, domain);
+  // The page it was going to decides: a rule or a pass can be for a subdomain.
+  entry = restrictionForHost(result.config, hostFromUrl(back) ?? domain);
   const canAsk = Boolean(entry && result.config.askAi);
   if (!canAsk) { $("need").hidden = true; $("ask").hidden = true; }
   else if ($("ask").hidden) $("need").hidden = false;
