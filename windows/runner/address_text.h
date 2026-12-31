@@ -56,11 +56,8 @@ inline bool SameSite(const std::wstring& a, const std::wstring& b) {
   return bare(a) == bare(b);
 }
 
-// The site in front when the bar shows [shown] and showed [before] until now,
-// going by the [pages]' own addresses. Without any, what the bar shows.
-inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>& shown,
-                                              const std::optional<std::wstring>& before,
-                                              const std::vector<std::wstring>& pages) {
+// The sites of [pages], empty for one that is no website.
+inline std::vector<std::wstring> PageHosts(const std::vector<std::wstring>& pages) {
   std::vector<std::wstring> hosts;
   for (const auto& page : pages) {
     // Chrome's list of suggestions is a page of its own.
@@ -70,6 +67,15 @@ inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>&
     if (host == L"ntp.msn.com") host.clear();
     hosts.push_back(std::move(host));
   }
+  return hosts;
+}
+
+// The site in front when the bar shows [shown] and showed [before] until now,
+// going by the [pages]' own addresses. Without any, what the bar shows.
+inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>& shown,
+                                              const std::optional<std::wstring>& before,
+                                              const std::vector<std::wstring>& pages) {
+  const auto hosts = PageHosts(pages);
   if (hosts.empty()) return shown;
   for (const auto& site : {shown, before}) {
     if (!site || site->empty()) continue;
@@ -78,12 +84,43 @@ inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>&
     }
   }
   // With no website in the bar, a page that is new is a new tab: some search
-  // engines have their own.
-  if (shown && shown->empty()) return L"";
+  // engines have their own. Without a site from before, nothing says it is new.
+  if (shown && shown->empty() && before) return L"";
   for (const auto& host : hosts) {
     if (!host.empty()) return host;
   }
   return L"";
+}
+
+// How long after the last change to its text a bar with the keyboard focus
+// counts as being typed in. As typingGrace in lib/app_controller.dart.
+constexpr unsigned long long kTypingGraceMs = 5000;
+
+// What a bar with the keyboard focus says about the site in front.
+struct FocusedBar {
+  std::optional<std::wstring> site;
+  // Another address is being typed, or was just cleared, over [site].
+  bool typing = false;
+};
+
+// Reads a bar with the keyboard focus that holds [text], over the site read
+// [before]. While it is being typed in, that site stays. Once its text is left
+// alone, [typed] no more, the [pages] on screen decide alone, so a cleared or
+// half-typed bar hides no site.
+inline FocusedBar ReadFocusedBar(const std::wstring& text, const std::optional<std::wstring>& before,
+                                 const std::vector<std::wstring>& pages, bool typed) {
+  const auto shown = HostOf(text);
+  if (!typed) {
+    if (PageHosts(pages).empty()) return {text.empty() ? std::optional<std::wstring>(L"") : before, false};
+    const bool site_shown = shown && !shown->empty();
+    return {SiteOnPage(site_shown ? shown : std::nullopt, before, pages), false};
+  }
+  if (text.empty()) {
+    // A new tab, unless the site from before is still there.
+    const auto site = SiteOnPage(shown, before ? before : std::optional<std::wstring>(L""), pages);
+    return {site, site && !site->empty()};
+  }
+  return {before, before && !before->empty() && !(shown && SameSite(*shown, *before))};
 }
 
 #endif  // RUNNER_ADDRESS_TEXT_H_
