@@ -13,12 +13,17 @@ begin
 end;
 $$;
 begin;
+insert into auth.sessions(id,user_id,created_at) values
+ ('11111111-1111-4111-8111-11111111111b','11111111-1111-4111-8111-111111111111',now()-interval '1 day');
 set role authenticated;
 select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',false);
 select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 insert into public.devices(user_id,id,label,platform) values
- ('11111111-1111-4111-8111-111111111111','desktop','Desktop','Windows'),
+ ('11111111-1111-4111-8111-111111111111','desktop','Desktop','Windows');
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111b"}',false);
+insert into public.devices(user_id,id,label,platform) values
  ('11111111-1111-4111-8111-111111111111','phone','Phone','Android');
+select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
 
 do $$
 declare
@@ -199,7 +204,11 @@ begin
     ('over a minute left, sender is behind',interval '61 seconds', '{}',                       'next',       interval '62 seconds',  interval '25 minutes', false, false),
     ('paused, other session',               interval '-1 minute',  '{"paused_left_ms":60000}', 'next',       interval '0',           interval '25 minutes', true,  false),
     ('paused, other session, behind',       interval '-1 minute',  '{"paused_left_ms":60000}', 'next',       interval '0',           interval '25 minutes', false, false),
-    ('paused, resumed by a fast clock',     interval '5 seconds',  '{"paused_left_ms":60000}', 'shared+2',   interval '10 seconds',  interval '25 minutes', true,  true)
+    ('paused, resumed by a fast clock',     interval '5 seconds',  '{"paused_left_ms":60000}', 'shared+2',   interval '10 seconds',  interval '25 minutes', true,  true),
+    ('paused, resumed',                     interval '-1 minute',  '{"paused_left_ms":60000}', 'shared+2',   interval '0',           interval '25 minutes', true,  true),
+    ('paused, resumed by a device behind',  interval '-1 minute',  '{"paused_left_ms":60000}', 'shared+2',   interval '0',           interval '25 minutes', false, false),
+    ('finished, overlapping resume, behind',interval '-1 minute',  '{}',                       'shared+2',   interval '-2 minutes',  interval '25 minutes', false, false),
+    ('finished, overlapping, current',      interval '-1 minute',  '{}',                       'shared+2',   interval '-2 minutes',  interval '25 minutes', true,  true)
   ) as cases(name, stored_end, extra, id, started, ended, current, applied) loop
     select revision into version from public.shared_state where kind='focus' and id='active';
     perform public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',version,'value',null)),owner);
