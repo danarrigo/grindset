@@ -257,6 +257,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) => (answer = Completer()).future;
       await ask(tester, 'web:youtube.com');
       expect(find.textContaining('open YouTube, say why.'), findsOneWidget);

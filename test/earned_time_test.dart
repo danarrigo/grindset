@@ -186,6 +186,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) async {
         expect(because, 'because no earned time is left');
         return (allow: true, message: 'Okay.', minutes: minutes);

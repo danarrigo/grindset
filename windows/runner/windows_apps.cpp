@@ -188,6 +188,36 @@ std::optional<std::vector<uint8_t>> IconPng(const std::wstring& path) {
 }
 }  // namespace
 
+namespace {
+std::optional<DWORD> ProcessIntegrityLevel(HANDLE process) {
+  HANDLE token = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return std::nullopt;
+  DWORD size = 0;
+  GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
+  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
+    CloseHandle(token);
+    return std::nullopt;
+  }
+  std::vector<BYTE> buffer(size);
+  const bool ok = GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size) != FALSE;
+  CloseHandle(token);
+  if (!ok) return std::nullopt;
+  const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer.data());
+  if (!label->Label.Sid || !IsValidSid(label->Label.Sid)) return std::nullopt;
+  const auto count = *GetSidSubAuthorityCount(label->Label.Sid);
+  if (count == 0) return std::nullopt;
+  return *GetSidSubAuthority(label->Label.Sid, count - 1);
+}
+}  // namespace
+bool CanSendInputToProcess(DWORD target_pid) {
+  const auto own = ProcessIntegrityLevel(GetCurrentProcess());
+  if (!own) return false;
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target_pid);
+  if (!process) return false;
+  const auto target = ProcessIntegrityLevel(process);
+  CloseHandle(process);
+  return target.has_value() && *target <= *own;
+}
 bool IsProtectedWindowsApp(const std::wstring& executable) {
   static const wchar_t* names[] = {
     L"grindset.exe", L"explorer.exe", L"taskmgr.exe", L"dwm.exe", L"csrss.exe",

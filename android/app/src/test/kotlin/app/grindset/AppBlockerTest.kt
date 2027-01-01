@@ -132,10 +132,72 @@ class AppBlockerTest {
     }
 
     @Test
-    fun aCrashLongAfterADialogIsGoneBeforeAnythingElseResumes() {
+    fun aCrashLongAfterADialogIsGoneOnceTheNextActivityResumes() {
+        val crash = arrayOf(resume(main, 0L), pause(main, 1_000L), resume(main, 2_000L), stop(main, 21_001L))
+        // Until then it may be an older activity of its class that stopped late.
+        assertEquals(listOf("com.example.app"), inFront(*crash))
+        assertEquals(listOf("com.launcher"), inFront(*crash, resume(home, 21_003L)))
+    }
+
+    @Test
+    fun anOlderActivityThatStopsLateLeavesTheNewOneInFront() {
+        for (late in listOf(19_000L, 20_001L, 60_000L, 7_200_000L)) {
+            val events = arrayOf(resume(main, 0L), pause(main, 1_000L), resume(main, 1_100L), stop(main, 1_000L + late))
+            assertEquals("$late ms", listOf("com.example.app"), inFront(*events))
+            // Nor does its end, which can come later still.
+            val destroyed = event(AppBlocker.EVENT_ACTIVITY_DESTROYED, main, 1_000L + 2 * late)
+            assertEquals("$late ms", listOf("com.example.app"), inFront(*events, destroyed))
+            // Another app opened much later does not make it look like a crash.
+            assertEquals("$late ms", listOf("com.example.app", "com.launcher"), inFront(*events, resume(home, 11_001L + late)))
+            // Once it is left itself, it is gone.
+            assertEquals(emptyList<String>(), inFront(*events, pause(main, 1_001L + late), stop(main, 1_500L + late)))
+        }
+    }
+
+    @Test
+    fun severalOlderActivitiesThatStopLateLeaveTheNewOneInFront() {
+        assertEquals(
+            listOf("com.example.app"),
+            inFront(
+                resume(main, 0L), pause(main, 1_000L), resume(main, 1_100L), pause(main, 2_000L), resume(main, 2_100L),
+                stop(main, 40_000L), stop(main, 50_000L),
+            ),
+        )
+        // One more stop than there were older ones is its own.
         assertEquals(
             emptyList<String>(),
-            inFront(resume(main, 0L), pause(main, 1_000L), resume(main, 2_000L), stop(main, 21_001L)),
+            inFront(resume(main, 0L), pause(main, 1_000L), resume(main, 1_100L), stop(main, 40_000L), stop(main, 50_000L)),
+        )
+    }
+
+    @Test
+    fun aBlockLastsAsLongAsItWasUpWhateverTheClockSays() {
+        val start = 1_000_000L
+        assertEquals(start + 30_000L, blockEnd(start, 30_000L, start + 30_000L))
+        // Set 5 hours ahead while the block screen was up for 30 seconds.
+        assertEquals(start + 30_000L, blockEnd(start, 30_000L, start + 5 * 3_600_000L))
+        // Set back: never after now.
+        assertEquals(start + 10_000L, blockEnd(start, 30_000L, start + 10_000L))
+        assertEquals(start - 60_000L, blockEnd(start, 30_000L, start - 60_000L))
+    }
+
+    @Test
+    fun periodsThatEndInTheFutureAreDropped() {
+        val now = 10 * 3_600_000L
+        val past = Triple("com.example.video", now - 60_000L, now)
+        val corrected = Triple("com.example.video", now - 60_000L, now + 2_000L)
+        assertEquals(
+            listOf(past, corrected),
+            pastPeriods(
+                listOf(
+                    past, corrected,
+                    Triple("com.example.video", now - 60_000L, now + 5 * 3_600_000L),
+                    Triple("com.example.video", now + 3_600_000L, now + 7_200_000L),
+                    Triple("com.example.video", now - 60_000L, Long.MAX_VALUE),
+                    Triple("com.example.video", now, now),
+                ),
+                now,
+            ),
         )
     }
 

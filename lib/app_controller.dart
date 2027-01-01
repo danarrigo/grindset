@@ -63,13 +63,16 @@ typedef StudySession = ({
 typedef UnlockVerdict = ({bool allow, String message, int? minutes});
 
 /// Asks an AI whether [reason] is good enough to [what] while blocking is
-/// on [because]. May throw an exception whose message is for people.
+/// on [because]. With [forPass], a yes lets one pass for [source] sync. May
+/// throw an exception whose message is for people.
 typedef UnlockJudge = Future<UnlockVerdict> Function({
   required String what,
   required String because,
   required String reason,
   required String localTime,
   required int unlocksToday,
+  required String source,
+  required bool forPass,
 });
 
 class AppController extends ChangeNotifier {
@@ -423,6 +426,8 @@ class AppController extends ChangeNotifier {
           '${const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][local.weekday - 1]} '
           '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}',
       unlocksToday: unlocksToday.length,
+      source: passTarget(source),
+      forPass: true,
     );
     if (!verdict.allow) return verdict;
     if (dialogOpen?.call() == false) {

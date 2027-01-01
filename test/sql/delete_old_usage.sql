@@ -10,9 +10,9 @@ do $$ begin
   end if;
 end $$;
 begin;
-insert into public.devices(user_id,id,label,platform) values
-  ('11111111-1111-4111-8111-111111111111','pc','PC','Windows'),
-  ('22222222-2222-4222-8222-222222222222','phone','Phone','Android');
+insert into public.devices(user_id,id,label,platform,session_id) values
+  ('11111111-1111-4111-8111-111111111111','pc','PC','Windows','11111111-1111-4111-8111-11111111111a'),
+  ('22222222-2222-4222-8222-222222222222','phone','Phone','Android','22222222-2222-4222-8222-22222222222a');
 insert into public.usage_intervals(user_id,id,device_id,source,started_at,ended_at) values
   ('11111111-1111-4111-8111-111111111111','outside','pc','web:example.com',now()-interval '30 days 1 hour',now()-interval '30 days 1 second'),
   ('11111111-1111-4111-8111-111111111111','exactly','pc','web:example.com',now()-interval '30 days 1 hour',now()-interval '30 days'),

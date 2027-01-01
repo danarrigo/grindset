@@ -231,6 +231,8 @@ void main() {
           required reason,
           required localTime,
           required unlocksToday,
+          required source,
+          required forPass,
         }) async {
           asked = '$what $because: $reason';
           return (allow: true, message: 'Okay.', minutes: 5);
@@ -299,6 +301,8 @@ void main() {
       required reason,
       required localTime,
       required unlocksToday,
+      required source,
+      required forPass,
     }) async => (allow: false, message: 'No', minutes: null);
     changes.value++;
     await tester.pumpAndSettle();
@@ -875,6 +879,8 @@ void main() {
       required reason,
       required localTime,
       required unlocksToday,
+      required source,
+      required forPass,
     }) async => (allow: false, message: 'No', minutes: null);
     expect(await explained(), (breaks: true, ai: true));
 
@@ -3109,6 +3115,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) async => (allow: false, message: 'No', minutes: null);
       controller.blockedSource = 'windows:discord.exe';
       controller.blockMessage = 'Lock hours';
@@ -3364,6 +3372,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) => decision.future;
       controller.blockedSource = 'windows:discord.exe';
       controller.blockMessage = 'Focus session';
@@ -3449,6 +3459,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) => decision.future;
       viewport(tester, const Size(1120, 900));
       if (controller.tracker.isWindows) {

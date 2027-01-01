@@ -4,6 +4,24 @@ import {readFileSync} from "node:fs";
 
 const manifest = JSON.parse(readFileSync(new URL("manifest.json", import.meta.url), "utf8"));
 
+// The background's own heartbeats run only when a test says so.
+const beats = new Set();
+const {setTimeout: startTimer, clearTimeout: stopTimer} = globalThis;
+globalThis.setTimeout = (run, delay, ...rest) => {
+  if (delay !== 5000 && delay !== 7500) return startTimer(run, delay, ...rest);
+  const beat = {run, delay};
+  beats.add(beat);
+  return beat;
+};
+globalThis.clearTimeout = timer => { if (!beats.delete(timer)) stopTimer(timer); };
+const settle = () => new Promise(resolve => startTimer(resolve, 20));
+async function nextBeat() {
+  const [beat] = beats;
+  beats.delete(beat);
+  beat.run();
+  await settle();
+}
+
 // Source: the approved plan's update notice. The extension tells the app its
 // manifest version, so the app can say when it is out of date.
 test("the rules request names the browser and the manifest version", async () => {
@@ -722,4 +740,118 @@ test("an answer to an old token does not remove the one paired meanwhile", async
   await listeners.alarm();
   assert.ok(removed > 0, "a refused current token is still removed");
   assert.equal(token, undefined);
+});
+
+function beatFixture() {
+  beats.clear();
+  const listeners = {};
+  const event = name => ({addListener: listener => { listeners[name] = listener; }});
+  const sent = [];
+  const state = {
+    tab: {id: 1, windowId: 10, active: true, url: "https://docs.example.com/paper.pdf"},
+    focused: true, idle: "active", token: "paired", status: 200,
+  };
+  globalThis.chrome = {
+    runtime: {getManifest: () => manifest, getURL: path => `chrome-extension://fixture/${path}`, onMessage: event("message"), onInstalled: event("installed"), onStartup: event("startup")},
+    storage: {local: {get: async () => ({token: state.token}), set: async () => {}, remove: async () => { state.token = undefined; }}},
+    declarativeNetRequest: {getDynamicRules: async () => [], updateDynamicRules: async () => {}},
+    action: {setBadgeBackgroundColor: async () => {}, setBadgeText: async () => {}, setTitle: async () => {}},
+    tabs: {query: async () => [state.tab], onActivated: event("activated"), onUpdated: event("updated")},
+    windows: {get: async () => ({focused: state.focused}), onFocusChanged: event("focus")},
+    idle: {queryState: async () => state.idle, onStateChanged: event("idle")},
+    alarms: {onAlarm: event("alarm")},
+  };
+  globalThis.fetch = async (url, init = {}) => {
+    if (new URL(url).pathname === "/v1/heartbeat") sent.push(JSON.parse(init.body));
+    return {ok: state.status === 200, status: state.status, json: async () => ({enabled: false})};
+  };
+  return {listeners, sent, state};
+}
+
+test("a tab without heartbeat.js is reported every 5 seconds while in use", async () => {
+  const {listeners, sent, state} = beatFixture();
+  await import("./background.js?case=beats");
+  assert.equal(beats.size, 0);
+  for (const wakeUp of [
+    () => listeners.activated(),
+    () => listeners.focus(),
+    () => listeners.alarm(),
+    () => listeners.updated(1, {status: "complete"}, state.tab),
+  ]) {
+    beats.clear();
+    await wakeUp();
+    assert.deepEqual([...beats].map(beat => beat.delay), [5000]);
+  }
+  sent.length = 0;
+  await nextBeat();
+  await nextBeat();
+  await nextBeat();
+  assert.deepEqual(sent.map(beat => beat.domain), Array(3).fill("docs.example.com"));
+  assert.ok(sent.every(beat => beat.focused && !beat.mediaPlaying));
+  // A passing problem does not end them.
+  state.status = 500;
+  await nextBeat();
+  state.status = 200;
+  assert.equal(beats.size, 1);
+
+  state.tab = {...state.tab, audible: true};
+  await nextBeat();
+  assert.equal(sent.at(-1).mediaPlaying, true);
+});
+
+test("those reports stop when the tab is not in use, and start again", async () => {
+  const {listeners, state} = beatFixture();
+  await import("./background.js?case=beats-stop");
+  for (const change of [
+    {focused: false},
+    {idle: "idle"},
+    {idle: "locked"},
+    {tab: {...state.tab, url: "chrome://settings/"}},
+  ]) {
+    await listeners.activated();
+    assert.equal(beats.size, 1);
+    const before = {...state};
+    Object.assign(state, change);
+    await nextBeat();
+    assert.equal(beats.size, 0, JSON.stringify(change));
+    Object.assign(state, before);
+  }
+  // Someone who only watches is idle too.
+  state.idle = "idle";
+  state.tab.audible = true;
+  await listeners.idle();
+  assert.equal(beats.size, 1);
+  // Losing the window ends them at once, without waiting for the next one.
+  state.focused = false;
+  await listeners.focus();
+  assert.equal(beats.size, 0);
+
+  state.focused = true;
+  await listeners.focus();
+  state.status = 401;
+  await nextBeat();
+  assert.equal(beats.size, 0);
+  await listeners.alarm();
+  assert.equal(beats.size, 0, "An unpaired browser does not report.");
+});
+
+test("a page that reports itself is not reported twice", async () => {
+  const {listeners, sent, state} = beatFixture();
+  await import("./background.js?case=beats-page");
+  await listeners.activated();
+  const heartbeat = tab => new Promise(reply => {
+    listeners.message({type: "heartbeat", focused: true, mediaPlaying: true}, {tab, frameId: 0}, reply);
+  });
+  await heartbeat(state.tab);
+  await heartbeat(state.tab);
+  // Put off until after the page's own next heartbeat.
+  assert.deepEqual([...beats].map(beat => beat.delay), [7500]);
+  await heartbeat({id: 2, windowId: 10});
+  assert.deepEqual([...beats].map(beat => beat.delay), [7500], "A tab in the background changes nothing.");
+  // Once the page falls silent, what it last said about media is out of date.
+  sent.length = 0;
+  await nextBeat();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].mediaPlaying, false);
+  assert.deepEqual([...beats].map(beat => beat.delay), [5000]);
 });

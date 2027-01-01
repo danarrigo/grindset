@@ -81,11 +81,24 @@ class _CloudServer {
   final studyDeletes = <String>[];
   Map<String, dynamic>? earnedTime;
   final earnedUploads = <Map<String, dynamic>>[];
+  final earnedExpected = <String?>[];
+  void Function()? beforeEarnedSave;
   // The time the server's trigger gives a row turned on.
   DateTime earnedClock = DateTime.utc(2026, 11, 10, 10, 1);
   // Whether the server remembers the start of a row that is turned off.
   bool earnedKeepsStart = true;
   bool failEarnedOn = false;
+
+  /// The devices that registered. Unlike [deviceLabels], which always lists a
+  /// phone, these say whether anyone else joined the account.
+  final registered = <String>{};
+
+  // Like touch_earned_time(): every save has a later time than the last.
+  int _earnedSaves = 0;
+  String _earnedStamp() => DateTime.utc(2026, 11, 10)
+      .add(Duration(microseconds: ++_earnedSaves))
+      .toIso8601String()
+      .replaceFirst('Z', '+00:00');
 
   /// Like set_earned_time_enabled_at().
   Map<String, dynamic> _saveEarnedTime(Map<String, dynamic> row) {
@@ -117,6 +130,7 @@ class _CloudServer {
       'user_id': row['user_id'],
       'enabled': row['enabled'],
       'focus_minutes': row['focus_minutes'],
+      'updated_at': _earnedStamp(),
       'enabled_at': enabledAt,
       if (earnedKeepsStart) ...{
         'turned_off_at': turnedOffAt,
@@ -554,10 +568,16 @@ class _CloudServer {
           afterUsagePage?.call();
         }
       } else if (path == '/rest/v1/devices' && request.method == 'GET') {
-        final labels = Map.of(deviceLabels);
+        final others = request.uri.queryParameters['id'];
+        final labels = others != null && others.startsWith('neq.')
+            ? {
+                for (final id in registered)
+                  if (id != others.substring(4)) id: deviceLabels[id]!,
+              }
+            : Map.of(deviceLabels);
         if (!(devicesArrived?.isCompleted ?? true)) devicesArrived!.complete();
         await devicesGate?.future;
-        final entries = trackAllDevices
+        final entries = trackAllDevices || (others?.startsWith('neq.') ?? false)
             ? labels.entries
             : labels.entries.where((e) => e.key == 'phone');
         response = [
@@ -588,6 +608,7 @@ class _CloudServer {
           };
         } else {
           deviceDelay?.call();
+          registered.addAll(upserted.map((row) => row['id'] as String));
           response = [
             for (final row in upserted)
               {
@@ -626,8 +647,15 @@ class _CloudServer {
           'enabled': params['p_enabled'],
           'focus_minutes': params['p_focus_minutes'],
         };
+        final expected = params['p_expected_updated_at'] as String?;
+        earnedExpected.add(expected);
+        beforeEarnedSave?.call();
         earnedUploads.add(Map.of(row));
-        if (failEarnedOn && row['enabled'] == true) {
+        if (expected != null &&
+            earnedTime != null &&
+            earnedTime!['updated_at'] != expected) {
+          response = earnedTime!;
+        } else if (failEarnedOn && row['enabled'] == true) {
           request.response.statusCode = 500;
           response = {'code': 'OFFLINE_TEST', 'message': 'Network unavailable'};
         } else {
@@ -638,6 +666,7 @@ class _CloudServer {
           response = earnedTime!;
         }
       } else if (path == '/rest/v1/earned_time') {
+        earnedTime?.putIfAbsent('updated_at', _earnedStamp);
         response = [?earnedTime];
       } else if (path == '/functions/v1/unlock-check') {
         unlockRequests.add(Map<String, dynamic>.from(jsonDecode(body) as Map));
@@ -810,6 +839,8 @@ void main() {
       required reason,
       required localTime,
       required unlocksToday,
+      required source,
+      required forPass,
     }) async => (allow: true, message: 'Okay.', minutes: 10);
     await phone.requestPass(video, name: 'YouTube', reason: 'Class');
     await store.putUsage(
@@ -1036,13 +1067,18 @@ void main() {
   test(
     'the AI unlock check sends the reason and returns the verdict',
     () async {
-      Future<({bool allow, String message, int? minutes})> ask() =>
+      Future<({bool allow, String message, int? minutes})> ask({
+        String source = 'web:youtube.com',
+        bool forPass = true,
+      }) =>
           sync.checkUnlock(
             what: 'end this focus session early',
             because: 'during your focus session',
             reason: 'Teacher needs the YouTube link',
             localTime: 'Tue 10:05 AM',
             unlocksToday: 1,
+            source: source,
+            forPass: forPass,
           );
       final allowed = await ask();
       expect(allowed.allow, isTrue);
@@ -1053,7 +1089,16 @@ void main() {
         'reason': 'Teacher needs the YouTube link',
         'localTime': 'Tue 10:05 AM',
         'unlocksToday': 1,
+        'source': 'web:youtube.com',
+        'forPass': true,
       });
+      await ask(forPass: false);
+      expect(server.unlockRequests.last, containsPair('forPass', false));
+      // A pass for a source the server refuses never syncs, so it gets none.
+      await ask(source: 'windows:setup.tmp');
+      expect(server.unlockRequests.last, containsPair('forPass', false));
+      expect(server.unlockRequests.last, isNot(contains('source')));
+      server.unlockRequests.removeRange(1, 3);
 
       server.unlockResponse = {'allow': true, 'message': 'Okay.', 'minutes': 3};
       expect((await ask()).minutes, 3);
@@ -1853,6 +1898,145 @@ void main() {
     await desktop.reloadSharedState();
     expect(desktop.earnedTimeEnabled, isFalse);
     expect(desktop.focusPerEarnedMinute, 10);
+  });
+
+  group('an edit of earned time made', () {
+    late AppController desktop;
+    late AppController phone;
+    late CloudSync phoneSync;
+
+    setUp(() async {
+      final warning = driftRuntimeOptions.dontWarnAboutMultipleDatabases;
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      final phoneStore = LocalStore.memory();
+      phoneSync = CloudSync(client: client, store: phoneStore);
+      desktop = AppController(store: store, tracker: NativeTracker());
+      phone = AppController(store: phoneStore, tracker: NativeTracker());
+      await desktop.initialize(poll: false);
+      await phone.initialize(poll: false);
+      addTearDown(() async {
+        driftRuntimeOptions.dontWarnAboutMultipleDatabases = warning;
+        desktop.dispose();
+        phone.dispose();
+        await phoneSync.close();
+        await phoneStore.close();
+      });
+    });
+
+    Future<void> synced(AppController c) async {
+      await (c == phone ? phoneSync : sync).synchronize(
+        deviceId: c.deviceId,
+        platform: c == phone ? 'Android' : 'Windows',
+        since: since,
+      );
+      await c.reloadSharedState();
+    }
+
+    test('before joining an account that never saved it loses to its default, '
+        'so strict mode still holds', () async {
+      await desktop.setStrictMode(true);
+      await synced(desktop);
+      expect(server.earnedTime, isNull);
+
+      await phone.setEarnedTime(enabled: false, focusMinutes: 1);
+      await synced(phone);
+      expect(server.earnedUploads, isEmpty);
+      expect(server.earnedTime, isNull);
+      expect(phone.strictMode, isTrue);
+      expect(phone.earnedTimeEnabled, isTrue);
+      expect(phone.focusPerEarnedMinute, desktop.focusPerEarnedMinute);
+      await synced(phone);
+      await synced(desktop);
+      expect(server.earnedUploads, isEmpty);
+      expect(desktop.earnedTimeEnabled, isTrue);
+
+      // Once it joined, its changes count.
+      await phone.setEarnedTime(enabled: true, focusMinutes: 9);
+      await synced(phone);
+      expect(server.earnedExpected, ['-infinity']);
+      await synced(desktop);
+      expect(desktop.focusPerEarnedMinute, 9);
+    });
+
+    test('while it joins such an account loses too', () async {
+      await synced(desktop);
+      server.devicesArrived = Completer<void>();
+      server.devicesGate = Completer<void>();
+      await phone.setEarnedTime(enabled: false, focusMinutes: 1);
+      final joining = synced(phone);
+      await server.devicesArrived!.future;
+      await phone.setEarnedTime(enabled: false, focusMinutes: 2);
+      server.devicesGate!.complete();
+      await joining;
+      await synced(phone);
+      expect(server.earnedUploads, isEmpty);
+      expect(phone.earnedTimeEnabled, isTrue);
+    });
+
+    test('on the first device of an account is saved', () async {
+      await desktop.setEarnedTime(enabled: false, focusMinutes: 3);
+      await synced(desktop);
+      expect(server.earnedTime, containsPair('enabled', false));
+      expect(desktop.earnedTimeEnabled, isFalse);
+    });
+
+    test('offline loses to a newer one from another device', () async {
+      await desktop.setEarnedTime(enabled: true, focusMinutes: 5);
+      await synced(desktop);
+      await synced(phone);
+      await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
+      await phone.setEarnedTime(enabled: true, focusMinutes: 20);
+      await synced(phone);
+      final saved = Map.of(server.earnedTime!);
+      await synced(desktop);
+      expect(server.earnedTime, saved);
+      expect(desktop.earnedTimeEnabled, isTrue);
+      expect(desktop.focusPerEarnedMinute, 20);
+      expect(await store.setting('earned_time_pending'), 'false');
+      // The next one is made over what it now knows.
+      await desktop.setEarnedTime(enabled: true, focusMinutes: 30);
+      await synced(desktop);
+      expect(server.earnedExpected.last, saved['updated_at']);
+      expect(server.earnedTime, containsPair('focus_minutes', 30));
+    });
+
+    test('offline loses to the first one the account ever saved', () async {
+      await synced(desktop);
+      await synced(phone);
+      await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
+      await phone.setEarnedTime(enabled: true, focusMinutes: 20);
+      await synced(phone);
+      await synced(desktop);
+      expect(server.earnedTime, containsPair('enabled', true));
+      expect(desktop.earnedTimeEnabled, isTrue);
+      expect(desktop.focusPerEarnedMinute, 20);
+    });
+
+    test('offline loses to one saved just before its own upload', () async {
+      await desktop.setEarnedTime(enabled: true, focusMinutes: 5);
+      await synced(desktop);
+      await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
+      server.beforeEarnedSave = () => server.earnedTime = {
+        ...server.earnedTime!,
+        'focus_minutes': 20,
+        'updated_at': '2026-11-10T12:00:00+00:00',
+      };
+      await synced(desktop);
+      expect(server.earnedTime, containsPair('enabled', true));
+      expect(desktop.earnedTimeEnabled, isTrue);
+      expect(desktop.focusPerEarnedMinute, 20);
+    });
+
+    test('in version 1.23.0 and never sent loses to the account', () async {
+      await desktop.setEarnedTime(enabled: true, focusMinutes: 5);
+      await synced(desktop);
+      await desktop.setEarnedTime(enabled: false, focusMinutes: 5);
+      // That version did not keep what it last saw.
+      await store.saveSetting('earned_time_seen', '');
+      await synced(desktop);
+      expect(server.earnedTime, containsPair('enabled', true));
+      expect(desktop.earnedTimeEnabled, isTrue);
+    });
   });
 
   test('the server sets when earned time was turned on, and every device '
@@ -3367,6 +3551,8 @@ void main() {
         required reason,
         required localTime,
         required unlocksToday,
+        required source,
+        required forPass,
       }) async => (allow: true, message: 'Okay.', minutes: 10);
       await desktop.requestPass(client, name: 'League', reason: 'Cup');
       expect(desktop.restrictionForSource(match), isNull);

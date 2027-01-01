@@ -128,6 +128,40 @@ class UsageReaderTest {
     }
 
     @Test
+    fun anOlderActivityThatStopsLateKeepsTheNewOneTracked() {
+        val pkg = "com.example.reader"
+        val records = mutableListOf<Triple<String, Long, Long>>()
+        val replay = ForegroundReplay(ResumedActivities(stopEvents = true)) { app, start, end -> records.add(Triple(app, start, end)) }
+        for ((type, at) in listOf(
+            UsageEvents.Event.ACTIVITY_RESUMED to 1_000L,
+            UsageEvents.Event.ACTIVITY_PAUSED to 2_000L,
+            UsageEvents.Event.ACTIVITY_RESUMED to 2_100L,
+            UsageEvents.Event.ACTIVITY_STOPPED to 32_000L,
+        )) replay.apply(type, pkg, "$pkg/Main", at)
+        replay.close(600_000L)
+        assertEquals(listOf(Triple(pkg, 1_000L, 600_000L)), records)
+    }
+
+    @Test
+    fun aBlockWithTheClockSetAheadRemovesOnlyTheTimeItCovered() {
+        val pkg = "com.example.video"
+        val block = Triple(pkg, 1_000L, blockEnd(1_000L, 30_000L, 18_001_000L))
+        assertEquals(listOf(31_000L to 18_100_000L), withoutBlocked(pkg, 1_000L, 18_100_000L, listOf(block)))
+    }
+
+    @Test
+    fun aBlockStillUpCoversItsTimeBeforeAndAfterTheClockWasSet() {
+        val pkg = "com.example.video"
+        fun used(start: Long, end: Long, now: Long) = withoutBlocked(pkg, start, end, openPeriods(pkg, 100_000L, 30_000L, now))
+        assertEquals(listOf(90_000L to 100_000L), used(90_000L, 130_000L, 130_000L))
+        // 2 seconds ahead, and then hours ahead.
+        assertEquals(emptyList<Pair<Long, Long>>(), used(100_000L, 132_000L, 132_000L))
+        assertEquals(listOf(130_000L to 18_070_000L), used(100_000L, 18_100_000L, 18_100_000L))
+        // Set back.
+        assertEquals(listOf(40_000L to 50_000L), used(40_000L, 80_000L, 80_000L))
+    }
+
+    @Test
     fun aCrashEndsUse() {
         val pkg = "com.example.video"
         assertEquals(

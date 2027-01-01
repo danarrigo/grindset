@@ -45,9 +45,16 @@ reset role;
 insert into public.unlock_checks(user_id,checked_at,allowed)
   values('11111111-1111-4111-8111-111111111111',now()-interval '2 minutes',true);
 set role authenticated;
--- A check allowed before minutes were recorded covers up to 30.
-insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
-  values(auth.uid(),'legacy','phone','web:example.com',now(),now()+interval '30 minutes');
+-- A check without minutes was not for a pass.
+do $$
+declare denied boolean := false;
+begin
+  begin
+    insert into public.ai_passes(user_id,id,device_id,source,started_at,ended_at)
+      values(auth.uid(),'no-minutes','phone','web:example.com',now(),now()+interval '1 minute');
+  exception when insufficient_privilege then denied := true; end;
+  if not denied then raise exception 'A check that was not for a pass covered one'; end if;
+end $$;
 reset role;
 insert into public.unlock_checks(user_id,checked_at,allowed,pass_minutes)
   values('11111111-1111-4111-8111-111111111111',now()-interval '3 minutes',true,60);
@@ -105,7 +112,7 @@ end $$;
 do $$ begin
   if (select pass_id from public.unlock_checks where pass_minutes = 60) <> 'music'
      or (select pass_id from public.unlock_checks where pass_minutes = 5) <> 'p1'
-     or (select pass_id from public.unlock_checks where pass_minutes is null) <> 'legacy'
+     or (select pass_id from public.unlock_checks where pass_minutes is null) is not null
      or exists(select 1 from public.unlock_checks where not allowed and pass_id is not null)
      or exists(select 1 from public.unlock_checks where checked_at < now()-interval '12 hours' and pass_id is not null)
      or exists(select 1 from public.unlock_checks

@@ -162,6 +162,8 @@ void main() {
       required reason,
       required localTime,
       required unlocksToday,
+      required source,
+      required forPass,
     }) async => (allow: true, message: 'Okay.', minutes: 10);
     await phone.requestPass('web:game.test', name: 'game.test', reason: 'Raid');
     expect(alerts.shown, ['game.test 10 2026-11-10T10:10:00.000Z']);
@@ -227,6 +229,8 @@ void main() {
             required reason,
             required localTime,
             required unlocksToday,
+            required source,
+            required forPass,
           }) async {
             asked.add('$what / $because / $reason / $localTime');
             return answer;

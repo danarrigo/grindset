@@ -55,6 +55,9 @@ object AppBlocker {
     @Volatile private var lastSources: Set<String> = emptySet()
     @Volatile private var system: Pair<Long, Set<String>>? = null
     private var blockedSince = 0L
+
+    /** [blockedSince] by elapsedRealtime, which changing the clock does not move. */
+    private var blockedSinceMono = 0L
     private var notedAtMono = 0L
     private var notedAtWall = 0L
 
@@ -145,15 +148,23 @@ object AppBlocker {
      */
     fun blockedPeriods(context: Context): List<Triple<String, Long, Long>> = synchronized(blockLock) {
         flushOrphanedBlockLocked(context)
-        val periods = readStoredPeriodsLocked(context).toMutableList()
+        val now = System.currentTimeMillis()
+        val stored = readStoredPeriodsLocked(context)
+        val periods = pastPeriods(stored, now).toMutableList()
+        // One from a wrong clock must not count once its time comes.
+        if (periods.size < stored.size) prefs(context).edit().putString(PERIODS, encodeBlockedPeriods(periods)).apply()
         val pkg = blocked?.removePrefix("android:")
-        if (pkg != null && blockedSince > 0L) periods.add(Triple(pkg, blockedSince, Long.MAX_VALUE))
+        if (pkg != null && blockedSince > 0L) {
+            periods.addAll(openPeriods(pkg, blockedSince, blockedForLocked(), now))
+        }
         periods
     }
 
+    private fun blockedForLocked() = SystemClock.elapsedRealtime() - blockedSinceMono
+
     private fun recordPeriodLocked(context: Context, pkg: String, start: Long, end: Long) {
         if (end <= start) return
-        val kept = readStoredPeriodsLocked(context).filter { it.third > it.second }
+        val kept = pastPeriods(readStoredPeriodsLocked(context), System.currentTimeMillis())
         val all = withRecordedPeriod(kept, pkg, start, end, KEEP_MS)
         prefs(context).edit().putString(PERIODS, encodeBlockedPeriods(all)).apply()
     }
@@ -488,7 +499,10 @@ object AppBlocker {
         val shownAt = System.currentTimeMillis()
         val startedAt = synchronized(blockLock) {
             // The same block goes on under its new text.
-            if (replaced == null) blockedSince = shownAt
+            if (replaced == null) {
+                blockedSince = shownAt
+                blockedSinceMono = SystemClock.elapsedRealtime()
+            }
             blocked = target
             overlay = content
             prefs(app).edit().putString(ACTIVE_BLOCK, activeBlockValue(pkg, blockedSince, shownAt)).apply()
@@ -501,7 +515,7 @@ object AppBlocker {
                 synchronized(blockLock) {
                     if (overlay !== content || blocked != target) return
                     prefs(app).edit()
-                        .putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, System.currentTimeMillis()))
+                        .putString(ACTIVE_BLOCK, activeBlockValue(pkg, startedAt, blockEnd(startedAt, blockedForLocked(), System.currentTimeMillis())))
                         .apply()
                 }
                 content.postDelayed(this, ACTIVE_BLOCK_REFRESH_MS)
@@ -544,13 +558,14 @@ object AppBlocker {
             pkg = blocked?.removePrefix("android:")
             val since = blockedSince
             if (pkg != null && since > 0L) {
-                recordPeriodLocked(context, pkg, since, System.currentTimeMillis())
+                recordPeriodLocked(context, pkg, since, blockEnd(since, blockedForLocked(), System.currentTimeMillis()))
             } else {
                 flushOrphanedBlockLocked(context)
             }
             overlay = null
             blocked = null
             blockedSince = 0L
+            blockedSinceMono = 0L
             if (pkg != null) prefs(context).edit().remove(ACTIVE_BLOCK).apply()
         }
         overlayText = null
@@ -577,6 +592,26 @@ internal fun parseBlockedPeriods(stored: String): List<Triple<String, Long, Long
 internal fun encodeBlockedPeriods(periods: List<Triple<String, Long, Long>>): String =
     periods.joinToString(";") { "${it.first},${it.second},${it.third}" }
 
+/**
+ * When a block screen up for [elapsed] since [start] ended, at [now]. Setting the
+ * clock ahead meanwhile must not stretch it over time that was never covered.
+ */
+internal fun blockEnd(start: Long, elapsed: Long, now: Long): Long = minOf(now, start + elapsed)
+
+/**
+ * What a block screen still up at [now] covered: from when it opened and, when
+ * the clock was set meanwhile, up to now by the clock as it is.
+ */
+internal fun openPeriods(pkg: String, start: Long, elapsed: Long, now: Long): List<Triple<String, Long, Long>> =
+    listOf(Triple(pkg, start, blockEnd(start, elapsed, now)), Triple(pkg, now - elapsed, Long.MAX_VALUE))
+
+/** Android corrects the clock by seconds now and then. */
+private const val CLOCK_CORRECTION_MS = 60_000L
+
+/** [periods] without those that end after [now], which a clock set ahead recorded. */
+internal fun pastPeriods(periods: List<Triple<String, Long, Long>>, now: Long): List<Triple<String, Long, Long>> =
+    periods.filter { it.third > it.second && it.third <= now + CLOCK_CORRECTION_MS }
+
 /** Closed periods from the last [keepMs] before [end], then the new one. */
 internal fun withRecordedPeriod(
     periods: List<Triple<String, Long, Long>>, pkg: String, start: Long, end: Long, keepMs: Long,
@@ -598,9 +633,9 @@ internal data class ActivityEvent(val type: Int, val activity: String, val pkg: 
  * Resumed activities ("package/class" to package), oldest first, replayed
  * from usage events. Those name no instance, and a stop without a pause means
  * one of two things: the activity crashed in front, or an older one of its
- * class stopped after this one replaced it. It is the older one if that was
- * paused moments ago, unless another activity then takes over, as after a
- * crash.
+ * class stopped after this one replaced it, which Android can put off for long.
+ * It is the older one if one was paused and has yet to stop, unless another
+ * activity then takes over, as after a crash.
  */
 internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION.SDK_INT >= 29) {
     private val activities = LinkedHashMap<String, String>()
@@ -609,8 +644,8 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
     /** When each of [paused] was. */
     private val pausedAt = HashMap<String, Long>()
 
-    /** When activities that have yet to stop were paused, per end event and activity. */
-    private val unstopped = HashMap<Pair<Int, String>, ArrayDeque<Long>>()
+    /** How many paused activities have yet to stop, per end event and activity. */
+    private val unstopped = HashMap<Pair<Int, String>, Int>()
 
     /** The resumed activity an older one of its class stopped behind, and when. */
     private var outlived: Pair<String, Long>? = null
@@ -650,7 +685,7 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
         next.activities.putAll(activities)
         next.paused.putAll(paused)
         next.pausedAt.putAll(pausedAt)
-        for ((end, times) in unstopped) next.unstopped[end] = ArrayDeque(times)
+        next.unstopped.putAll(unstopped)
         next.outlived = outlived
         for (event in events) {
             if (event.timestamp < settledBefore) apply(event.type, event.pkg, event.activity, event.timestamp)
@@ -679,12 +714,17 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
                     paused[activity] = pkg
                     pausedAt[activity] = at
                 }
-                for (end in ENDS) unstopped(end, activity, at).addLast(at)
+                for (end in ENDS) {
+                    val waiting = unstopped[end to activity] ?: 0
+                    unstopped[end to activity] = minOf(waiting + 1, MAX_UNSTOPPED)
+                }
             }
             UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> clear()
             in ENDS -> {
                 if (!stopEvents) return false
-                val older = unstopped(type, activity, at).removeFirstOrNull() != null
+                val waiting = unstopped.remove(type to activity) ?: 0
+                if (waiting > 1) unstopped[type to activity] = waiting - 1
+                val older = waiting > 0
                 if (older && activity in activities) {
                     outlived = activity to at
                 } else {
@@ -697,14 +737,11 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
         return true
     }
 
-    private fun unstopped(end: Int, activity: String, at: Long): ArrayDeque<Long> =
-        unstopped.getOrPut(end to activity) { ArrayDeque() }.apply { removeAll { at - it > STOP_DUE_MS } }
-
     private companion object {
         val ENDS = listOf(UsageEvents.Event.ACTIVITY_STOPPED, AppBlocker.EVENT_ACTIVITY_DESTROYED)
 
-        /** Android stops a covered activity once the next one is idle, or 10 seconds after it resumed. */
-        const val STOP_DUE_MS = 20_000L
+        /** A dialog pauses an activity that then never stops, so these add up; few are ever real. */
+        const val MAX_UNSTOPPED = 4
 
         /** After a crash Android resumes the next activity at once, or as soon as its process starts. */
         const val TAKEOVER_MS = 10_000L
