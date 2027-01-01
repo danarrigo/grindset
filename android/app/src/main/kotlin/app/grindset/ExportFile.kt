@@ -7,7 +7,15 @@ import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
+
+// A pipe has size 0 and cannot be cut, which is fine: it starts empty.
+internal fun cutToLength(file: FileChannel, length: Long) {
+    if (file.size() > length) file.truncate(length)
+    check(file.size() <= length) { "The old end of the file could not be removed." }
+}
 
 /** User-chosen document output, without broad storage permissions or a heap-sized byte array. */
 object ExportFile {
@@ -47,12 +55,21 @@ object ExportFile {
         executor.execute {
             try {
                 job.first.inputStream().use { input ->
-                    val stream = try {
+                    val truncated = try {
                         context.contentResolver.openOutputStream(uri, "wt")
                     } catch (_: Exception) {
-                        context.contentResolver.openOutputStream(uri, "w")
+                        null
                     }
-                    checkNotNull(stream).use { output -> input.copyTo(output) }
+                    if (truncated != null) {
+                        truncated.use { output -> input.copyTo(output) }
+                    } else {
+                        // "w" may keep what the file held before.
+                        val stream = checkNotNull(context.contentResolver.openOutputStream(uri, "w"))
+                        stream.use { output ->
+                            val file = checkNotNull(output as? FileOutputStream).channel
+                            cutToLength(file, input.copyTo(output))
+                        }
+                    }
                 }
                 main.post { job.second.success(true) }
             } catch (_: Exception) {
