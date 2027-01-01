@@ -146,7 +146,9 @@ struct AddressBar {
   ULONGLONG typed_at = 0;
   // The text while the bar has the keyboard focus, to notice typing.
   std::optional<std::wstring> focused_text;
-  // When the pages were last asked for their addresses under a focused bar.
+  // The text the pages were last asked about while the bar had no focus.
+  std::optional<std::wstring> checked_text;
+  // When the pages were last asked for their addresses.
   ULONGLONG looked_at = 0;
 };
 
@@ -222,10 +224,34 @@ winrt::com_ptr<IUIAutomationElement> FindAddressBar(IUIAutomation* automation, H
   return found;
 }
 
+// Whether the browser shows [page] in its side panel or sidebar.
+bool InSidePanel(IUIAutomation* automation, IUIAutomationElement* page) {
+  winrt::com_ptr<IUIAutomationTreeWalker> walker;
+  if (FAILED(automation->get_ControlViewWalker(walker.put())) || !walker) return false;
+  winrt::com_ptr<IUIAutomationElement> element;
+  element.copy_from(page);
+  for (int depth = 0; depth < 24; ++depth) {
+    winrt::com_ptr<IUIAutomationElement> parent;
+    if (FAILED(walker->GetParentElement(element.get(), parent.put())) || !parent) return false;
+    element = std::move(parent);
+    std::wstring names;
+    BSTR name = nullptr;
+    if (SUCCEEDED(element->get_CurrentClassName(&name)) && name) names = name;
+    SysFreeString(name);
+    name = nullptr;
+    if (SUCCEEDED(element->get_CurrentAutomationId(&name)) && name) names += L' ' + std::wstring(name);
+    SysFreeString(name);
+    names = Lower(names);
+    if (names.find(L"sidepanel") != std::wstring::npos || names.find(L"sidebar-box") != std::wstring::npos) return true;
+  }
+  return false;
+}
+
 // The addresses the pages on screen give themselves: usually one, more with a
-// split view or a side panel. Only SiteOnPage sees them.
+// split view. Only SiteOnPage sees them.
 std::vector<std::wstring> PageAddresses(IUIAutomation* automation, HWND window) {
-  std::vector<std::wstring> addresses;
+  std::vector<PageView> pages;
+  std::vector<winrt::com_ptr<IUIAutomationElement>> elements;
   WalkBrowser(automation, window, [&](const auto& element, CONTROLTYPEID type) {
     if (type != UIA_DocumentControlTypeId) return false;
     // Zen lists the pages of tabs in the background too.
@@ -234,12 +260,38 @@ std::vector<std::wstring> PageAddresses(IUIAutomation* automation, HWND window) 
     VARIANT value{};
     if (SUCCEEDED(element->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value)) &&
         value.vt == VT_BSTR && value.bstrVal && *value.bstrVal) {
-      addresses.emplace_back(value.bstrVal);
+      RECT bounds{};
+      PageView page{value.bstrVal};
+      if (SUCCEEDED(element->get_CurrentBoundingRectangle(&bounds))) {
+        page.area = static_cast<long long>(bounds.right - bounds.left) * (bounds.bottom - bounds.top);
+      }
+      pages.push_back(std::move(page));
+      elements.push_back(element);
     }
     VariantClear(&value);
     return false;
   });
-  return addresses;
+  if (pages.size() > 1) {
+    for (size_t i = 0; i < pages.size(); ++i) pages[i].panel = InSidePanel(automation, elements[i].get());
+  }
+  return TabPages(pages);
+}
+
+// Asking the pages is slow, so while nothing changes they are asked this often.
+constexpr ULONGLONG kLookAgainMs = 3000;
+
+// A window without a readable bar, as in full screen, an installed web app or
+// a popup: its pages alone say which site is open.
+void ReadPagesOnly(AddressBar& state, HWND window, BrowserEngine engine, ULONGLONG now) {
+  state.focused_text.reset();
+  state.checked_text.reset();
+  if (engine == BrowserEngine::kUnknown) {
+    state.host.reset();
+    return;
+  }
+  if (state.host && now - state.looked_at < kLookAgainMs) return;
+  state.looked_at = now;
+  state.host = SiteOnPage(std::nullopt, state.host, PageAddresses(state.automation.get(), window));
 }
 
 void ReadAddressBar(AddressBar& state, HWND window) {
@@ -264,13 +316,13 @@ void ReadAddressBar(AddressBar& state, HWND window) {
     state.bar = FindAddressBar(state.automation.get(), window, engine);
   }
   if (!state.bar) {
-    state.host.reset();
+    ReadPagesOnly(state, window, engine, now);
     return;
   }
   VARIANT focused{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_HasKeyboardFocusPropertyId, &focused))) {
     state.bar = nullptr;
-    state.host.reset();
+    ReadPagesOnly(state, window, engine, now);
     return;
   }
   const bool has_focus = focused.vt == VT_BOOL && focused.boolVal == VARIANT_TRUE;
@@ -278,7 +330,7 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   VARIANT value{};
   if (FAILED(state.bar->GetCurrentPropertyValue(UIA_ValueValuePropertyId, &value))) {
     state.bar = nullptr;
-    state.host.reset();
+    ReadPagesOnly(state, window, engine, now);
     return;
   }
   const std::wstring text = value.vt == VT_BSTR && value.bstrVal ? value.bstrVal : L"";
@@ -286,13 +338,17 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   const auto shown = HostOf(text);
   if (!has_focus) {
     state.focused_text.reset();
-    // An address typed there and left behind looks like an open site, so a new
-    // one counts only once the page agrees.
-    if (!shown || !state.host || !SameSite(*shown, *state.host)) {
+    // An address typed there and left behind looks like an open site, also like
+    // the one in the tab before, so the page is asked now and then too.
+    if (!shown || !state.host || !SameSite(*shown, *state.host) || state.checked_text != text ||
+        now - state.looked_at >= kLookAgainMs) {
+      state.checked_text = text;
+      state.looked_at = now;
       state.host = SiteOnPage(shown, state.host, PageAddresses(state.automation.get(), window));
     }
     return;
   }
+  state.checked_text.reset();
   const bool changed = !state.focused_text || *state.focused_text != text;
   if (changed) {
     state.focused_text = text;
@@ -301,9 +357,8 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   const bool typed = now - state.typed_at < kTypingGraceMs;
   std::vector<std::wstring> pages;
   if (text.empty() || !typed) {
-    // Asking the pages is slow. A bar left focused on a new tab is asked now and
-    // then; a site about to be closed or counted, every time.
-    constexpr ULONGLONG kLookAgainMs = 3000;
+    // A bar left focused on a new tab is asked now and then; a site about to be
+    // closed or counted, every time.
     const bool on_site = !state.host || !state.host->empty();
     if (!changed && !on_site && now - state.looked_at < kLookAgainMs) return;
     state.looked_at = now;
@@ -312,36 +367,6 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   const auto read = ReadFocusedBar(text, state.host, pages, typed);
   state.host = read.site;
   state.typing = read.typing;
-}
-
-std::optional<DWORD> ProcessIntegrityLevel(HANDLE process) {
-  HANDLE token = nullptr;
-  if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return std::nullopt;
-  DWORD size = 0;
-  GetTokenInformation(token, TokenIntegrityLevel, nullptr, 0, &size);
-  if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || size == 0) {
-    CloseHandle(token);
-    return std::nullopt;
-  }
-  std::vector<BYTE> buffer(size);
-  const bool ok = GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size) != FALSE;
-  CloseHandle(token);
-  if (!ok) return std::nullopt;
-  const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer.data());
-  if (!label->Label.Sid || !IsValidSid(label->Label.Sid)) return std::nullopt;
-  const auto count = *GetSidSubAuthorityCount(label->Label.Sid);
-  if (count == 0) return std::nullopt;
-  return *GetSidSubAuthority(label->Label.Sid, count - 1);
-}
-
-bool CanSendInputToProcess(DWORD target_pid) {
-  const auto own = ProcessIntegrityLevel(GetCurrentProcess());
-  if (!own) return false;
-  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target_pid);
-  if (!process) return false;
-  const auto target = ProcessIntegrityLevel(process);
-  CloseHandle(process);
-  return target.has_value() && *target <= *own;
 }
 
 std::string Utf8(const std::wstring& text) {

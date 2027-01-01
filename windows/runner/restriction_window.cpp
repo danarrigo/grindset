@@ -1,9 +1,13 @@
 #include "restriction_window.h"
 #include "windows_apps.h"
 
+#include <shobjidl.h>
+#include <wrl/client.h>
+
 #include <algorithm>
 #include <cwctype>
 #include <iterator>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -69,6 +73,52 @@ bool HostsApp(HWND window, DWORD host_pid, const std::string& source) {
   return search.found;
 }
 
+struct AppWindows {
+  const std::string* source;
+  HWND own;
+  HWND target;
+  std::unordered_map<DWORD, bool> matches;
+};
+
+BOOL CALLBACK MinimizeAppWindow(HWND window, LPARAM param) {
+  auto* search = reinterpret_cast<AppWindows*>(param);
+  if (window == search->own || window == search->target || !IsWindowVisible(window) || IsIconic(window) ||
+      GetWindow(window, GW_OWNER) || (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOOLWINDOW)) return TRUE;
+  RECT bounds{};
+  if (!GetWindowRect(window, &bounds) || IsRectEmpty(&bounds)) return TRUE;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  const auto [match, added] = search->matches.try_emplace(pid, false);
+  if (added) match->second = MatchesApp(pid, *search->source);
+  // Another app's window can share the frame host, so each is asked.
+  if (!match->second && !HostsApp(window, pid, *search->source)) return TRUE;
+  // Only asks, without waiting: an app that hangs must not hold up this thread.
+  ShowWindowAsync(window, SW_SHOWMINNOACTIVE);
+  return TRUE;
+}
+
+// Minimizes the other windows of the app, which could be used on another
+// monitor or desktop while the cover is up.
+void MinimizeOtherWindows(HWND own, HWND target, const std::string& source) {
+  AppWindows search{&source, own, target, {}};
+  EnumWindows(MinimizeAppWindow, reinterpret_cast<LPARAM>(&search));
+}
+
+using Microsoft::WRL::ComPtr;
+
+// Null where Windows has no virtual desktops; then every window is on this one.
+ComPtr<IVirtualDesktopManager> VirtualDesktops() {
+  ComPtr<IVirtualDesktopManager> desktops;
+  if (FAILED(CoCreateInstance(__uuidof(VirtualDesktopManager), nullptr, CLSCTX_INPROC_SERVER,
+                              IID_PPV_ARGS(desktops.GetAddressOf())))) return nullptr;
+  return desktops;
+}
+
+bool OnOtherDesktop(IVirtualDesktopManager* desktops, HWND window) {
+  BOOL current = TRUE;
+  return desktops && SUCCEEDED(desktops->IsWindowOnCurrentVirtualDesktop(window, &current)) && !current;
+}
+
 bool FocusOwned(HWND window) {
   const DWORD current = GetCurrentThreadId();
   const DWORD foreground = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
@@ -98,16 +148,32 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   if (!target) return "stale";
   MONITORINFO display{sizeof(MONITORINFO)};
   if (!GetMonitorInfoW(MonitorFromWindow(target, MONITOR_DEFAULTTONEAREST), &display)) return "refused";
-  DWORD_PTR ignored = 0;
-  SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
-                      SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored);
+  // Before the app is minimized and before Grindset is shown or focused: either
+  // would otherwise switch to the desktop Grindset is on.
+  const auto desktops = VirtualDesktops();
+  if (OnOtherDesktop(desktops.Get(), window_)) {
+    GUID desktop{};
+    if (SUCCEEDED(desktops->GetWindowDesktopId(target, &desktop))) desktops->MoveWindowToDesktop(window_, desktop);
+  }
   bool hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
-  if (!hidden) {
-    ShowWindowAsync(target, SW_MINIMIZE);
-    for (int i = 0; i < 15 && !hidden; ++i) {
-      Sleep(10);
+  // Windows (UIPI) drops every request to minimize an app that runs as
+  // administrator, unless Grindset does too. Such an app is only covered:
+  // waiting for it would just hold up this thread.
+  if (CanSendInputToProcess(pid)) {
+    if (!hidden) {
+      DWORD_PTR ignored = 0;
+      SendMessageTimeoutW(target, WM_SYSCOMMAND, SC_MINIMIZE, 0,
+                          SMTO_ABORTIFHUNG | SMTO_BLOCK, 200, &ignored);
       hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
     }
+    if (!hidden) {
+      ShowWindowAsync(target, SW_MINIMIZE);
+      for (int i = 0; i < 15 && !hidden; ++i) {
+        Sleep(10);
+        hidden = IsIconic(target) != FALSE || IsWindowVisible(target) == FALSE;
+      }
+    }
+    MinimizeOtherWindows(window_, target, source);
   }
   target_ = target;
   if (!active_) {
@@ -125,6 +191,18 @@ std::string RestrictionWindow::Present(DWORD pid, const std::string& source) {
   SetWindowLongPtrW(window_, GWL_STYLE,
       (style_ & ~(WS_OVERLAPPEDWINDOW | WS_MINIMIZE | WS_MAXIMIZE)) | WS_POPUP);
   CoverMonitor();
+  if (OnOtherDesktop(desktops.Get(), window_)) {
+    // Moving it failed. Windows shows a window that was hidden on this desktop.
+    positioning_ = true;
+    ShowWindow(window_, SW_HIDE);
+    positioning_ = false;
+    CoverMonitor();
+    if (OnOtherDesktop(desktops.Get(), window_)) {
+      // Focusing it now would switch desktops, and it covers nothing here.
+      Dismiss();
+      return hidden ? "minimized" : "refused";
+    }
+  }
   RECT covered{};
   const bool covers_monitor = GetWindowRect(window_, &covered) && EqualRect(&covered, &monitor_);
   const bool focused = FocusOwned(window_);

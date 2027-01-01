@@ -1,6 +1,7 @@
 import 'dart:ffi';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:path/path.dart' as p;
 import 'package:win32/win32.dart';
 
@@ -24,6 +25,13 @@ String? browserSource(String command) {
       ? null
       : 'windows:${p.windows.basename(program).toLowerCase()}';
 }
+
+/// Takes commands stored with variables such as %LOCALAPPDATA% too, as they are:
+/// only the program's name is used. Windows refuses REG_EXPAND_SZ here without
+/// RRF_NOEXPAND.
+@visibleForTesting
+const browserCommandFlags =
+    RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
 
 List<String> _commands(int hive) => using((arena) {
   const length = 1024;
@@ -65,7 +73,7 @@ List<String> _commands(int hive) => using((arena) {
               allocator: arena,
             ),
             nullptr,
-            RRF_RT_REG_SZ,
+            browserCommandFlags,
             nullptr,
             value,
             size,

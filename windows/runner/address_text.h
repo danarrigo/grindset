@@ -22,18 +22,24 @@ inline std::wstring Lower(std::wstring text) {
 // Unset when it can't tell, as for words typed there and left behind.
 inline std::optional<std::wstring> HostOf(std::wstring text) {
   if (text.empty()) return L"";
+  const auto space = [](wchar_t c) { return std::iswspace(c) != 0 || c == 0xA0; };
+  text.erase(text.begin(), std::find_if_not(text.begin(), text.end(), space));
+  text.erase(std::find_if_not(text.rbegin(), text.rend(), space).base(), text.end());
+  // Only typing leaves spaces alone in a bar.
+  if (text.empty()) return std::nullopt;
   const auto end = text.find_first_of(L"/?#");
   const auto colon = text.find(L':');
   if (colon != std::wstring::npos && colon > 0 && (end == std::wstring::npos || colon < end)) {
     const auto name = Lower(text.substr(0, colon));
+    const bool scheme = std::all_of(name.begin(), name.end(), [](wchar_t c) {
+      return std::iswalnum(c) || c == L'-' || c == L'+';
+    });
     if (text.compare(colon, 3, L"://") == 0) {
+      if (!scheme) return std::nullopt;
       if (name != L"http" && name != L"https") return L"";
       text = text.substr(colon + 3);
     } else {
       // "about:blank" or "C:/notes.pdf", unlike the port in "example.com:80".
-      const bool scheme = std::all_of(name.begin(), name.end(), [](wchar_t c) {
-        return std::iswalnum(c) || c == L'-' || c == L'+';
-      });
       const bool port = colon + 1 < text.size() && std::iswdigit(text[colon + 1]);
       if (scheme && !port) return L"";
     }
@@ -56,6 +62,49 @@ inline bool SameSite(const std::wstring& a, const std::wstring& b) {
   return bare(a) == bare(b);
 }
 
+// Whether [page] on [host] is the new tab of a search engine, as Chromium's
+// list of them has it.
+inline bool IsSearchNewTab(const std::wstring& page, const std::wstring& host) {
+  const auto scheme = page.find(L"://");
+  const auto start = page.find(L'/', scheme == std::wstring::npos ? 0 : scheme + 3);
+  if (start == std::wstring::npos) return false;
+  const auto path = page.substr(start, page.find_first_of(L"?#", start) - start);
+  const auto on = [&](const wchar_t* name) {
+    const std::wstring site = name;
+    return host.rfind(site, 0) == 0 || host.rfind(L"www." + site, 0) == 0;
+  };
+  return (path == L"/_/chrome/newtab" && on(L"google.")) ||
+         (path == L"/chrome/newtab" && (on(L"bing.") || on(L"yandex."))) ||
+         (path == L"/chrome_newtab" && on(L"duckduckgo.")) ||
+         ((path == L"/newtab" || path == L"/newtab/") && on(L"ecosia."));
+}
+
+// A page on screen: the address it gives itself, its size, and whether the
+// browser shows it in a panel beside the tab.
+struct PageView {
+  std::wstring address;
+  long long area = 0;
+  bool panel = false;
+};
+
+// The addresses of [views] without the pages beside the tab, such as an AI
+// chat: the bar is never about them, so text that names one must not hide the
+// tab. A page a quarter as large as the largest one counts as beside it.
+inline std::vector<std::wstring> TabPages(const std::vector<PageView>& views) {
+  long long largest = 0;
+  for (const auto& view : views) {
+    if (!view.panel) largest = std::max(largest, view.area);
+  }
+  std::vector<std::wstring> tab;
+  std::vector<std::wstring> all;
+  for (const auto& view : views) {
+    all.push_back(view.address);
+    const bool small = view.area > 0 && view.area * 4 <= largest;
+    if (!view.panel && !small) tab.push_back(view.address);
+  }
+  return tab.empty() ? all : tab;
+}
+
 // The sites of [pages], empty for one that is no website.
 inline std::vector<std::wstring> PageHosts(const std::vector<std::wstring>& pages) {
   std::vector<std::wstring> hosts;
@@ -64,14 +113,15 @@ inline std::vector<std::wstring> PageHosts(const std::vector<std::wstring>& page
     if (page.rfind(L"chrome://omnibox-popup", 0) == 0) continue;
     auto host = HostOf(page).value_or(L"");
     // Edge's new tab is a website of its own.
-    if (host == L"ntp.msn.com") host.clear();
+    if (host == L"ntp.msn.com" || IsSearchNewTab(page, host)) host.clear();
     hosts.push_back(std::move(host));
   }
   return hosts;
 }
 
 // The site in front when the bar shows [shown] and showed [before] until now,
-// going by the [pages]' own addresses. Without any, what the bar shows.
+// going by the [pages]' own addresses. Without any, what the bar shows. No
+// text in the bar hides a website among them.
 inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>& shown,
                                               const std::optional<std::wstring>& before,
                                               const std::vector<std::wstring>& pages) {
@@ -83,9 +133,6 @@ inline std::optional<std::wstring> SiteOnPage(const std::optional<std::wstring>&
       if (SameSite(host, *site)) return site;
     }
   }
-  // With no website in the bar, a page that is new is a new tab: some search
-  // engines have their own. Without a site from before, nothing says it is new.
-  if (shown && shown->empty() && before) return L"";
   for (const auto& host : hosts) {
     if (!host.empty()) return host;
   }

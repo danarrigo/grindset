@@ -7,6 +7,7 @@ import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/completion_alerts.dart';
 import 'package:grindset/platform/native_tracker.dart';
+import 'package:grindset/platform/windows_browsers.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 
 class _Alerts extends CompletionAlerts {
@@ -41,6 +42,20 @@ class _Windows extends NativeTracker {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(tzdata.initializeTimeZones);
+
+  test('browsers registered with variables in their path are found', () {
+    for (final (command, source) in [
+      (r'"%LOCALAPPDATA%\Vivaldi\Application\vivaldi.exe"', 'vivaldi.exe'),
+      (r'%ProgramFiles%\Zen Browser\zen.exe', 'zen.exe'),
+      (r'"%ProgramFiles(x86)%\Brave\Brave.exe" --single', 'brave.exe'),
+      (r'"C:\Program Files\Mozilla Firefox\firefox.exe"', 'firefox.exe'),
+    ]) {
+      expect(browserSource(command), 'windows:$source', reason: command);
+    }
+    expect(browserSource(r'%BROWSER%'), isNull);
+    // RRF_RT_REG_SZ, RRF_RT_REG_EXPAND_SZ and RRF_NOEXPAND.
+    expect(browserCommandFlags, 0x2 | 0x4 | 0x10000000);
+  });
   late LocalStore store;
   late AppController controller;
   late DateTime now;
