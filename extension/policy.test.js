@@ -110,3 +110,15 @@ test("rules compare by content, and cover a host unless a pass excludes it", () 
   assert.ok(!rulesCover(rules, "notyoutube.com"));
   assert.ok(!rulesCover(rules, null));
 });
+
+test("www. is dropped only when a domain with a dot remains", () => {
+  assert.equal(websiteHost("www.com"), "www.com");
+  assert.equal(websiteHost("WWW.com."), "www.com");
+  assert.equal(websiteHost("www.youtube.com"), "youtube.com");
+  assert.equal(websiteHost("www.co.uk"), "co.uk");
+  assert.equal(websiteHost("www.www.com"), "www.com");
+  const config = {enabled: true, blocked: [{domain: "www.com"}]};
+  assert.equal(restrictionForHost(config, "youtube.com"), null);
+  assert.equal(restrictionForHost(config, "www.youtube.com"), null);
+  assert.equal(restrictionForHost(config, "www.com")?.domain, "www.com");
+});

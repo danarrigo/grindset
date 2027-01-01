@@ -140,4 +140,14 @@ void main() {
     );
     expect(restored.focusing(start.add(const Duration(minutes: 25))), isFalse);
   });
+  test('www. is dropped only when a domain with a dot remains', () {
+    expect(websiteHost('www.com'), 'www.com');
+    expect(websiteHost('WWW.com.'), 'www.com');
+    expect(websiteHost('www.youtube.com'), 'youtube.com');
+    expect(websiteHost('www.co.uk'), 'co.uk');
+    expect(websiteHost('www.www.com'), 'www.com');
+    expect(matchesSource('web:www.com', 'web:youtube.com'), isFalse);
+    expect(matchesSource('web:www.com', 'web:www.youtube.com'), isFalse);
+    expect(matchesSource('web:www.com', 'web:www.com'), isTrue);
+  });
 }

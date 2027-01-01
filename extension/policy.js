@@ -1,6 +1,6 @@
 export function websiteHost(value) {
   if (typeof value !== "string") return null;
-  let host = value.toLowerCase().replace(/\.$/, "").replace(/^www\./, "");
+  let host = value.toLowerCase().replace(/\.$/, "").replace(/^www\.(?=.*\.)/, "");
   if (!host || host.length > 253) return null;
   return host.split(".").every(part => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part)) ? host : null;
 }
