@@ -27,6 +27,9 @@ class _ForegroundFixture extends NativeTracker {
 
   /// Whether another address is being typed over [host].
   var typing = false;
+
+  /// How long ago the text in the bar last changed.
+  var typingIdle = Duration.zero;
   final askedForHost = <bool>[];
   var closedTabs = 0;
   @override
@@ -46,6 +49,7 @@ class _ForegroundFixture extends NativeTracker {
       mediaPlaying: false,
       host: browser ? host : null,
       typing: browser && typing,
+      typingIdle: typingIdle,
     );
   }
 
@@ -248,6 +252,68 @@ void main() {
         expect(tracker.closedTabs, 2);
       },
     );
+
+    test('a bar left cleared or half-typed hides a blocked site for 5 seconds '
+        'at most', () async {
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      tracker.typing = true;
+      tracker.typingIdle = const Duration(milliseconds: 4999);
+      await controller.refresh();
+      expect(tracker.closedTabs, 0);
+      tracker.typingIdle = AppController.typingGrace;
+      await controller.refresh();
+      expect(tracker.closedTabs, 1);
+    });
+
+    test('a site under a bar left half-typed goes on counting', () async {
+      tracker.typing = true;
+      tracker.typingIdle = const Duration(minutes: 1);
+      await stay(const Duration(seconds: 30));
+      expect(
+        await videoTime(),
+        greaterThanOrEqualTo(const Duration(seconds: 28)),
+      );
+    });
+
+    test('a blocked site under a stale bar is what strict mode reads', () async {
+      await controller.setStrictMode(true);
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      tracker.typing = true;
+      tracker.typingIdle = const Duration(minutes: 1);
+      await stay(const Duration(seconds: 12));
+      expect(tracker.closedTabs, greaterThan(1));
+      expect(controller.restrictionForSource('windows:chrome.exe'), isNull);
+    });
+
+    test('dismissing when nothing is blocked tells nobody', () async {
+      await controller.refresh();
+      expect(controller.blockedSource, isNull);
+      var told = 0;
+      controller.addListener(() => told++);
+      controller.dismissBlock();
+      controller.dismissBlock();
+      expect(told, 0);
+      controller.blockedSource = 'windows:game.exe';
+      controller.blockMessage = 'Lock hours';
+      controller.dismissBlock();
+      expect(told, 1);
+      expect(controller.blockedSource, isNull);
+      expect(controller.blockMessage, isNull);
+    });
+
+    test('stopping tracking with nothing blocked still tells the app', () async {
+      var told = 0;
+      controller.addListener(() => told++);
+      await controller.disableTracking();
+      expect(controller.trackingEnabled, isFalse);
+      expect(told, greaterThan(0));
+    });
 
     test('an open site still counts while the next address is typed', () async {
       await stay(const Duration(seconds: 5));

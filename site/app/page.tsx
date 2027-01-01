@@ -40,7 +40,7 @@ const faq: readonly FaqItem[] = [
   },
   {
     q: "What does the AI see?",
-    a: "Only when you ask to unlock: your reason, the app or site’s name, why it’s blocked, your local time and how many times you unlocked today. Never your email, activity or rules. Reasons aren’t stored.",
+    a: "Only when you ask to unlock: your reason, the app or site’s name, why it’s blocked, your local time and how many times you unlocked today. Never your email, activity or rules. Reasons aren’t stored on our server.",
   },
   {
     q: "What about Android and Mac?",

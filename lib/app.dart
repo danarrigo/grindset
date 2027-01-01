@@ -487,10 +487,11 @@ class _HomeState extends State<_Home> {
   });
 
   Future<void> _resetDevice() async {
-    if (c.strictLock != null) {
-      return _run(() async => c.requireUnlocked('reset this device'));
+    if ((c.strictLock ?? c.earnedLock) != null) {
+      return _run(() async => c.requireEarnedUnlocked('reset this device'));
     }
-    if (c.needsUnlockPause && !await _passUnlockPause('reset this device')) {
+    if (c.needsEarnedUnlockPause &&
+        !await _passUnlockPause('reset this device')) {
       return;
     }
     if (!mounted) return;

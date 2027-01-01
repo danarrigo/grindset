@@ -14,7 +14,7 @@ Usage Access, notifications for the whole app and the tracking notification chan
 
 ## Optional blocking
 
-After the in-app disclosure, you allow Grindset to **Display over other apps** yourself in Android Settings. While tracking runs, Grindset reads the package names of the apps in front from Usage Access events about once a second. A restricted app in picture-in-picture is counted but not covered. It does not read screen contents, text, screenshots, keystrokes or gestures. Because Grindset polls, a restricted app can show for up to about a second before the restriction screen covers it.
+After the in-app disclosure, you allow Grindset to **Display over other apps** yourself in Android Settings. While tracking runs, Grindset reads the package names of the apps in front from Usage Access events about once a second. A restricted app in picture-in-picture is covered too, about two seconds after it shrinks, as is one in either pane of a split screen. It does not read screen contents, text, screenshots, keystrokes or gestures. Because Grindset polls, a restricted app can show for up to about a second before the restriction screen covers it.
 
 The APK from the website does not declare an Accessibility service. Only the Google Play edition does, for optional instant blocking. Google's fraud protection for sideloaded apps blocks APKs downloaded from the internet that declare one, with the message "This app can request access to sensitive data". It does this even if the service is never turned on. v1.5 and earlier v1.6 builds declared it.
 

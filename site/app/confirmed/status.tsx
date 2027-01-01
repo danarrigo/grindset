@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { confirmationState, recoveryRedirect, type Confirmation } from "@/lib/confirmation";
+import { confirmationState, confirmationToken, recoveryRedirect, type Confirmation } from "@/lib/confirmation";
+import { endSession } from "@/lib/supabase";
 
 const initial: Confirmation = {
   title: "Return to Grindset",
@@ -21,6 +22,8 @@ export function ConfirmationStatus() {
       return;
     }
     const next = confirmationState(window.location.search, window.location.hash);
+    const token = confirmationToken(window.location.hash);
+    if (token) void endSession(globalThis.fetch.bind(globalThis), token, "local");
     window.history.replaceState(null, "", window.location.pathname);
     setState(next);
   }, []);

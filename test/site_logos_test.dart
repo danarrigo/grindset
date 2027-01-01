@@ -44,4 +44,29 @@ void main() {
     );
     expect(await SiteLogos(folder).load(host), isNull);
   });
+
+  test('icons come only from the site itself or below it', () {
+    for (final (target, base, allowed) in [
+      ('example.co.uk', 'example.co.uk', true),
+      ('www.example.co.uk', 'example.co.uk', true),
+      ('example.co.uk', 'www.example.co.uk', true),
+      ('static.example.co.uk', 'example.co.uk', true),
+      ('evil.co.uk', 'example.co.uk', false),
+      ('co.uk', 'example.co.uk', false),
+      ('evil.com.au', 'shop.com.au', false),
+      ('evil.co.jp', 'shop.co.jp', false),
+      ('someone.github.io', 'project.github.io', false),
+      ('github.io', 'project.github.io', false),
+      ('google.com', 'docs.google.com', false),
+      ('notexample.com', 'example.com', false),
+      ('example.com.evil.test', 'example.com', false),
+      ('localhost', 'localhost', false),
+    ]) {
+      expect(
+        SiteLogos.allowedTargetHost(target, base),
+        allowed,
+        reason: '$target for $base',
+      );
+    }
+  });
 }

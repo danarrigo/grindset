@@ -80,6 +80,7 @@ int main() {
       {"a site that opened", youtube, example, {L"https://www.youtube.com/watch?v=1"}, youtube},
       {"a site still loading", youtube, example, {on_example}, example},
       {"settings opened", none, example, {L"chrome://settings/"}, none},
+      {"a cleared bar, after coming back to the browser", none, unknown, {on_example}, example},
       {"two pages side by side", youtube, example, {on_example, L"https://www.youtube.com/"}, youtube},
       {"Chrome's suggestions still open", youtube, example, {L"chrome://omnibox-popup.top-chrome/", on_example}, example},
       {"only Chrome's suggestions", youtube, example, {L"chrome://omnibox-popup.top-chrome/"}, youtube},
@@ -96,5 +97,47 @@ int main() {
   }
   std::printf("%zu looks at a page, %d failed\n", sizeof(looks) / sizeof(looks[0]), wrong);
   failed += wrong;
+
+  const std::wstring on_youtube = L"https://www.youtube.com/watch?v=1";
+  const std::wstring new_tab = L"chrome://new-tab-page/";
+  const struct {
+    const char* what;
+    const wchar_t* text;
+    std::optional<std::wstring> before;
+    std::vector<std::wstring> pages;
+    bool typed;
+    std::optional<std::wstring> site;
+    bool typing;
+  } bars[] = {
+      {"a bar just cleared over a site", L"", youtube, {on_youtube}, true, youtube, true},
+      {"a bar left cleared over a site", L"", youtube, {on_youtube}, false, youtube, false},
+      {"a letter just typed over a site", L"e", youtube, {}, true, youtube, true},
+      {"a letter left over a site", L"e", youtube, {on_youtube}, false, youtube, false},
+      {"another address just typed over a site", L"example.com", youtube, {}, true, youtube, true},
+      {"another address left over a site", L"example.com", youtube, {on_youtube}, false, youtube, false},
+      {"the bar only clicked", L"youtube.com/watch?v=1", youtube, {}, true, youtube, false},
+      {"a new tab just opened", L"", youtube, {new_tab}, true, none, false},
+      {"a new tab left alone", L"", none, {new_tab}, false, none, false},
+      {"a letter left on a new tab", L"e", none, {new_tab}, false, none, false},
+      {"Edge's new tab left alone", L"", youtube, {edge_tab}, false, none, false},
+      {"cleared before the site was ever read", L"", unknown, {on_youtube}, true, none, false},
+      {"the same, left alone", L"", unknown, {on_youtube}, false, L"www.youtube.com", false},
+      {"cleared right after leaving a new tab, left alone", L"", none, {on_youtube}, false, L"www.youtube.com", false},
+      {"another tab whose bar has the focus too", L"youtube.com", example, {on_youtube}, false, youtube, false},
+      {"cleared, and the page says nothing", L"", youtube, {}, false, none, false},
+      {"a letter left, and the page says nothing", L"e", youtube, {}, false, youtube, false},
+      {"another address left, and the page says nothing", L"example.com", youtube, {}, false, youtube, false},
+      {"cleared under Chrome's suggestions", L"", youtube, {L"chrome://omnibox-popup.top-chrome/", on_youtube}, false, youtube, false},
+  };
+  int misread = 0;
+  for (const auto& bar : bars) {
+    const auto got = ReadFocusedBar(bar.text, bar.before, bar.pages, bar.typed);
+    if (got.site == bar.site && got.typing == bar.typing) continue;
+    ++misread;
+    std::printf("%s: got %ls%s\n", bar.what, !got.site ? L"unknown" : got.site->empty() ? L"no site" : got.site->c_str(),
+                got.typing ? ", typing" : "");
+  }
+  std::printf("%zu focused bars, %d failed\n", sizeof(bars) / sizeof(bars[0]), misread);
+  failed += misread;
   return failed == 0 ? 0 : 1;
 }

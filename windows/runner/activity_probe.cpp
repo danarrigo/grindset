@@ -40,6 +40,8 @@ struct BarReading {
   std::optional<std::string> host;
   // Another address is being typed, so the site may not be in front any more.
   bool typing = false;
+  // When the bar's text last changed, by GetTickCount64.
+  ULONGLONG typed_at = 0;
 };
 
 struct ActivityProbeState {
@@ -141,6 +143,11 @@ struct AddressBar {
   // As in BarReading.
   std::optional<std::wstring> host;
   bool typing = false;
+  ULONGLONG typed_at = 0;
+  // The text while the bar has the keyboard focus, to notice typing.
+  std::optional<std::wstring> focused_text;
+  // When the pages were last asked for their addresses under a focused bar.
+  ULONGLONG looked_at = 0;
 };
 
 enum class BrowserEngine { kUnknown, kChromium, kGecko };
@@ -278,17 +285,33 @@ void ReadAddressBar(AddressBar& state, HWND window) {
   VariantClear(&value);
   const auto shown = HostOf(text);
   if (!has_focus) {
+    state.focused_text.reset();
     // An address typed there and left behind looks like an open site, so a new
     // one counts only once the page agrees.
     if (!shown || !state.host || !SameSite(*shown, *state.host)) {
       state.host = SiteOnPage(shown, state.host, PageAddresses(state.automation.get(), window));
     }
-  } else if (text.empty()) {
-    state.host = L"";
-  } else {
-    // While the bar has focus its value is typed text, so keep the site read before.
-    state.typing = state.host && !state.host->empty() && !(shown && SameSite(*shown, *state.host));
+    return;
   }
+  const bool changed = !state.focused_text || *state.focused_text != text;
+  if (changed) {
+    state.focused_text = text;
+    state.typed_at = now;
+  }
+  const bool typed = now - state.typed_at < kTypingGraceMs;
+  std::vector<std::wstring> pages;
+  if (text.empty() || !typed) {
+    // Asking the pages is slow. A bar left focused on a new tab is asked now and
+    // then; a site about to be closed or counted, every time.
+    constexpr ULONGLONG kLookAgainMs = 3000;
+    const bool on_site = !state.host || !state.host->empty();
+    if (!changed && !on_site && now - state.looked_at < kLookAgainMs) return;
+    state.looked_at = now;
+    pages = PageAddresses(state.automation.get(), window);
+  }
+  const auto read = ReadFocusedBar(text, state.host, pages, typed);
+  state.host = read.site;
+  state.typing = read.typing;
 }
 
 std::optional<DWORD> ProcessIntegrityLevel(HANDLE process) {
@@ -333,6 +356,10 @@ void AddReading(flutter::EncodableMap& payload, const BarReading& reading) {
   payload[flutter::EncodableValue("host")] =
       reading.host ? flutter::EncodableValue(*reading.host) : flutter::EncodableValue();
   payload[flutter::EncodableValue("typing")] = flutter::EncodableValue(reading.typing);
+  // Worked out now: a reading from before, kept while the bar can't be read,
+  // must not look like typing that goes on.
+  payload[flutter::EncodableValue("typingIdleMs")] =
+      flutter::EncodableValue(static_cast<int64_t>(reading.typing ? GetTickCount64() - reading.typed_at : 0));
 }
 
 constexpr UINT kForegroundChanged = WM_APP + 173;
@@ -369,6 +396,7 @@ void RunAddressBarWorker(std::shared_ptr<ActivityProbeState> state) {
           ReadAddressBar(address_bar, target);
           if (address_bar.host) reading.host = Utf8(*address_bar.host);
           reading.typing = address_bar.typing;
+          reading.typed_at = address_bar.typed_at;
         }
       } catch (...) {
         reading = {};

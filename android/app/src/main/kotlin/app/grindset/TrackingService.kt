@@ -46,6 +46,8 @@ class TrackingService : Service() {
         }
         handler.removeCallbacks(permissionCheck)
         handler.removeCallbacks(startEngine)
+        // A service that already took this one's place may still need it.
+        if (!isForeground) TrackingRuntime.letSleep()
         TrackingRuntime.destroyEngineIfIdle(this)
         super.onDestroy()
     }

@@ -189,6 +189,54 @@ class AppBlockerTest {
         assertEquals(emptyList<String>(), frontSources(null, emptyList(), system))
     }
 
+    private val video = "com.example.video/Player"
+    private val chat = "com.example.chat/Main"
+
+    private fun sources(foreground: String?, covered: String?, now: Long, vararg events: ActivityEvent): List<String> {
+        val onScreen = ResumedActivities(stopEvents = true).replay(events.toList(), 0L).onScreen(now, covered)
+        return frontSources(foreground, onScreen, setOf("com.launcher", "app.grindset"))
+    }
+
+    @Test
+    fun anAppInPictureInPictureStaysInFront() {
+        val events = arrayOf(resume(video, 0L), pause(video, 10_000L), resume(home, 10_050L))
+        assertEquals(listOf("android:com.example.video"), sources("com.launcher", null, 12_000L, *events))
+        assertEquals(
+            listOf("android:com.example.chat", "android:com.example.video"),
+            sources("com.example.chat", null, 60_000L, *events, pause(home, 20_000L), resume(chat, 20_050L), stop(home, 20_500L)),
+        )
+        assertEquals(emptyList<String>(), sources("com.launcher", null, 60_000L, *events, stop(video, 30_000L)))
+    }
+
+    @Test
+    fun anAppThatIsClosingIsNotInFront() {
+        val events = arrayOf(resume(video, 0L), pause(video, 10_000L), resume(home, 10_050L))
+        assertEquals(emptyList<String>(), sources("com.launcher", null, 11_999L, *events))
+        // Its block screen stays up while it only shrinks to picture-in-picture.
+        assertEquals(listOf("android:com.example.video"), sources("com.launcher", "com.example.video", 10_100L, *events))
+        assertEquals(emptyList<String>(), sources("com.launcher", "com.example.video", 10_600L, *events, stop(video, 10_500L)))
+    }
+
+    @Test
+    fun aPausedAppStaysInFrontAcrossScans() {
+        val settled = ResumedActivities(stopEvents = true)
+        settled.replay(listOf(resume(video, 0L), pause(video, 1_000L)), 5_000L)
+        assertEquals(listOf("com.example.video"), settled.replay(emptyList(), 60_000L).onScreen(60_000L, null))
+    }
+
+    @Test
+    fun aWindowInOnePaneKeepsTheOtherPaneInFront() {
+        val split = listOf("com.example.video", "com.example.chat")
+        assertEquals(split, besideNoted("com.example.chat", split))
+        assertEquals(
+            listOf("android:com.example.chat", "android:com.example.video"),
+            frontSources("com.example.chat", besideNoted("com.example.chat", split), emptySet()),
+        )
+        // An app opened over another one replaces it before usage history knows.
+        assertEquals(emptyList<String>(), besideNoted("com.example.chat", listOf("com.example.video")))
+        assertEquals(emptyList<String>(), besideNoted(null, split))
+    }
+
     @Test
     fun aClosedBlockReopensOnlyForTheSameAppAfterItClosed() {
         val lead = 2_000L

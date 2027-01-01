@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
@@ -378,6 +381,8 @@ void main() {
       );
       await expectLater(controller.setUnlockPause(30), asks);
       await expectLater(controller.setUnlockPause(0), asks);
+      await expectLater(controller.disableTracking(), asks);
+      await expectLater(controller.prepareForReset(), asks);
       expect(controller.earnedTimeEnabled, isTrue);
       expect(controller.unlockPause, 60);
       expect(controller.timezone, 'UTC');
@@ -396,6 +401,7 @@ void main() {
       await controller.recordUnlock('turn off earned time', 'Holiday');
       now = now.add(const Duration(seconds: 119));
       await controller.saveRule(social(minutes: 60));
+      await controller.disableTracking();
       now = now.add(const Duration(seconds: 1));
       await expectLater(controller.deleteRule('social'), asks);
     });
@@ -617,5 +623,33 @@ void main() {
     await tester.enterText(reason, 'a' * 100);
     await tester.pump();
     expect(find.text('100/120'), findsOneWidget);
+  });
+
+  test('reasons are forgotten after 8 days, at startup and in an export',
+      () async {
+    final first = now;
+    await controller.recordUnlock('end early', 'Doorbell');
+    now = first.add(const Duration(days: 7));
+    await controller.recordUnlock('end early', 'Doctor');
+    now = first.add(const Duration(days: 8));
+    final directory = Directory.systemTemp.createTempSync('grindset-unlocks-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/export.json');
+    await store.exportTo(file, exportedAt: now);
+    final settings =
+        (jsonDecode(file.readAsStringSync()) as Map)['settings'] as Map;
+    expect(settings['unlock_log'], contains('Doctor'));
+    expect(settings['unlock_log'], isNot(contains('Doorbell')));
+    expect(await store.setting('unlock_log'), contains('Doorbell'));
+
+    controller.dispose();
+    controller = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    await controller.initialize(poll: false);
+    expect(controller.unlocks.map((u) => u.reason), ['Doctor']);
+    expect(await store.setting('unlock_log'), isNot(contains('Doorbell')));
   });
 }

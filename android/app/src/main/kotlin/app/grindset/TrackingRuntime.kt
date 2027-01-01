@@ -30,7 +30,7 @@ object TrackingRuntime {
     private val metadataExecutor = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var stoppingEngine = false
-    private var awake: PowerManager.WakeLock? = null
+    private val awake = AwakeHold()
     @Volatile private var cachedInstantAvailable: Boolean? = null
 
     val hasEngine: Boolean get() = cachedEngine != null
@@ -54,6 +54,7 @@ object TrackingRuntime {
     fun destroyEngineIfIdle(context: Context) {
         if (stoppingEngine) return
         if ((!enabled(context) || !TrackingService.isForeground) && activity.get() == null) {
+            letSleep()
             cachedEngine?.destroy()
             cachedEngine = null
             channel = null
@@ -111,6 +112,7 @@ object TrackingRuntime {
         // Keep the opt-in, but never backfill a permission-disabled window.
         prefs.edit().remove("enabled_since").putString("error", error)
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
+        letSleep()
         AppBlocker.hideBlock(context)
         TrackingService.halt(context)
         destroyEngineIfIdle(context)
@@ -166,6 +168,7 @@ object TrackingRuntime {
         val prefs = preferences(app)
         prefs.edit().putBoolean("enabled", false).remove("error").remove("enabled_since")
             .putLong("collection_generation", prefs.getLong("collection_generation", 0L) + 1L).apply()
+        letSleep()
         AppBlocker.hideBlock(app)
         TrackingService.halt(app)
         val activeChannel = channel
@@ -244,14 +247,20 @@ object TrackingRuntime {
         }
     }
 
-    /** Holds one lock at most: asking again only moves its limit. */
-    private fun keepAwake(context: Context, millis: Long) {
-        val lock = awake ?: context.getSystemService(PowerManager::class.java)
+    private fun keepAwake(context: Context, millis: Long) = awake.keep(millis) {
+        val lock = context.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "grindset:lock-in")
             .apply { setReferenceCounted(false) }
-            .also { awake = it }
-        lock.acquire(millis)
+        object : AwakeLock {
+            override fun acquire(millis: Long) = lock.acquire(millis)
+            override fun release() {
+                if (lock.isHeld) lock.release()
+            }
+        }
     }
+
+    /** Lets the phone sleep again: nothing that asked to keep it awake runs any more. */
+    fun letSleep() = awake.letGo()
 
     private fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
         try {
@@ -318,7 +327,7 @@ object TrackingRuntime {
                     result.success(null)
                 }
                 "letSleep" -> {
-                    awake?.release()
+                    letSleep()
                     result.success(null)
                 }
                 "setEarnedTitle" -> {
@@ -482,6 +491,27 @@ internal fun launchStep(restored: Boolean, engineWasRunning: Boolean): LaunchSte
     restored -> LaunchStep.FORGET
     engineWasRunning -> LaunchStep.ANNOUNCE
     else -> LaunchStep.NONE
+}
+
+internal interface AwakeLock {
+    fun acquire(millis: Long)
+    fun release()
+}
+
+/** Holds one lock at most: asking again only moves its limit. Main thread only. */
+internal class AwakeHold {
+    private var lock: AwakeLock? = null
+
+    fun keep(millis: Long, create: () -> AwakeLock) {
+        require(millis > 0L) { "Choose how long to stay awake." }
+        val held = lock ?: create().also { lock = it }
+        held.acquire(millis)
+    }
+
+    fun letGo() {
+        lock?.release()
+        lock = null
+    }
 }
 
 internal fun permissionIssue(usageAccess: Boolean, notificationsAllowed: () -> Boolean, channelBlocked: () -> Boolean): String? =

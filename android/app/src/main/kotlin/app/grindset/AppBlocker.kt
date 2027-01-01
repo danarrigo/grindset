@@ -199,6 +199,7 @@ object AppBlocker {
             }
         }
         val nowMono = SystemClock.elapsedRealtime()
+        val covered = synchronized(blockLock) { blocked?.removePrefix("android:") }
         return synchronized(stateLock) {
             if (events != null) {
                 resumed = settled.replay(batch, now - OVERLAP_MS)
@@ -216,9 +217,10 @@ object AppBlocker {
             if (noteLeading && (foreground == null || foreground == context.packageName)) {
                 return@synchronized emptyList()
             }
-            // A just-noted window leads usage history; otherwise every resumed
-            // app is in front, as in split screen.
-            frontSources(foreground, if (noteLeading) emptyList() else resumed.packages, system)
+            // Every app on screen is in front, as in split screen or
+            // picture-in-picture, unless a just-noted window leads usage history.
+            val onScreen = resumed.onScreen(now, covered)
+            frontSources(foreground, if (noteLeading) besideNoted(foreground, onScreen) else onScreen, system)
         }
     }
 
@@ -604,6 +606,9 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
     private val activities = LinkedHashMap<String, String>()
     private val paused = HashMap<String, String>()
 
+    /** When each of [paused] was. */
+    private val pausedAt = HashMap<String, Long>()
+
     /** When activities that have yet to stop were paused, per end event and activity. */
     private val unstopped = HashMap<Pair<Int, String>, ArrayDeque<Long>>()
 
@@ -619,9 +624,19 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
      */
     val visible: Set<String> get() = activities.values.toSet() + paused.values
 
+    /**
+     * [visible], those most in front last. An app that is closing is paused for
+     * a moment before it stops, so a paused one counts only after
+     * [PAUSE_SETTLES_MS], or at once when it is [covered] by its block screen.
+     */
+    fun onScreen(now: Long, covered: String?): List<String> =
+        paused.filter { (activity, pkg) -> pkg == covered || now - (pausedAt[activity] ?: now) >= PAUSE_SETTLES_MS }
+            .values.toList() + packages
+
     fun clear() {
         activities.clear()
         paused.clear()
+        pausedAt.clear()
         unstopped.clear()
         outlived = null
     }
@@ -634,6 +649,7 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
         val next = ResumedActivities(stopEvents)
         next.activities.putAll(activities)
         next.paused.putAll(paused)
+        next.pausedAt.putAll(pausedAt)
         for ((end, times) in unstopped) next.unstopped[end] = ArrayDeque(times)
         next.outlived = outlived
         for (event in events) {
@@ -659,7 +675,10 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
             UsageEvents.Event.ACTIVITY_PAUSED -> {
                 if (outlived?.first == activity) outlived = null
                 activities.remove(activity)
-                if (stopEvents && pkg != null) paused[activity] = pkg
+                if (stopEvents && pkg != null) {
+                    paused[activity] = pkg
+                    pausedAt[activity] = at
+                }
                 for (end in ENDS) unstopped(end, activity, at).addLast(at)
             }
             UsageEvents.Event.DEVICE_SHUTDOWN, UsageEvents.Event.DEVICE_STARTUP -> clear()
@@ -689,12 +708,23 @@ internal class ResumedActivities(private val stopEvents: Boolean = Build.VERSION
 
         /** After a crash Android resumes the next activity at once, or as soon as its process starts. */
         const val TAKEOVER_MS = 10_000L
+
+        /** Usually longer than Android takes to stop an activity that was left. */
+        const val PAUSE_SETTLES_MS = 2_000L
     }
 }
 
 /** The restrictable apps among [foreground] and [resumed] (newest last), the front one first. */
 internal fun frontSources(foreground: String?, resumed: List<String>, system: Set<String>): List<String> =
     (listOfNotNull(foreground) + resumed.asReversed()).distinct().mapNotNull { restrictableSource(it, system) }
+
+/**
+ * What stays in front beside a just-noted window. In split screen, usage history
+ * already has the [noted] app next to the others. It does not have one that was
+ * just opened, which takes the place of what was [onScreen] before.
+ */
+internal fun besideNoted(noted: String?, onScreen: List<String>): List<String> =
+    if (noted in onScreen) onScreen else emptyList()
 
 /** Whether the app whose block screen closed is in front again. */
 internal fun reopened(closed: Pair<String, Long>?, foreground: String?, changed: Long, now: Long, noteLeadsMs: Long): Boolean {

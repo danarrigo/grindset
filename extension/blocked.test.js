@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-function page(answers) {
+function page(answers, hash = "#youtube.com|https://youtube.com/watch?v=1") {
   const elements = {};
   const element = () => ({
     textContent: "", hidden: false, disabled: false, value: "", style: {},
@@ -18,7 +18,7 @@ function page(answers) {
     querySelector: selector => (elements[selector.slice(1)] ??= element()),
   };
   globalThis.location = {
-    hash: "#youtube.com|https://youtube.com/watch?v=1",
+    hash,
     replace: url => replaced.push(url),
   };
   globalThis.chrome = {
@@ -120,4 +120,32 @@ test("while the block holds, the button goes back to work", async () => {
   $("back").listeners.click();
   assert.deepEqual(replaced, []);
   assert.ok(sent.some(message => message.type === "close"));
+});
+
+test("a pass for the subdomain that was opened ends the block there", async () => {
+  const passes = [{domain: "music.youtube.com", until: new Date(Date.now() + 600000).toISOString()}];
+  const config = {...blocking.config, passes};
+  const {$, replaced} = page([{ok: true, config}], "#youtube.com|https://music.youtube.com/watch?v=1");
+  await load("subdomain-pass");
+  assert.equal($("back").textContent, "Open the site");
+  $("back").listeners.click();
+  assert.deepEqual(replaced, ["https://music.youtube.com/watch?v=1"]);
+
+  const other = page([{ok: true, config}], "#youtube.com|https://m.youtube.com/");
+  await load("other-subdomain");
+  assert.equal(other.$("back").textContent, "Back to work", "the pass is not for this subdomain");
+});
+
+test("a rule for the subdomain that was opened still blocks it", async () => {
+  const config = {enabled: true, blocked: [{domain: "music.youtube.com", reason: "Daily budget reached"}]};
+  const {$} = page([{ok: true, config}], "#youtube.com|https://music.youtube.com/");
+  await load("subdomain-rule");
+  assert.equal($("reason").textContent, "Daily budget reached");
+  assert.equal($("back").textContent, "Back to work");
+});
+
+test("without a page to go back to, the rule's own site decides", async () => {
+  const {$} = page([blocking], "#youtube.com");
+  await load("no-page");
+  assert.equal($("reason").textContent, "Focus session in progress");
 });

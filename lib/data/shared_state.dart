@@ -193,11 +193,19 @@ class SharedState {
     );
   }
 
-  /// Remembers that the session in [change] waits for the server's clock.
+  /// Remembers that the session in [change] waits for the server's clock, and
+  /// once it is over by this device's clock, that its time was spent.
   Future<void> rememberWaitingFocus(SharedChange change) async {
     final id = change.value?['id'] as String?;
-    if (id != null && await store.setting('waiting_focus') != id) {
+    if (id == null) return;
+    if (await store.setting('waiting_focus') != id) {
       await store.saveSetting('waiting_focus', id);
+    }
+    final end = DateTime.tryParse('${change.value?['ended_at']}');
+    if (end != null &&
+        !end.isAfter(_now) &&
+        await store.setting('waited_focus') != id) {
+      await store.saveSetting('waited_focus', id);
     }
   }
 
@@ -761,7 +769,7 @@ class SharedState {
             final stopped = old.finish(_now);
             await _history(stopped);
             await queue('session', old.id, stopped.toJson());
-          } else if (await store.setting('waiting_focus') != old.id) {
+          } else if (await store.setting('waited_focus') != old.id) {
             // A zero-elapsed losing start is not fabricated into a positive interval.
             await store.customStatement('DELETE FROM sessions WHERE id=?', [
               old.id,

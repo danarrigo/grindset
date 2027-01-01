@@ -157,8 +157,16 @@ void main() {
     expect(c.earnedLeft, 10);
   });
 
-  test('during a focus session every blocking rule app is shut', () async {
+  test('during a focus session every app of a rule that blocks while focusing '
+      'is shut', () async {
     focused(50);
+    await c.startSession(const Duration(minutes: 1), SessionPhase.focus);
+    expect(c.restrictionForSource('web:youtube.com'), isNull);
+    now = now.add(const Duration(minutes: 1));
+    final video = c.rules.firstWhere((r) => r.id == 'video');
+    await c.saveRule(
+      ActivityRule.fromJson({...video.toJson(), 'focus_block': true}),
+    );
     expect(c.restrictionForSource('web:youtube.com'), isNull);
     await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
     expect(c.earnedLeft, 10);

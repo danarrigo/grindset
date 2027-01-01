@@ -36,7 +36,7 @@ export function ResetForm() {
       return;
     }
     const result = await run(() => setPassword(globalThis.fetch.bind(globalThis), token!, password), "Saving…");
-    if (result?.expired) setToken(null);
+    if (result?.ok || result?.expired) setToken(null);
   }
 
   return (

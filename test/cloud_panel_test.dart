@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -590,7 +591,7 @@ void main() {
           password: 'fixture-password',
         );
       });
-      final now = DateTime.utc(2026, 11, 10, 10);
+      var now = DateTime.utc(2026, 11, 10, 10);
       final store = LocalStore.memory();
       final controller = AppController(
         store: store,
@@ -629,6 +630,36 @@ void main() {
           ),
         ),
       );
+
+      // With only the earned time gone, strict mode and the pause hold too.
+      final session = controller.session;
+      controller.session = null;
+      expect(controller.strictLock, isNull);
+      expect(controller.outOfEarnedTime, isTrue);
+      await tester.tap(find.text('Delete account'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "Strict mode: you can't delete your account while no earned time is left.",
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Delete your account?'), findsNothing);
+      controller.strictMode = false;
+      await controller.setUnlockPause(30);
+      await tester.tap(find.text('Delete account'));
+      await tester.pump();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+      await tester.tap(find.text('Never mind'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete your account?'), findsNothing);
+      expect(rpcs, isEmpty);
+      await controller.recordUnlock('shorten the unlock pause', 'Test');
+      await controller.setUnlockPause(0);
+      // The pause just passed allows changes for two minutes.
+      now = now.add(const Duration(minutes: 2));
+      controller.strictMode = true;
+      controller.session = session;
 
       // Strict mode blocks account deletion before touching the server.
       await tester.tap(find.text('Delete account'));
@@ -1063,4 +1094,93 @@ void main() {
       expect(controller.rules.single.dailyMinutes, 90);
     },
   );
+
+  testWidgets('a sign-in to another account is ended even when the panel is '
+      'gone before the answer', (tester) async {
+    tzdata.initializeTimeZones();
+    final asked = Completer<void>();
+    final answer = Completer<void>();
+    final paths = <String>[];
+    final network = MockClient((request) async {
+      paths.add(request.url.path);
+      if (!request.url.path.endsWith('/token')) {
+        return http.Response('{}', 200);
+      }
+      asked.complete();
+      await answer.future;
+      return http.Response(
+        jsonEncode({
+          'access_token': 'fixture-access',
+          'token_type': 'bearer',
+          'expires_in': 3600,
+          'refresh_token': 'fixture-refresh',
+          'user': {
+            'id': '22222222-2222-4222-8222-222222222222',
+            'aud': 'authenticated',
+            'email': 'other@example.test',
+            'created_at': '2026-11-14T00:00:00Z',
+            'app_metadata': <String, Object>{},
+            'user_metadata': <String, Object>{},
+          },
+        }),
+        200,
+      );
+    });
+    late final SupabaseClient client;
+    await tester.runAsync(() async {
+      client = SupabaseClient(
+        'https://fixture.supabase.co',
+        'public-test-key',
+        httpClient: network,
+        authOptions: AuthClientOptions(
+          autoRefreshToken: false,
+          pkceAsyncStorage: _PkceStorage(),
+        ),
+      );
+    });
+    final store = LocalStore.memory();
+    await store.saveSetting(
+      'cloud_owner',
+      '11111111-1111-4111-8111-111111111111',
+    );
+    final controller = AppController(store: store, tracker: NativeTracker());
+    await controller.initialize(poll: false);
+    final cloud = CloudSync(client: client, store: store);
+    addTearDown(() async {
+      await cloud.close();
+      controller.dispose();
+      await tester.runAsync(client.dispose);
+      await store.close();
+      network.close();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CloudPanel(
+              controller: controller,
+              cloud: cloud,
+              onChanged: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField).at(0), 'other@example.test');
+    await tester.enterText(find.byType(TextField).at(1), 'their-password');
+    await tester.tap(find.text('Sign in'));
+    await tester.pump();
+    expect(asked.isCompleted, isTrue);
+    await tester.pumpWidget(const SizedBox());
+    answer.complete();
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(tester.takeException(), isNull);
+    expect(client.auth.currentUser, isNull);
+    expect(paths.last, endsWith('/logout'));
+  });
 }

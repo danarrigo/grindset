@@ -413,4 +413,40 @@ void main() {
       expect((await start()).gatesEarnedTime, isFalse);
     });
   });
+
+  test('a rule with a limit or set times that a profile leaves out opens during '
+      'focus too', () async {
+    await addGames();
+    await c.saveFocusProfile(
+      FocusProfile(id: 'play', name: 'Play', ruleIds: ['games']),
+    );
+    await c.applyFocusProfile('play');
+    c.history = [focused];
+    // Monday 18:00, after the video rule's set times.
+    at = noon.add(const Duration(hours: 6));
+    await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
+    ActivityRule rule(String id) => c.rules.firstWhere((r) => r.id == id);
+    for (final (id, source) in [
+      ('social', 'windows:discord.exe'),
+      ('video', 'web:youtube.com'),
+    ]) {
+      expect(rule(id).blocks, isTrue);
+      expect(rule(id).gatesEarnedTime, isTrue);
+      expect(c.shutsDuringFocus(rule(id)), isFalse);
+      expect(c.restrictionForSource(source), isNull);
+    }
+    expect(c.shutsDuringFocus(rule('games')), isTrue);
+    expect(
+      c.restrictionForSource('web:game.test'),
+      'Focus session in progress',
+    );
+    // They still need earned minutes, and keep their own times.
+    c.history = [];
+    expect(
+      c.restrictionForSource('windows:discord.exe'),
+      AppController.noEarnedTime,
+    );
+    at = noon.add(const Duration(days: 7));
+    expect(c.restrictionForSource('web:youtube.com'), 'Scheduled restriction');
+  });
 }

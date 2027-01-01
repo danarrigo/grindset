@@ -80,7 +80,11 @@ async function request(path, body, paired = true, timeout = 4000) {
   } catch {
     throw notRunning();
   }
-  if (response.status === 401) await chrome.storage.local.remove("token");
+  if (response.status === 401 && paired) {
+    // Pairing again meanwhile stored a new token, which this answer is not about.
+    const {token: current} = await chrome.storage.local.get("token");
+    if (current === token) await chrome.storage.local.remove("token");
+  }
   if (!response.ok) {
     const error = plain(response.status === 401 ? "Pair this browser with Grindset again." : "Open Grindset and check the local connection or pairing code.");
     if (response.status === 401) error.unpaired = true;
