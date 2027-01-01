@@ -1681,7 +1681,13 @@ void main() {
       endMinute: to * 60,
     );
     await desktop.addStarterRule('YouTube', {'web:youtube.com'}, 30);
-    await desktop.setFocusHours([hours(8, 16)]);
+    await desktop.setFocusHours(
+      [hours(8, 16)],
+      events: [LockEvent(date: '2099-01-10', startMinute: 1320, endMinute: 60)],
+      skips: [
+        ScheduleSkip(date: '2099-01-05', startMinute: 480, endMinute: 960),
+      ],
+    );
     await sync.synchronize(
       deviceId: desktop.deviceId,
       platform: 'Windows',
@@ -1713,6 +1719,8 @@ void main() {
         unorderedEquals([('YouTube', 30), ('Reddit', 15)]),
       );
       expect(device.focusHours.single.startMinute, 8 * 60);
+      expect(device.lockSchedule.events.single.date, '2099-01-10');
+      expect(device.lockSchedule.skips.single.date, '2099-01-05');
     }
     expect(phoneSync.conflicts, isEmpty);
 

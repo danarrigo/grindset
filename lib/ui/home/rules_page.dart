@@ -37,9 +37,7 @@ extension _RulesPage on _HomeState {
             OutlinedButton.icon(
               onPressed: _editFocusHours,
               icon: const Icon(Icons.schedule_rounded, size: 18),
-              label: Text(
-                c.focusHours.isEmpty ? 'Lock hours' : 'Lock hours: on',
-              ),
+              label: Text(c.lockHoursOn ? 'Lock hours: on' : 'Lock hours'),
             ),
             OutlinedButton.icon(
               onPressed: () => _showFocusProfiles(),

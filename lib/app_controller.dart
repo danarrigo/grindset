@@ -98,13 +98,19 @@ class AppController extends ChangeNotifier {
   bool breaksBetweenSessions = true;
 
   /// When every "while I'm focusing" rule blocks without a timer. Shared by
-  /// all of the account's devices; empty when Focus hours are off.
-  List<ScheduleWindow> focusHours = const [];
+  /// all of the account's devices; empty when Lock hours are off.
+  LockSchedule lockSchedule = LockSchedule();
+
+  /// The weekly blocks of [lockSchedule].
+  List<ScheduleWindow> get focusHours => lockSchedule.schedules;
 
   /// The times Focus hours use when on; kept while they are off.
   List<ScheduleWindow> focusHoursSaved = const [];
 
-  bool get inFocusHours => focusHours.any((w) => w.contains(now, location));
+  bool get inFocusHours => lockSchedule.contains(now, location);
+
+  /// Whether Lock hours have a weekly block or a one-off block still to come.
+  bool get lockHoursOn => lockSchedule.isOn(now, location);
 
   /// Whether Grindset starts with Windows; null where it is not managed.
   bool? get windowsStartup => _windowsStartup;
@@ -363,7 +369,10 @@ class AppController extends ChangeNotifier {
           until: current.end,
         );
       case 'Lock hours':
-        final span = windowNow(null, focusHours);
+        final span = spans.putIfAbsent(
+          null,
+          () => lockSchedule.span(now, location),
+        );
         if (span == null) return null;
         return (label: 'Lock hours', from: span.$1, until: span.$2);
       case 'Scheduled restriction':
@@ -1312,31 +1321,19 @@ class AppController extends ChangeNotifier {
     _schedulePassEnd();
   }
 
-  /// Minute of the day the current Focus hours end, or null outside them.
+  /// When the current Lock hours end, or null outside them.
+  DateTime? get focusHoursEndsAt => lockSchedule.span(now, location)?.$2;
+
+  /// Minute of the day the current Lock hours end, or null outside them.
   int? get focusHoursEnd {
-    (DateTime, DateTime)? found;
-    int? endMinute;
-    for (final window in focusHours) {
-      final span = window.span(now, location);
-      if (span != null && (found == null || span.$2.isAfter(found.$2))) {
-        found = span;
-        endMinute = window.endMinute;
-      }
-    }
-    return endMinute;
+    final end = focusHoursEndsAt;
+    if (end == null) return null;
+    final local = tz.TZDateTime.from(end, location);
+    return local.hour * 60 + local.minute;
   }
 
-  /// Minute of the day Focus hours next start today, or null if not today.
-  int? get focusHoursNextStart {
-    final local = tz.TZDateTime.from(now, location);
-    final minute = local.hour * 60 + local.minute;
-    final starts = [
-      for (final w in focusHours)
-        if (w.weekdays.contains(local.weekday) && w.startMinute > minute)
-          w.startMinute,
-    ]..sort();
-    return starts.firstOrNull;
-  }
+  /// Minute of the day Lock hours next start today, or null if not today.
+  int? get focusHoursNextStart => lockSchedule.nextStartToday(now, location);
 
   /// Light, dark or following the system, on this device only.
   ThemeMode themeMode = ThemeMode.system;
@@ -1631,7 +1628,7 @@ class AppController extends ChangeNotifier {
     themeMode =
         ThemeMode.values.asNameMap()[await store.setting('theme')] ??
         ThemeMode.system;
-    focusHours = await _loadFocusHours();
+    lockSchedule = await _loadLockSchedule();
     focusHoursSaved = await _loadFocusHoursSaved();
     strictMode = await store.setting('strict_mode') == 'true';
     await _loadEarnedTime();
@@ -1792,7 +1789,7 @@ class AppController extends ChangeNotifier {
           : savedDeviceName;
       timezone = await store.setting('timezone') ?? timezone;
       tz.getLocation(timezone);
-      focusHours = await _loadFocusHours();
+      lockSchedule = await _loadLockSchedule();
       focusHoursSaved = await _loadFocusHoursSaved();
       strictMode = await store.setting('strict_mode') == 'true';
       await _loadEarnedTime();
@@ -1990,7 +1987,7 @@ class AppController extends ChangeNotifier {
       location: location,
       rules: covering,
       used: _dailyUsedBy,
-      lockHours: focusHours,
+      lockHours: lockSchedule,
       earnedLeft: earned == null
           ? null
           : Duration(minutes: earned.earned) - earned.used,
@@ -2608,9 +2605,15 @@ class AppController extends ChangeNotifier {
     await _updateCompletionAlerts();
   }
 
-  Future<List<ScheduleWindow>> _loadFocusHours() async {
-    final saved = await store.setting('focus_hours');
-    return saved == null ? const [] : decodeFocusHours(saved);
+  Future<LockSchedule> _loadLockSchedule() async {
+    final schedules = await store.setting('focus_hours');
+    final events = await store.setting('focus_hours_events');
+    final skips = await store.setting('focus_hours_skips');
+    return LockSchedule(
+      schedules: schedules == null ? const [] : decodeFocusHours(schedules),
+      events: events == null ? const [] : decodeLockEvents(events),
+      skips: skips == null ? const [] : decodeScheduleSkips(skips),
+    );
   }
 
   Future<List<ScheduleWindow>> _loadFocusHoursSaved() async {
@@ -2619,24 +2622,47 @@ class AppController extends ChangeNotifier {
     return saved == null ? const [] : decodeFocusHours(saved);
   }
 
-  /// Saves Focus hours here and for the account's other devices. An empty
-  /// list turns them off.
-  Future<void> setFocusHours(List<ScheduleWindow> windows) async {
+  /// Saves Lock hours here and for the account's other devices. Without weekly
+  /// blocks and one-off [events] they are off.
+  Future<void> setFocusHours(
+    List<ScheduleWindow> windows, {
+    List<LockEvent> events = const [],
+    List<ScheduleSkip> skips = const [],
+  }) async {
     if (_resetting) throw StateError('Device reset is in progress.');
-    if (windows.length > 64) throw ArgumentError('Choose up to 64 times.');
-    if (!coversWindows(windows, focusHours)) {
+    final next = LockSchedule(
+      schedules: windows,
+      events: events,
+      skips: windows.isEmpty ? const [] : skips,
+    ).pruneExpired(now, location);
+    if (next.schedules.length > LockSchedule.maxSchedules) {
+      throw ArgumentError('Choose up to 64 weekly blocks.');
+    }
+    if (next.events.length > LockSchedule.maxEvents) {
+      throw ArgumentError('Choose up to 128 one-off blocks.');
+    }
+    if (next.skips.length > LockSchedule.maxSkips) {
+      throw ArgumentError('Change up to 128 single dates of weekly blocks.');
+    }
+    if (!coversLockSchedule(next, lockSchedule, now, location)) {
       requireUnlocked('shorten or turn off Lock hours');
     }
-    // Turning them off keeps the times, to restore when turned back on.
+    // Turning them off keeps the weekly times, to restore when turned back on.
     final saved = windows.isNotEmpty
-        ? windows
+        ? next.schedules
+        : next.events.isNotEmpty
+        ? const <ScheduleWindow>[]
         : focusHours.isNotEmpty
         ? focusHours
         : focusHoursSaved;
     final value = {
-      'schedules': [for (final w in windows) w.toJson()],
-      if (windows.isEmpty && saved.isNotEmpty)
+      'schedules': [for (final w in next.schedules) w.toJson()],
+      if (windows.isEmpty && (saved.isNotEmpty || next.events.isNotEmpty))
         'saved': [for (final w in saved) w.toJson()],
+      if (next.events.isNotEmpty)
+        'events': [for (final e in next.events) e.toJson()],
+      if (next.skips.isNotEmpty)
+        'skips': [for (final s in next.skips) s.toJson()],
     };
     await store.transaction(() async {
       await store.saveSetting('focus_hours', jsonEncode(value['schedules']));
@@ -2644,9 +2670,17 @@ class AppController extends ChangeNotifier {
         'focus_hours_saved',
         jsonEncode([for (final w in saved) w.toJson()]),
       );
+      await store.saveSetting(
+        'focus_hours_events',
+        jsonEncode(value['events'] ?? const []),
+      );
+      await store.saveSetting(
+        'focus_hours_skips',
+        jsonEncode(value['skips'] ?? const []),
+      );
       await sharedState.queue('setting', 'focus_hours', value);
     });
-    focusHours = List.unmodifiable(windows);
+    lockSchedule = next;
     focusHoursSaved = List.unmodifiable(saved);
     _changed();
     onSharedChange?.call();

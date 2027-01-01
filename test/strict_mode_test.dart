@@ -396,6 +396,60 @@ void main() {
     await expectLater(controller.setFocusHours([]), throwsA(locked));
   });
 
+  test('locked blocks cannot be skipped, moved or shortened for a day', () async {
+    final weekdays = ScheduleWindow(
+      weekdays: [1, 2, 3, 4, 5],
+      startMinute: 9 * 60,
+      endMinute: 17 * 60,
+    );
+    final once = LockEvent(
+      date: '2026-12-26',
+      startMinute: 9 * 60,
+      endMinute: 12 * 60,
+    );
+    LockEvent on(DateTime day, int start, int end) => LockEvent(
+      date: dateKey(day),
+      startMinute: start * 60,
+      endMinute: end * 60,
+    );
+    ScheduleSkip skip(DateTime day) => ScheduleSkip(
+      date: dateKey(day),
+      startMinute: 9 * 60,
+      endMinute: 17 * 60,
+    );
+    await controller.setFocusHours([weekdays]);
+    expect(controller.strictLock, 'during Lock hours');
+    await controller.setFocusHours([weekdays], events: [once]);
+    final tomorrow = now.add(const Duration(days: 1));
+    final later = now.add(const Duration(days: 70));
+    for (final day in [now, tomorrow, later]) {
+      await expectLater(
+        controller.setFocusHours([weekdays], events: [once], skips: [skip(day)]),
+        throwsA(locked),
+      );
+      await expectLater(
+        controller.setFocusHours(
+          [weekdays],
+          events: [once, on(day, 9, 16)],
+          skips: [skip(day)],
+        ),
+        throwsA(locked),
+      );
+      // Longer on that day is fine.
+      await controller.setFocusHours(
+        [weekdays],
+        events: [once, on(day, 8, 18)],
+        skips: [skip(day)],
+      );
+      controller.strictMode = false;
+      await controller.setFocusHours([weekdays], events: [once]);
+      controller.strictMode = true;
+    }
+    await expectLater(controller.setFocusHours([weekdays]), throwsA(locked));
+    expect(controller.lockSchedule.events.single.toJson(), once.toJson());
+    expect(controller.lockSchedule.skips, isEmpty);
+  });
+
   test('strict mode is shared with the account\'s devices', () async {
     final shared = SharedState(store, clock: () => now);
     final change = (await shared.pending()).firstWhere(

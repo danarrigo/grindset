@@ -93,6 +93,42 @@ void main() {
     expect(conflictTitle(change('rule', 'r')), 'Deleted rule');
   });
 
+  test('a Lock hours conflict lists weekly, one-off and skipped blocks', () {
+    const weekly = {
+      'weekdays': [1, 3],
+      'start_minute': 540,
+      'end_minute': 1020,
+    };
+    expect(
+      conflictDetails('setting', {
+        'schedules': [weekly],
+        'events': [
+          {'date': '2027-01-05', 'start_minute': 1320, 'end_minute': 420},
+        ],
+        'skips': [
+          {'date': '2027-01-06', 'start_minute': 540, 'end_minute': 1020},
+        ],
+      }),
+      'Lock hours:\n'
+      'Every week:\nMon, Wed 09:00-17:00\n'
+      'One-off:\nTue 2027-01-05 22:00-07:00\n'
+      'Skipped:\nWed 2027-01-06 09:00-17:00',
+    );
+    expect(
+      conflictDetails('setting', {
+        'schedules': [weekly],
+      }),
+      'Lock hours:\nEvery week:\nMon, Wed 09:00-17:00',
+    );
+    expect(
+      conflictDetails('setting', {
+        'schedules': <Object>[],
+        'saved': [weekly],
+      }),
+      'Lock hours: Off',
+    );
+  });
+
   testWidgets('signup and resend request the public confirmation destination', (
     tester,
   ) async {

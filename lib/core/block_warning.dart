@@ -67,7 +67,7 @@ UpcomingBlock? upcomingBlock({
   required tz.Location location,
   required Iterable<ActivityRule> rules,
   required Duration Function(ActivityRule rule) used,
-  List<ScheduleWindow> lockHours = const [],
+  LockSchedule? lockHours,
   Duration? earnedLeft,
   DateTime? passUntil,
   DateTime? breakUntil,
@@ -95,7 +95,7 @@ UpcomingBlock? upcomingBlock({
   bool rulesBlockAt(DateTime at) {
     if (rest != null && rest.isAfter(at)) return false;
     if (focusUntil != null && focusUntil.isAfter(at)) return true;
-    final locked = lockHours.any((w) => w.contains(at, location));
+    final locked = lockHours?.contains(at, location) ?? false;
     for (final rule in covering) {
       if (rule.schedules.any((s) => s.contains(at, location))) return true;
       final minutes = rule.minutesOn(at, location);
@@ -169,7 +169,7 @@ UpcomingBlock? upcomingBlock({
         }
       }
       if (covering.any((r) => r.focusBlock) &&
-          lockHours.any((w) => w.contains(minute, location))) {
+          (lockHours?.contains(minute, location) ?? false)) {
         found.add(UpcomingBlock(cause: BlockCause.lockHours, at: minute));
       }
     }
