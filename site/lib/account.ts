@@ -1,13 +1,4 @@
-import { errorText, project, publicKey, type Fetch, type Result } from "./supabase";
-
-async function bestEffortLogout(fetch: Fetch, headers: Record<string, string>, token: string) {
-  try {
-    await fetch(`${project}/auth/v1/logout`, {
-      method: "POST",
-      headers: { ...headers, Authorization: `Bearer ${token}` },
-    });
-  } catch {}
-}
+import { endSession, errorText, project, publicKey, type Fetch, type Result } from "./supabase";
 
 export async function deleteAccount(fetch: Fetch, email: string, password: string): Promise<Result> {
   const headers = { apikey: publicKey, "Content-Type": "application/json" };
@@ -52,14 +43,14 @@ export async function deleteAccount(fetch: Fetch, email: string, password: strin
       body: "{}",
     });
   } catch {
-    await bestEffortLogout(fetch, headers, token);
+    await endSession(fetch, token, "local");
     return {
       ok: false,
       message: "The connection dropped before the server answered, so your account may already be deleted. Try again: if your email and password no longer match an account, it is gone.",
     };
   }
   if (!response.ok) {
-    await bestEffortLogout(fetch, headers, token);
+    await endSession(fetch, token, "local");
     return { ok: false, message: "The server could not delete the account. Nothing was deleted. Try again later." };
   }
   return {

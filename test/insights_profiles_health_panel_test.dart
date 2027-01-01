@@ -650,7 +650,12 @@ void main() {
     ) async {
       await showPanel(tester, fails: true);
       final error = find.textContaining('Could not load recorded insights');
-      expect(error, findsOneWidget);
+      expect(
+        find.text(
+          'Could not load recorded insights. Grindset tries again every minute.',
+        ),
+        findsOneWidget,
+      );
       expect(report, findsNothing);
       expect(spinner, findsNothing);
       await tester.runAsync(repairStore);

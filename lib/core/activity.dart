@@ -10,7 +10,9 @@ final _hostLabel = RegExp(r'^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$');
 String? websiteHost(String value) {
   var host = asciiHost(value.toLowerCase());
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
-  if (host.startsWith('www.')) host = host.substring(4);
+  if (host.startsWith('www.') && host.substring(4).contains('.')) {
+    host = host.substring(4);
+  }
   if (host.isEmpty || host.length > 253) return null;
   return host.split('.').every(_hostLabel.hasMatch) ? host : null;
 }

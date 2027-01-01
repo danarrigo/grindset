@@ -4,7 +4,10 @@ document.querySelector("#pair").addEventListener("submit", async event => {
   button.disabled = true;
   // Firefox-based browsers grant site access only on request, and only during
   // this click. Chrome and Edge already have it, so this resolves at once.
-  const access = chrome.permissions.request({origins: chrome.runtime.getManifest().host_permissions}).catch(() => true);
+  const origins = chrome.runtime.getManifest().host_permissions;
+  const access = chrome.permissions.request({origins})
+    .catch(() => chrome.permissions.contains({origins}))
+    .catch(() => false);
   try {
     if (!await access) {
       status.textContent = "Allow access to websites so Grindset can see which site is open and block it.";
