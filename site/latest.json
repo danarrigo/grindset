@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.23.0",
-  "notes": "Fixed strict mode and unlock pauses when earned time runs out, Android PiP/split-screen blocking, Windows address-bar and extension subdomain blocking, focus profile exclusions, and several sync and responsiveness issues. Privacy policy updated. Update Grindset on all your devices together."
+  "version": "1.24.0",
+  "notes": "Signing out now leaves your other devices signed in, and strict mode holds signing out and removing a device. Blocked sites stay blocked in full screen, installed web apps and Firefox's reader view, and sync and AI passes are checked more strictly. Privacy policy updated. Update Grindset on all your devices together."
 }
