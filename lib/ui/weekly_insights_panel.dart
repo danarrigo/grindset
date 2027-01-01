@@ -116,9 +116,12 @@ class _WeeklyInsightsPanelState extends State<WeeklyInsightsPanel> {
         _projectedRules = null;
         _error = null;
       });
-    } catch (error) {
+    } catch (_) {
       if (mounted && generation == _generation) {
-        setState(() => _error = 'Could not load recorded insights: $error');
+        setState(
+          () => _error =
+              'Could not load recorded insights. Grindset tries again every minute.',
+        );
       }
     } finally {
       if (mounted && generation == _generation) {
