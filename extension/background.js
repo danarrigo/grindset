@@ -4,6 +4,7 @@ const base = "http://127.0.0.1:47831/v1";
 const DISCONNECT_FAILURES = 3;
 const DISCONNECT_GRACE_MS = 30000;
 const LEAVE_AGAIN_MS = 30000;
+const BEAT_MS = 5000;
 
 function detectBrowser(nav = globalThis.navigator) {
   const ua = nav?.userAgent ?? "";
@@ -19,6 +20,7 @@ let syncing;
 let policyUpdate = Promise.resolve();
 let failures;
 let instanceId;
+let nextBeat;
 let lastMedia = {tabId: null, domain: null, playing: false};
 // Tabs sent to the blocked page, and when. One with unsaved text asks its
 // person first and stays when they say no, so it gets time to save.
@@ -203,14 +205,26 @@ async function refresh() {
   return syncing;
 }
 
+// Tabs from before the extension was installed or updated, and PDF or media
+// files, run no heartbeat.js. While one is in use, this reports in its place;
+// a page that reports itself keeps putting this off.
+function beatAfter(delay) {
+  clearTimeout(nextBeat);
+  nextBeat = delay && setTimeout(() => {
+    nextBeat = undefined;
+    lastMedia.playing = false;
+    report().catch(() => {});
+  }, delay);
+}
+
 async function sendHeartbeat(sender, message = {}) {
   let tab = null;
   let window = null;
-  let locked = false;
+  let state;
   try {
     [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
     if (tab) window = await chrome.windows.get(tab.windowId);
-    locked = await chrome.idle.queryState(180) === "locked";
+    state = await chrome.idle.queryState(180);
   } catch {
     return false;
   }
@@ -219,7 +233,7 @@ async function sendHeartbeat(sender, message = {}) {
   if (sender?.tab && !window?.focused) return false;
   const domain = tab?.url ? hostFromUrl(tab.url) : null;
   const windowFocused = Boolean(window?.focused);
-  const focused = Boolean(domain && windowFocused && !locked && message.focused !== false);
+  const focused = Boolean(domain && windowFocused && state !== "locked" && message.focused !== false);
   let mediaPlaying;
   if (sender?.tab) {
     const playing = Boolean(focused && message.mediaPlaying === true);
@@ -230,8 +244,15 @@ async function sendHeartbeat(sender, message = {}) {
     if (!sameTab) lastMedia = {tabId: tab?.id ?? null, domain, playing: false};
     mediaPlaying = Boolean(focused && (Boolean(tab?.audible) || (sameTab && lastMedia.playing)));
   }
+  const inUse = focused && (state !== "idle" || mediaPlaying);
+  beatAfter(inUse ? (sender?.tab ? 1.5 * BEAT_MS : BEAT_MS) : undefined);
   const instance = await getInstanceId();
-  await request("/heartbeat", {browser, instance, domain: focused ? domain : null, focused, windowFocused, mediaPlaying});
+  try {
+    await request("/heartbeat", {browser, instance, domain: focused ? domain : null, focused, windowFocused, mediaPlaying});
+  } catch (error) {
+    if (error?.unpaired) beatAfter(undefined);
+    throw error;
+  }
   return true;
 }
 
