@@ -1,11 +1,13 @@
 #include "activity_probe.h"
 #include "address_text.h"
+#include "app_processes.h"
 #include "windows_apps.h"
 
 #include <windows.h>
 #include <appmodel.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
+#include <tlhelp32.h>
 #include <uiautomation.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -19,6 +21,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -70,6 +73,46 @@ struct ActivityProbeState {
 };
 
 namespace {
+ProcessInfo DescribeProcess(DWORD pid, DWORD parent) {
+  ProcessInfo info{pid, parent};
+  const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  if (!process) return info;
+  FILETIME created{}, exited{}, kernel{}, user{};
+  if (GetProcessTimes(process, &created, &exited, &kernel, &user)) {
+    info.started = (static_cast<uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+  }
+  wchar_t image[32768];
+  DWORD image_size = static_cast<DWORD>(std::size(image));
+  if (QueryFullProcessImageNameW(process, 0, image, &image_size)) info.executable.assign(image, image_size);
+  CloseHandle(process);
+  return info;
+}
+
+// Whether one of [others] is a helper process of the app whose main process is
+// [pid]. Only they and their ancestors are opened.
+bool AnyBelongsToApp(const std::set<DWORD>& others, DWORD pid) {
+  const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) return false;
+  std::unordered_map<DWORD, DWORD> parents;
+  PROCESSENTRY32W entry{sizeof(entry)};
+  for (BOOL more = Process32FirstW(snapshot, &entry); more; more = Process32NextW(snapshot, &entry)) {
+    parents[entry.th32ProcessID] = entry.th32ParentProcessID;
+  }
+  CloseHandle(snapshot);
+  std::vector<ProcessInfo> processes;
+  std::set<DWORD> described;
+  for (DWORD current : others) {
+    for (auto found = parents.find(current); found != parents.end() && described.insert(current).second;
+         found = parents.find(current)) {
+      processes.push_back(DescribeProcess(current, found->second));
+      if (current == pid) break;
+      current = found->second;
+    }
+  }
+  const auto app = AppProcesses(processes, pid);
+  return std::any_of(others.begin(), others.end(), [&](DWORD other) { return app.count(other) != 0; });
+}
+
 bool HasActiveAudio(DWORD pid) {
   winrt::com_ptr<IMMDeviceEnumerator> devices;
   if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL,
@@ -78,6 +121,7 @@ bool HasActiveAudio(DWORD pid) {
   if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, endpoints.put()))) return false;
   UINT count = 0;
   endpoints->GetCount(&count);
+  std::set<DWORD> others;
   for (UINT i = 0; i < count; ++i) {
     winrt::com_ptr<IMMDevice> endpoint;
     winrt::com_ptr<IAudioSessionManager2> manager;
@@ -94,11 +138,13 @@ bool HasActiveAudio(DWORD pid) {
       if (!detail) continue;
       DWORD owner = 0;
       AudioSessionState status = AudioSessionStateInactive;
-      if (detail->GetProcessId(&owner) == S_OK && owner == pid &&
-          SUCCEEDED(session->GetState(&status)) && status == AudioSessionStateActive) return true;
+      if (detail->GetProcessId(&owner) != S_OK || owner == 0 ||
+          FAILED(session->GetState(&status)) || status != AudioSessionStateActive) continue;
+      if (owner == pid) return true;
+      others.insert(owner);
     }
   }
-  return false;
+  return !others.empty() && AnyBelongsToApp(others, pid);
 }
 
 bool IsPlaying(const MediaManager& manager, DWORD pid) {
