@@ -23,6 +23,7 @@ import 'ui/desktop_shell.dart';
 import 'ui/breathing_screen.dart';
 import 'ui/error_text.dart';
 import 'ui/focus_screen.dart';
+import 'ui/lock_hours_page.dart';
 import 'ui/onboarding.dart';
 import 'ui/schedule_summary.dart';
 import 'ui/source_label.dart';
@@ -31,7 +32,6 @@ import 'ui/rule_editor.dart';
 import 'ui/rule_starters.dart';
 import 'ui/updates_panel.dart';
 import 'ui/tracking_health_panel.dart';
-import 'ui/focus_hours_dialog.dart';
 import 'ui/weekly_insights_panel.dart';
 import 'ui/unlock_pause_dialog.dart';
 
@@ -569,23 +569,32 @@ class _HomeState extends State<_Home> {
     alignment: Alignment.centerRight,
   );
 
-  Future<void> _editFocusHours() async {
-    final windows = await showDialog<List<ScheduleWindow>>(
-      context: context,
-      builder: (_) => FocusHoursDialog(
-        windows: c.focusHours,
+  Future<void> _editFocusHours() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => LockHoursPage(
+        schedule: c.lockSchedule,
         saved: c.focusHoursSaved,
-        timezone: c.location.name,
+        location: c.location,
+        now: () => c.now,
         focusRules: [
           for (final rule in c.rules)
             if (rule.focusBlock) rule.name,
         ],
+        onSave: (next) async {
+          var saved = false;
+          await _run(() async {
+            await c.setFocusHours(
+              next.schedules,
+              events: next.events,
+              skips: next.skips,
+            );
+            saved = true;
+          });
+          return saved;
+        },
       ),
-    );
-    if (windows != null && mounted) {
-      await _run(() => c.setFocusHours(windows));
-    }
-  }
+    ),
+  );
 
   /// With [opened], [rule] is that saved rule with a change to look at first.
   Future<void> _editRule({
@@ -1135,11 +1144,18 @@ class _HomeState extends State<_Home> {
         .length;
     final hoursEnd = c.focusHoursEnd;
     final hoursStart = c.focusHoursNextStart;
+    final hoursEndsAt = c.focusHoursEndsAt;
+    // Blocks that touch can lock for longer than a day.
+    final hoursEndDay =
+        hoursEndsAt != null &&
+            hoursEndsAt.difference(c.now) >= const Duration(days: 1)
+        ? '${const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][tz.TZDateTime.from(hoursEndsAt, c.location).weekday - 1]} '
+        : '';
     // Lock hours lock apps on a schedule; focus is still a timer you start.
     final focusHours = hoursEnd != null
         ? FocusHoursBanner(
             active: true,
-            title: 'Lock hours until ${clock(hoursEnd)}',
+            title: 'Lock hours until $hoursEndDay${clock(hoursEnd)}',
             detail: focusBlocks == 0
                 ? 'No rules lock during Lock hours yet'
                 : !c.trackingEnabled

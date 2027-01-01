@@ -529,10 +529,14 @@ class SharedState {
         if (focusHours != null) {
           final saved = await store.setting('focus_hours_saved');
           final schedules = jsonDecode(focusHours) as List;
+          final events = await store.setting('focus_hours_events') ?? '[]';
+          final skips = await store.setting('focus_hours_skips') ?? '[]';
           await seedOne('setting', 'focus_hours', {
             'schedules': schedules,
             if (schedules.isEmpty && saved != null && saved != '[]')
               'saved': jsonDecode(saved),
+            if (events != '[]') 'events': jsonDecode(events),
+            if (skips != '[]') 'skips': jsonDecode(skips),
           });
         }
         final active = _decode(await store.setting('active_session'));
@@ -745,7 +749,14 @@ class SharedState {
             ? jsonEncode(value['saved'])
             : null;
         if (saved != null) decodeFocusHours(saved);
+        // Older versions send neither, and know only the weekly times.
+        final events = jsonEncode(value['events'] ?? const []);
+        final skips = jsonEncode(value['skips'] ?? const []);
+        decodeLockEvents(events);
+        decodeScheduleSkips(skips);
         await store.saveSetting('focus_hours', encoded);
+        await store.saveSetting('focus_hours_events', events);
+        await store.saveSetting('focus_hours_skips', skips);
         if (saved != null) await store.saveSetting('focus_hours_saved', saved);
       case 'setting':
         if (id != 'timezone' || value == null || value['timezone'] is! String) {

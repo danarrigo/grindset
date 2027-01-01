@@ -2917,7 +2917,9 @@ void main() {
 
     await tester.tap(find.text('Lock hours: on'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use Lock hours'));
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('Lock hours are off'), findsOneWidget);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(controller.focusHours, isEmpty);
@@ -2925,9 +2927,8 @@ void main() {
 
     await tester.tap(find.text('Lock hours'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Use Lock hours'));
+    await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    expect(find.text('1:00 PM'), findsOneWidget);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(controller.focusHours.single.toJson(), saturday.toJson());
