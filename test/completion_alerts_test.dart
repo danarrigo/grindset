@@ -456,6 +456,7 @@ void main() {
 
   test('focus done says the whole session, with the part before a pause, '
       'and offers a break or more focus', () async {
+    await controller.setBreaksBetweenSessions(true);
     await controller.startSession(
       const Duration(minutes: 25),
       SessionPhase.focus,
@@ -504,8 +505,8 @@ void main() {
     expect(scheduled!['body'], '25 min focused.');
   });
 
-  test('a break offers Lock in, and with breaks off focus offers only more '
-      'focus, updated while the timer runs', () async {
+  test('a break offers Lock in, and focus offers a break only once breaks '
+      'are turned on, updated while the timer runs', () async {
     await controller.startSession(
       const Duration(minutes: 5),
       SessionPhase.rest,
@@ -519,14 +520,16 @@ void main() {
       const Duration(minutes: 25),
       SessionPhase.focus,
     );
-    expect(buttons(), ['Start break', 'Focus again']);
-    await controller.setBreaksBetweenSessions(false);
-    expect(await store.setting('session_breaks_enabled'), 'false');
+    expect(controller.breaksBetweenSessions, isFalse);
     expect(buttons(), ['Focus again']);
     final cancels = calls.where((c) => c.method == 'cancel').length;
     await controller.setBreaksBetweenSessions(true);
+    expect(await store.setting('session_breaks_enabled'), 'true');
     expect(buttons(), ['Start break', 'Focus again']);
     expect(calls.where((c) => c.method == 'cancel').length, cancels + 1);
+    await controller.setBreaksBetweenSessions(false);
+    expect(await store.setting('session_breaks_enabled'), 'false');
+    expect(buttons(), ['Focus again']);
   });
 
   test('a button starts its timer at once with the usual length; the notice '

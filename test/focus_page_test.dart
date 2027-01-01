@@ -110,6 +110,7 @@ void main() {
     testWidgets('on another device counts as done, whatever length is set '
         'here', (tester) async {
       await show(tester);
+      await controller.setBreaksBetweenSessions(true);
       await controller.setPreferredMinutes(SessionPhase.focus, 50);
       await elsewhere(tester, const Duration(minutes: 25));
       expect(find.text('Focus done'), findsOneWidget);
@@ -128,6 +129,7 @@ void main() {
     testWidgets('still counts as done after a length was picked and not '
         'started', (tester) async {
       await show(tester);
+      await controller.setBreaksBetweenSessions(true);
       await tester.tap(find.text('50 min'));
       await tester.pumpAndSettle();
       await elsewhere(tester, const Duration(minutes: 25));

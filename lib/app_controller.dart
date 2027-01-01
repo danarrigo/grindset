@@ -77,7 +77,7 @@ class AppController extends ChangeNotifier {
   bool blockWarningsEnabled = true;
 
   /// After a focus session, offer a break. This device only.
-  bool breaksBetweenSessions = true;
+  bool breaksBetweenSessions = false;
 
   /// A calm minute before a focus session starts. This device only.
   bool breathingEnabled = false;
@@ -1480,7 +1480,7 @@ class AppController extends ChangeNotifier {
     blockWarningsEnabled =
         await store.setting('block_warnings_enabled') != 'false';
     breaksBetweenSessions =
-        await store.setting('session_breaks_enabled') != 'false';
+        await store.setting('session_breaks_enabled') == 'true';
     breathingEnabled = await store.setting('breathing_enabled') == 'true';
     await _updateCompletionAlerts();
     await _loadSharedRevisions();

@@ -466,6 +466,7 @@ void main() {
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.tap(find.text('Lock in'));
@@ -634,6 +635,7 @@ void main() {
     tester,
   ) async {
     final (controller, store) = await open();
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
@@ -686,6 +688,7 @@ void main() {
   ) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
@@ -919,6 +922,7 @@ void main() {
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(
         RepaintBoundary(
@@ -965,6 +969,7 @@ void main() {
   ) async {
     var now = DateTime.utc(2026, 11, 10, 22);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     void offersFocus() {
@@ -1774,6 +1779,7 @@ void main() {
     Future<void> lockIn(WidgetTester tester) async {
       now = DateTime.utc(2026, 11, 10, 10);
       (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       await controller.setBreathingEnabled(true);
       await controller.setPreferredMinutes(SessionPhase.focus, 50);
       viewport(tester, const Size(390, 844));
@@ -1872,6 +1878,7 @@ void main() {
     Future<void> lockIn(WidgetTester tester, {int minutes = 25}) async {
       now = pressed;
       (controller, store) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       await controller.setBreathingEnabled(true);
       await controller.setPreferredMinutes(SessionPhase.focus, minutes);
       viewport(tester, const Size(390, 844));
@@ -3712,20 +3719,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('with breaks off, a finished focus offers more focus and the '
-      'menu no break; a running break still shows', (tester) async {
+  testWidgets('breaks are off by default: a finished focus offers more focus '
+      'and the menu no break until Settings turns them on', (tester) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, store) = await open(clock: () => now);
     viewport(tester, const Size(390, 844));
-    await controller.setBreaksBetweenSessions(false);
+    expect(controller.breaksBetweenSessions, isFalse);
     await tester.pumpWidget(GrindsetApp(controller: controller));
-    await controller.startSession(
-      const Duration(minutes: 25),
-      SessionPhase.focus,
-    );
-    now = now.add(const Duration(minutes: 26));
-    await controller.refresh();
-    await tester.pumpAndSettle();
+    Future<void> finishFocus() async {
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      now = now.add(const Duration(minutes: 26));
+      await controller.refresh();
+      await tester.pumpAndSettle();
+    }
+
+    await finishFocus();
     expect(find.text('Focus done'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
     expect(find.text('Lock in'), findsOneWidget);
@@ -3749,35 +3760,52 @@ void main() {
     await tester.tap(find.text('End session'));
     await tester.pumpAndSettle();
     expect(controller.session!.running(now), isFalse);
-    // Breaks back on: the menu offers one again.
-    await controller.setBreaksBetweenSessions(true);
+    // Breaks on in Settings: the menu and a finished focus offer one.
+    await navigate(tester, 4);
+    await tester.ensureVisible(find.text('Breaks between sessions'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Breaks between sessions'));
+    await tester.pumpAndSettle();
+    expect(await store.setting('session_breaks_enabled'), 'true');
+    await navigate(tester, 0);
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Switch to break'), findsOneWidget);
-    expect(await store.setting('session_breaks_enabled'), 'true');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await finishFocus();
+    expect(find.text('Start break'), findsOneWidget);
+    // Still on after a restart.
+    final restarted = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(restarted.dispose);
+    await restarted.initialize(poll: false);
+    expect(restarted.breaksBetweenSessions, isTrue);
   });
 
-  testWidgets('Settings switches warnings before a block and breaks, on by '
-      'default, on this device', (tester) async {
+  testWidgets('Settings switches warnings before a block, on by default, and '
+      'breaks, off by default, on this device', (tester) async {
     final (controller, store) = await open();
     viewport(tester, const Size(1280, 900));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 4);
     expect(controller.blockWarningsEnabled, isTrue);
-    expect(controller.breaksBetweenSessions, isTrue);
-    for (final (title, key) in [
-      ('Before an app is blocked', 'block_warnings_enabled'),
-      ('Breaks between sessions', 'session_breaks_enabled'),
+    expect(controller.breaksBetweenSessions, isFalse);
+    for (final (title, key, value) in [
+      ('Before an app is blocked', 'block_warnings_enabled', 'false'),
+      ('Breaks between sessions', 'session_breaks_enabled', 'true'),
     ]) {
       await tester.ensureVisible(find.text(title));
       await tester.pumpAndSettle();
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
-      expect(await store.setting(key), 'false');
+      expect(await store.setting(key), value);
     }
     expect(controller.blockWarningsEnabled, isFalse);
-    expect(controller.breaksBetweenSessions, isFalse);
+    expect(controller.breaksBetweenSessions, isTrue);
     expect(
       find.text(
         "A notice 2 minutes before the app or site you're using gets blocked. On this device.",
