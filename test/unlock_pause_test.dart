@@ -60,90 +60,22 @@ void main() {
     await store.close();
   });
 
-  test('without the pause, loosening works as before', () async {
-    await controller.deleteRule('games');
-    expect(controller.rules, isEmpty);
-  });
-
-  test(
-    'while blocking, loosening waits for a reason, then goes ahead',
-    () async {
-      await controller.setUnlockPause(60);
-      expect(controller.needsUnlockPause, isTrue);
-      await expectLater(
-        controller.setFocusHours([]),
-        throwsA(
-          isA<UnlockPauseNeeded>().having(
-            (e) => e.what,
-            'what',
-            'shorten or turn off Lock hours',
-          ),
-        ),
-      );
-      expect(controller.focusHours, isNotEmpty);
-
-      await controller.recordUnlock('turn off Focus hours', 'Day off');
-      await controller.setFocusHours([]);
-      expect(controller.focusHours, isEmpty);
-
-      // Passing the pause lets one change through, not the rest of the day.
-      await controller.setFocusHours([hours]);
-      now = now.add(const Duration(minutes: 3));
-      expect(
-        () => controller.deleteRule('games'),
-        throwsA(isA<UnlockPauseNeeded>()),
-      );
-    },
-  );
-
-  test(
-    'nothing to unlock outside blocking, and strict mode still wins',
-    () async {
-      await controller.setUnlockPause(30);
-      now = DateTime.utc(2026, 11, 10, 18);
-      expect(controller.needsUnlockPause, isFalse);
-      await controller.deleteRule('games');
-
-      now = DateTime.utc(2026, 11, 10, 10);
-      await controller.saveRule(
-        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-      );
-      await controller.setStrictMode(true);
-      expect(controller.needsUnlockPause, isFalse);
-      expect(
-        () => controller.deleteRule('games'),
-        throwsA(isA<StrictModeLocked>()),
-      );
-    },
-  );
-
-  test('a break stops blocking here for 15 minutes', () async {
-    await controller.setUnlockPause(30);
-    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
-    await controller.recordUnlock(
-      'take a 15-minute break',
-      'Lunch video',
-      takeBreak: true,
+  test('a pause or break saved by an older version is ignored', () async {
+    await store.saveSetting('unlock_pause', '300');
+    await store.saveSetting(
+      'break_until',
+      now.add(const Duration(minutes: 15)).toIso8601String(),
     );
-    expect(controller.onBreak, isTrue);
-    expect(controller.restrictionForSource('web:game.test'), isNull);
-    expect(controller.websiteRestrictions()['blocked'], isEmpty);
-    // A break is not a way around the pause for other changes.
-    expect(controller.needsUnlockPause, isFalse);
-
-    now = now.add(const Duration(minutes: 15));
-    expect(controller.onBreak, isFalse);
-    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
-
-    now = now.add(const Duration(minutes: 1));
-    await controller.recordUnlock('take a break', 'Call', takeBreak: true);
-    await controller.endBreak();
-    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
-
-    // Strict mode turned on mid-break ends it.
-    await controller.recordUnlock('take a break', 'Call', takeBreak: true);
-    await controller.setStrictMode(true);
-    expect(controller.restrictionForSource('web:game.test'), 'Lock hours');
+    final upgraded = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(upgraded.dispose);
+    await upgraded.initialize(poll: false);
+    expect(upgraded.restrictionForSource('web:game.test'), 'Lock hours');
+    await upgraded.deleteRule('games');
+    expect(upgraded.rules, isEmpty);
   });
 
   test('time from the AI is announced and counted down', () async {
@@ -161,7 +93,6 @@ void main() {
       required because,
       required reason,
       required localTime,
-      required unlocksToday,
       required source,
       required forPass,
     }) async => (allow: true, message: 'Okay.', minutes: 10);
@@ -228,7 +159,6 @@ void main() {
             required because,
             required reason,
             required localTime,
-            required unlocksToday,
             required source,
             required forPass,
           }) async {
@@ -257,10 +187,6 @@ void main() {
           (e) => (e as Map)['domain'],
         ),
         unorderedEquals(['youtube.com', 'game.test']),
-      );
-      expect(
-        controller.unlocksToday.first.what,
-        'open linkedin.com for 60 min',
       );
 
       // It survives a restart, then ends on time.
@@ -323,161 +249,7 @@ void main() {
     expect(controller.blockSpan('web:game.test'), isNull);
   });
 
-  test('shortening the pause while blocking needs the pause too', () async {
-    await controller.setUnlockPause(300);
-    await expectLater(
-      controller.setUnlockPause(0),
-      throwsA(isA<UnlockPauseNeeded>()),
-    );
-    await controller.setUnlockPause(300);
-    expect(controller.unlockPause, 300);
-    now = DateTime.utc(2026, 11, 10, 18);
-    await controller.setUnlockPause(0);
-    expect(controller.unlockPause, 0);
-  });
-
-  group('with no earned minutes left and nothing else blocking', () {
-    final asks = throwsA(isA<UnlockPauseNeeded>());
-    ActivityRule social({int? minutes = 30}) => ActivityRule(
-      id: 'social',
-      name: 'Social',
-      sources: ['web:social.test'],
-      focusBlock: false,
-      dailyMinutes: minutes,
-    );
-
-    setUp(() async {
-      await controller.saveRule(social());
-      await controller.saveRule(
-        ActivityRule(
-          id: 'log',
-          name: 'Log',
-          sources: ['web:log.test'],
-          focusBlock: false,
-        ),
-      );
-      await controller.setFocusHours([]);
-      controller.history = [];
-      await controller.setUnlockPause(60);
-      expect(controller.blockingNow, isNull);
-      expect(controller.outOfEarnedTime, isTrue);
-    });
-
-    Future<void> everythingAsks() async {
-      await expectLater(
-        controller.setEarnedTime(enabled: false, focusMinutes: 5),
-        asks,
-      );
-      await expectLater(
-        controller.setEarnedTime(enabled: true, focusMinutes: 4),
-        asks,
-      );
-      await expectLater(controller.saveRule(social(minutes: 60)), asks);
-      await expectLater(controller.deleteRule('social'), asks);
-      await expectLater(controller.setTimezone('Asia/Tokyo'), asks);
-      await expectLater(
-        controller.markStudy(
-          'web:social.test',
-          DateTime.utc(2026, 11, 10, 9),
-          DateTime.utc(2026, 11, 10, 9, 5),
-        ),
-        asks,
-      );
-      await expectLater(controller.setUnlockPause(30), asks);
-      await expectLater(controller.setUnlockPause(0), asks);
-      await expectLater(controller.disableTracking(), asks);
-      await expectLater(controller.prepareForReset(), asks);
-      expect(controller.earnedTimeEnabled, isTrue);
-      expect(controller.unlockPause, 60);
-      expect(controller.timezone, 'UTC');
-    }
-
-    test('changes that bring minutes back ask first', () async {
-      await everythingAsks();
-      // What strict mode allows then goes through at once.
-      await controller.saveRule(social(minutes: 15));
-      await controller.setEarnedTime(enabled: true, focusMinutes: 6);
-      await controller.deleteRule('log');
-      await controller.setUnlockPause(300);
-    });
-
-    test('a passed pause allows them for two minutes', () async {
-      await controller.recordUnlock('turn off earned time', 'Holiday');
-      now = now.add(const Duration(seconds: 119));
-      await controller.saveRule(social(minutes: 60));
-      await controller.disableTracking();
-      now = now.add(const Duration(seconds: 1));
-      await expectLater(controller.deleteRule('social'), asks);
-    });
-
-    test('a break does not let them through', () async {
-      await controller.setFocusHours([hours]);
-      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-      expect(controller.onBreak, isTrue);
-      await everythingAsks();
-      // Lock hours themselves are lifted, so they can change.
-      await controller.setFocusHours([]);
-    });
-
-    test('minutes left, or the pause off, ask nothing', () async {
-      controller.history = [
-        FocusSession(
-          id: 'earlier',
-          phase: SessionPhase.focus,
-          start: DateTime.utc(2026, 11, 10, 8),
-          end: DateTime.utc(2026, 11, 10, 9),
-        ),
-      ];
-      await controller.setUnlockPause(0);
-      controller.history = [];
-      await controller.setEarnedTime(enabled: false, focusMinutes: 5);
-      expect(controller.earnedTimeEnabled, isFalse);
-    });
-
-    test('strict mode refuses the same as before', () async {
-      await controller.setStrictMode(true);
-      await expectLater(
-        controller.deleteRule('social'),
-        throwsA(isA<StrictModeLocked>()),
-      );
-      await expectLater(
-        controller.setUnlockPause(30),
-        throwsA(
-          isA<StrictModeLocked>().having(
-            (e) => e.toString(),
-            'message',
-            contains('shorten the unlock pause while no earned time is left'),
-          ),
-        ),
-      );
-      expect(controller.unlockPause, 60);
-      // A longer pause only tightens.
-      await controller.setUnlockPause(300);
-      expect(controller.unlockPause, 300);
-    });
-  });
-
-  test('pause, break and reasons survive a restart', () async {
-    await controller.setUnlockPause(60);
-    await controller.recordUnlock('end this focus session early', 'Tutorial');
-    await controller.recordUnlock('take a break', 'Bored', takeBreak: true);
-    final reopened = AppController(
-      store: store,
-      tracker: NativeTracker(),
-      clock: () => now,
-    );
-    await reopened.initialize(poll: false);
-    addTearDown(reopened.dispose);
-    expect(reopened.unlockPause, 60);
-    expect(reopened.onBreak, isTrue);
-    expect(reopened.unlocksToday.map((u) => u.reason), ['Bored', 'Tutorial']);
-
-    now = DateTime.utc(2026, 11, 11, 10);
-    expect(reopened.unlocksToday, isEmpty);
-    expect(reopened.unlocks, hasLength(2));
-  });
-
-  testWidgets('the AI says no with a reason, then yes after another wait', (
+  testWidgets('the AI says no with a reason, then yes to a better one', (
     tester,
   ) async {
     final asked = <String>[];
@@ -491,17 +263,17 @@ void main() {
               result = await showDialog<String>(
                 context: context,
                 builder: (_) => UnlockPauseDialog(
-                  what: 'end this focus session early',
-                  seconds: 5,
+                  what: 'open game.test',
                   because: 'during your focus session',
+                  opened: (minutes) => (
+                    title: 'game.test is open',
+                    detail: 'For $minutes min.',
+                    action: 'Done',
+                  ),
                   judge: (reason) async {
                     asked.add(reason);
                     return allow
-                        ? (
-                            allow: true,
-                            message: 'Okay, go ahead.',
-                            minutes: null,
-                          )
+                        ? (allow: true, message: 'Okay, go ahead.', minutes: 10)
                         : (
                             allow: false,
                             message: 'A video can wait.',
@@ -522,57 +294,24 @@ void main() {
       find.byKey(const ValueKey('unlock-reason')),
       'Bored',
     );
-    await tester.pump(const Duration(seconds: 5));
-    expect(find.text('Ask AI'), findsOneWidget);
+    await tester.pump();
     await tester.tap(find.text('Ask AI'));
     await tester.pump();
     expect(find.text('A video can wait.'), findsOneWidget);
-    expect(find.text('Wait 0:05'), findsOneWidget);
 
     allow = true;
     await tester.enterText(
       find.byKey(const ValueKey('unlock-reason')),
       'Teacher sent the lesson video',
     );
-    await tester.pump(const Duration(seconds: 5));
+    await tester.pump();
     await tester.tap(find.text('Ask AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('game.test is open'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('unlock-open')));
     await tester.pumpAndSettle();
     expect(result, 'Teacher sent the lesson video');
     expect(asked, ['Bored', 'Teacher sent the lesson video']);
-  });
-
-  testWidgets('the wait stops while the window is inactive and starts over '
-      'when it is back', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showDialog<String>(
-              context: context,
-              builder: (_) => const UnlockPauseDialog(
-                what: 'end this focus session early',
-                seconds: 5,
-                because: 'during your focus session',
-              ),
-            ),
-            child: const Text('Open'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 2));
-    expect(find.text('Wait 0:03'), findsOneWidget);
-    // Alt-Tab on Windows: the window stays visible but inactive.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    await tester.pump(const Duration(seconds: 10));
-    expect(find.text('Wait 0:03'), findsOneWidget);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
-    expect(find.text('Wait 0:05'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 1));
-    expect(find.text('Wait 0:04'), findsOneWidget);
   });
 
   testWidgets('without an answer from the AI, it stays locked', (tester) async {
@@ -585,10 +324,10 @@ void main() {
               result = await showDialog<String>(
                 context: context,
                 builder: (_) => UnlockPauseDialog(
-                  what: 'take a 15-minute break',
-                  seconds: 1,
-                  because: 'during Focus hours',
+                  what: 'open game.test',
+                  because: 'during Lock hours',
                   judge: (_) async => throw Exception('offline'),
+                  opened: (_) => (title: '', detail: '', action: ''),
                 ),
               );
             },
@@ -600,7 +339,7 @@ void main() {
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const ValueKey('unlock-reason')), 'Call');
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
     await tester.tap(find.text('Ask AI'));
     await tester.pump();
     expect(find.byKey(const ValueKey('unlock-verdict')), findsOneWidget);
@@ -619,10 +358,11 @@ void main() {
           builder: (context) => TextButton(
             onPressed: () => showDialog<String>(
               context: context,
-              builder: (_) => const UnlockPauseDialog(
-                what: 'take a 15-minute break',
-                seconds: 1,
-                because: 'during Focus hours',
+              builder: (_) => UnlockPauseDialog(
+                what: 'open game.test',
+                because: 'during Lock hours',
+                judge: (_) async => (allow: false, message: '', minutes: null),
+                opened: (_) => (title: '', detail: '', action: ''),
               ),
             ),
             child: const Text('Open'),
@@ -641,13 +381,17 @@ void main() {
     expect(find.text('100/120'), findsOneWidget);
   });
 
-  test('reasons are forgotten after 8 days, at startup and in an export',
-      () async {
-    final first = now;
-    await controller.recordUnlock('end early', 'Doorbell');
-    now = first.add(const Duration(days: 7));
-    await controller.recordUnlock('end early', 'Doctor');
-    now = first.add(const Duration(days: 8));
+  test('an export leaves out old reasons an older version saved', () async {
+    await store.saveSetting(
+      'unlock_log',
+      jsonEncode([
+        {
+          'at': now.subtract(const Duration(days: 8)).toIso8601String(),
+          'reason': 'Doorbell',
+        },
+        {'at': now.toIso8601String(), 'reason': 'Doctor'},
+      ]),
+    );
     final directory = Directory.systemTemp.createTempSync('grindset-unlocks-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final file = File('${directory.path}/export.json');
@@ -657,15 +401,5 @@ void main() {
     expect(settings['unlock_log'], contains('Doctor'));
     expect(settings['unlock_log'], isNot(contains('Doorbell')));
     expect(await store.setting('unlock_log'), contains('Doorbell'));
-
-    controller.dispose();
-    controller = AppController(
-      store: store,
-      tracker: NativeTracker(),
-      clock: () => now,
-    );
-    await controller.initialize(poll: false);
-    expect(controller.unlocks.map((u) => u.reason), ['Doctor']);
-    expect(await store.setting('unlock_log'), isNot(contains('Doorbell')));
   });
 }

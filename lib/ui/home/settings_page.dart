@@ -173,42 +173,8 @@ extension _SettingsPage on _HomeState {
                     ),
                 ],
               ),
-              _settingRow(
-                'Pause before unlocking',
-                'Without strict mode: before ending early, loosening a rule or taking a break while blocking is on or no earned time is left, say why and wait. On this device.',
-                below: SegmentedButton<int>(
-                  key: const ValueKey('unlock-pause'),
-                  showSelectedIcon: false,
-                  segments: [
-                    for (final seconds in AppController.unlockPauses)
-                      ButtonSegment(
-                        value: seconds,
-                        label: Text(
-                          seconds == 0
-                              ? 'Off'
-                              : seconds < 60
-                              ? '$seconds sec'
-                              : '${seconds ~/ 60} min',
-                        ),
-                      ),
-                  ],
-                  selected: {c.unlockPause},
-                  onSelectionChanged: _busy
-                      ? null
-                      : (value) => _run(() => c.setUnlockPause(value.single)),
-                ),
-              ),
             ]),
             _settingsCard('Notifications', [
-              _switchRow(
-                'Budget warnings',
-                'A heads-up once a day when an app reaches 80% of its daily limit.',
-                value: c.budgetWarningsEnabled,
-                onChanged: _busy
-                    ? null
-                    : (value) => _run(() => c.setBudgetWarningsEnabled(value)),
-                notice: c.budgetWarningsNotice,
-              ),
               _switchRow(
                 'Before an app is blocked',
                 "A notice 2 minutes before the app or site you're using gets blocked. On this device.",
@@ -289,6 +255,14 @@ extension _SettingsPage on _HomeState {
                 onChanged: _busy
                     ? null
                     : (value) => _run(() => c.setBreaksBetweenSessions(value)),
+              ),
+              _switchRow(
+                'Breathing before focus',
+                'A calm minute of breathing before a focus session starts. On this device.',
+                value: c.breathingEnabled,
+                onChanged: _busy
+                    ? null
+                    : (value) => _run(() => c.setBreathingEnabled(value)),
               ),
             ]),
             const SizedBox(height: 16),
@@ -416,11 +390,6 @@ extension _SettingsPage on _HomeState {
                   'Spend in your rule apps',
                   "Apps and sites in a rule that blocks something open only while you have minutes left. Time in them on any of your devices uses them up. The rule's own limit still applies.",
                 ),
-                if (c.breaksOffered)
-                  (
-                    'Breaks',
-                    'A 15-minute break lifts limits and Lock hours, but rule apps still need earned minutes.',
-                  ),
                 if (c.askAi != null)
                   (
                     'Asking AI',

@@ -90,7 +90,6 @@ void main() {
       Duration? earnedLeft,
       List<ScheduleWindow> lock = const [],
       DateTime? passUntil,
-      DateTime? breakUntil,
       DateTime? focusUntil,
       bool studying = false,
     }) => upcomingBlock(
@@ -101,7 +100,6 @@ void main() {
       lockHours: lock,
       earnedLeft: earnedLeft,
       passUntil: passUntil,
-      breakUntil: breakUntil,
       focusUntil: focusUntil,
       studying: studying,
     );
@@ -255,47 +253,6 @@ void main() {
       );
     });
 
-    test('a break holds limits, set times and Lock hours, not earned '
-        'minutes, and its end counts when something would block then', () {
-      final breakEnd = now.add(const Duration(minutes: 1));
-      expect(
-        next(
-          breakUntil: breakEnd.add(const Duration(minutes: 5)),
-          lock: lockHours,
-        ),
-        isNull,
-      );
-      expect(
-        next(
-          breakUntil: breakEnd.add(const Duration(minutes: 5)),
-          earnedLeft: const Duration(seconds: 30),
-        )?.cause,
-        BlockCause.earned,
-      );
-      expect(next(breakUntil: breakEnd), isNull);
-      final over = next(
-        breakUntil: breakEnd,
-        used: const Duration(minutes: 31),
-      )!;
-      expect(over.cause, BlockCause.breakEnd);
-      expect(over.at, breakEnd);
-      expect(over.body(tz.UTC), 'Your break ends at 8:59 AM.');
-      // A window already open when the break ends.
-      final inside = next(
-        breakUntil: nine.add(const Duration(seconds: 30)),
-        lock: lockHours,
-      )!;
-      expect(inside.cause, BlockCause.breakEnd);
-      // A focus session still running when the break ends.
-      expect(
-        next(
-          breakUntil: breakEnd,
-          focusUntil: nine.add(const Duration(minutes: 20)),
-        )?.cause,
-        BlockCause.breakEnd,
-      );
-    });
-
     test('a daily limit is new at midnight', () {
       final late = DateTime.utc(2026, 12, 16, 23, 59);
       expect(
@@ -318,7 +275,7 @@ void main() {
       );
     });
 
-    test('earned minutes start over at midnight, also under a break, a study '
+    test('earned minutes start over at midnight, also under a study '
         'period or a pass', () {
       final late = DateTime.utc(2026, 12, 16, 23, 58, 30);
       final midnight = DateTime.utc(2026, 12, 17);
@@ -326,7 +283,6 @@ void main() {
         Duration? earnedLeft = const Duration(minutes: 30),
         DateTime? from,
         DateTime? passUntil,
-        DateTime? breakUntil,
         bool studying = false,
       }) => upcomingBlock(
         now: from ?? late,
@@ -335,7 +291,6 @@ void main() {
         used: (_) => Duration.zero,
         earnedLeft: earnedLeft,
         passUntil: passUntil,
-        breakUntil: breakUntil,
         studying: studying,
       );
       final block = atNight()!;
@@ -344,10 +299,6 @@ void main() {
       expect(block.title('YouTube', late), 'YouTube closes in 2 min');
       expect(block.body(tz.UTC), 'Earned time starts over at midnight.');
       expect(atNight(studying: true)?.cause, BlockCause.newDay);
-      expect(
-        atNight(breakUntil: late.add(const Duration(minutes: 10)))?.cause,
-        BlockCause.newDay,
-      );
       expect(
         atNight(earnedLeft: const Duration(seconds: 20))?.cause,
         BlockCause.earned,
@@ -623,26 +574,6 @@ void main() {
         await at(const Duration(minutes: 8, seconds: 10), _game);
         await at(const Duration(minutes: 8, seconds: 20), _player);
         expect(alerts.warnings, hasLength(1));
-      });
-
-      test('a break holds them, unless strict mode allows none', () async {
-        controller.breakUntil = start.add(const Duration(minutes: 20));
-        await at(const Duration(minutes: 8, seconds: 30));
-        expect(alerts.warnings, isEmpty);
-        controller.strictMode = true;
-        await at(const Duration(minutes: 8, seconds: 40));
-        expect(alerts.warnings.single.$2, 'Lock hours start at 9:00 AM.');
-      });
-
-      test('a break ending into them', () async {
-        controller.breakUntil = DateTime.utc(2026, 12, 16, 9, 5);
-        await at(const Duration(minutes: 14));
-        expect(alerts.warnings, [
-          (
-            '${sourceName(_player)} closes in 1 min',
-            'Your break ends at 9:05 AM.',
-          ),
-        ]);
       });
 
       test('an AI pass ending in them', () async {

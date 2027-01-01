@@ -219,7 +219,6 @@ void main() {
           required because,
           required reason,
           required localTime,
-          required unlocksToday,
           required source,
           required forPass,
         }) async {
@@ -354,16 +353,14 @@ void main() {
           ],
         ),
       );
-      controller.askAi =
-          ({
-            required what,
-            required because,
-            required reason,
-            required localTime,
-            required unlocksToday,
-            required source,
-            required forPass,
-          }) async => (allow: true, message: 'Okay.', minutes: 5);
+      controller.askAi = ({
+        required what,
+        required because,
+        required reason,
+        required localTime,
+        required source,
+        required forPass,
+      }) async => (allow: true, message: 'Okay.', minutes: 5);
     }
 
     Future<List<Object?>> blocked() async => [
@@ -389,7 +386,6 @@ void main() {
                 required because,
                 required reason,
                 required localTime,
-                required unlocksToday,
                 required source,
                 required forPass,
               }) async {
@@ -761,30 +757,6 @@ void main() {
       // Stricter is always fine.
       expect((await limit('youtube.com', 15, rule: 'yt')).$1, 200);
       expect(controller.rules.single.dailyMinutes, 15);
-    });
-
-    test('a change behind the unlock pause is left to the app', () async {
-      await pair();
-      await controller.saveRule(
-        ActivityRule(
-          id: 'yt',
-          name: 'YouTube',
-          sources: ['web:youtube.com'],
-          dailyMinutes: 30,
-        ),
-      );
-      await controller.setUnlockPause(30);
-      await controller.startSession(
-        const Duration(minutes: 25),
-        SessionPhase.focus,
-      );
-      final refused = await limit('youtube.com', 60, rule: 'yt');
-      expect(refused.$1, 409);
-      expect(refused.$2, {
-        'error': 'Change this in Grindset. It asks for a reason first.',
-        'unlockPause': true,
-      });
-      expect(controller.rules.single.dailyMinutes, 30);
     });
 
     test('tracking off says so and saves nothing', () async {

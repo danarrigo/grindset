@@ -41,22 +41,9 @@ extension _RulesPage on _HomeState {
                 c.focusHours.isEmpty ? 'Lock hours' : 'Lock hours: on',
               ),
             ),
-            OutlinedButton.icon(
-              onPressed: () => _showFocusProfiles(),
-              icon: const Icon(Icons.tune_rounded, size: 18),
-              label: Text(
-                MediaQuery.sizeOf(context).width < 480
-                    ? 'Profiles'
-                    : 'Focus profiles',
-              ),
-            ),
           ],
         ),
         const SizedBox(height: 16),
-        if (c.nearLimits.isNotEmpty) ...[
-          _notice(c.nearLimits.map((warning) => warning.message).join('\n')),
-          const SizedBox(height: 16),
-        ],
         if (!c.trackingEnabled) ...[
           _notice(
             'Rules only work while tracking is on. Turn it on in Settings.',

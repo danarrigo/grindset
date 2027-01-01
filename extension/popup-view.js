@@ -84,7 +84,6 @@ export function savedMessage(name, minutes, days) {
 
 /** Why a limit was not saved, in the app's words where it gave some. */
 export function refusalMessage(result) {
-  if (result?.unlockPause) return "Change this in Grindset. It asks for a reason first.";
   if (result?.offline) return NOT_RUNNING;
   return result?.error || "Could not save the limit. Try again in Grindset.";
 }

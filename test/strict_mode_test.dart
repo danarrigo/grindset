@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
-import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/data/shared_state.dart';
@@ -238,30 +237,6 @@ void main() {
       isTrue,
     );
   });
-
-  test(
-    'with no earned time left, switching focus profiles opens nothing',
-    () async {
-      await controller.saveRule(
-        ActivityRule(id: 'chat', name: 'Chat', sources: ['web:chat.test']),
-      );
-      expect(controller.rules.firstWhere((r) => r.id == 'chat').gatesEarnedTime, isTrue);
-      await controller.saveFocusProfile(
-        FocusProfile(id: 'games-only', name: 'Games only', ruleIds: ['games']),
-      );
-      expect(controller.earnedLock, 'while no earned time is left');
-
-      await controller.applyFocusProfile('games-only');
-      final chat = controller.rules.firstWhere((r) => r.id == 'chat');
-      expect(chat.focusBlock, isFalse);
-      expect(chat.gatesEarnedTime, isTrue);
-      expect(
-        controller.restrictionForSource('web:chat.test'),
-        AppController.noEarnedTime,
-      );
-      await expectLater(controller.deleteRule('chat'), throwsA(locked));
-    },
-  );
 
   test('without strict mode, no earned time left locks nothing', () async {
     controller.history = [earlierFocus];

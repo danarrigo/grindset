@@ -94,7 +94,6 @@ async function request(path, body, paired = true, timeout = 4000) {
     if (response.status === 409) {
       const refusal = await response.json().catch(() => null);
       if (typeof refusal?.error === "string") error.message = refusal.error;
-      error.unlockPause = refusal?.unlockPause === true;
     }
     throw error;
   }
@@ -291,7 +290,7 @@ async function limitSite(message) {
 }
 
 function popupFailure(error) {
-  return {ok: false, error: errorText(error), unpaired: Boolean(error.unpaired), offline: Boolean(error.offline), unlockPause: Boolean(error.unlockPause)};
+  return {ok: false, error: errorText(error), unpaired: Boolean(error.unpaired), offline: Boolean(error.offline)};
 }
 
 // After a failed refresh the rules stay for the grace period, and with them the block.

@@ -2,15 +2,7 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'activity.dart';
 
-enum BlockCause {
-  earned,
-  newDay,
-  pass,
-  dailyLimit,
-  lockHours,
-  schedule,
-  breakEnd,
-}
+enum BlockCause { earned, newDay, pass, dailyLimit, lockHours, schedule }
 
 class UpcomingBlock {
   const UpcomingBlock({required this.cause, required this.at, this.ruleId});
@@ -39,7 +31,6 @@ class UpcomingBlock {
       BlockCause.dailyLimit => 'Its daily limit is almost reached.',
       BlockCause.lockHours => 'Lock hours start at $time.',
       BlockCause.schedule => 'Its blocked time starts at $time.',
-      BlockCause.breakEnd => 'Your break ends at $time.',
     };
   }
 }
@@ -59,8 +50,8 @@ String clockTime(DateTime at, tz.Location location) {
 /// [rules] are the rules that cover the app. [used] gives a rule's time
 /// toward its daily limit so far. [earnedLeft] is the earned time left, or
 /// null when earned time does not gate the app. [passUntil] is when an AI
-/// pass for it ends; [breakUntil] when a 15-minute break ends (null in
-/// strict mode); [focusUntil] when a focus session that would shut it ends.
+/// pass for it ends; [focusUntil] when a focus session that would shut it
+/// ends.
 /// While [studying] it, its earned minutes and daily limits stand still.
 UpcomingBlock? upcomingBlock({
   required DateTime now,
@@ -70,7 +61,6 @@ UpcomingBlock? upcomingBlock({
   List<ScheduleWindow> lockHours = const [],
   Duration? earnedLeft,
   DateTime? passUntil,
-  DateTime? breakUntil,
   DateTime? focusUntil,
   bool studying = false,
   Duration horizon = const Duration(minutes: 2),
@@ -79,9 +69,6 @@ UpcomingBlock? upcomingBlock({
   final (_, midnight) = accountDay(now, location);
   final covering = rules.toList();
   final pass = passUntil != null && passUntil.isAfter(now) ? passUntil : null;
-  final rest = breakUntil != null && breakUntil.isAfter(now)
-      ? breakUntil
-      : null;
 
   // Daily-limit time grows while the app is used, except while studying.
   Duration usedAt(ActivityRule rule, DateTime at) {
@@ -93,7 +80,6 @@ UpcomingBlock? upcomingBlock({
   }
 
   bool rulesBlockAt(DateTime at) {
-    if (rest != null && rest.isAfter(at)) return false;
     if (focusUntil != null && focusUntil.isAfter(at)) return true;
     final locked = lockHours.any((w) => w.contains(at, location));
     for (final rule in covering) {
@@ -128,17 +114,13 @@ UpcomingBlock? upcomingBlock({
       );
     }
   }
-  if (rest != null && !rest.isAfter(limit) && rulesBlockAt(rest)) {
-    found.add(UpcomingBlock(cause: BlockCause.breakEnd, at: rest));
-  }
-  bool afterBreak(DateTime at) => rest == null || at.isAfter(rest);
   if (!studying) {
     // The count starts again at midnight, so only today's limit can be met.
     for (final rule in covering) {
       final minutes = rule.minutesOn(now, location);
       if (minutes == null) continue;
       final at = now.add(Duration(minutes: minutes) - used(rule));
-      if (at.isBefore(midnight) && afterBreak(at)) {
+      if (at.isBefore(midnight)) {
         found.add(
           UpcomingBlock(cause: BlockCause.dailyLimit, at: at, ruleId: rule.id),
         );
@@ -156,22 +138,20 @@ UpcomingBlock? upcomingBlock({
     local.minute + 1,
   ).toUtc();
   while (!minute.isAfter(limit)) {
-    if (afterBreak(minute)) {
-      for (final rule in covering) {
-        if (rule.schedules.any((s) => s.contains(minute, location))) {
-          found.add(
-            UpcomingBlock(
-              cause: BlockCause.schedule,
-              at: minute,
-              ruleId: rule.id,
-            ),
-          );
-        }
+    for (final rule in covering) {
+      if (rule.schedules.any((s) => s.contains(minute, location))) {
+        found.add(
+          UpcomingBlock(
+            cause: BlockCause.schedule,
+            at: minute,
+            ruleId: rule.id,
+          ),
+        );
       }
-      if (covering.any((r) => r.focusBlock) &&
-          lockHours.any((w) => w.contains(minute, location))) {
-        found.add(UpcomingBlock(cause: BlockCause.lockHours, at: minute));
-      }
+    }
+    if (covering.any((r) => r.focusBlock) &&
+        lockHours.any((w) => w.contains(minute, location))) {
+      found.add(UpcomingBlock(cause: BlockCause.lockHours, at: minute));
     }
     minute = minute.add(const Duration(minutes: 1));
   }

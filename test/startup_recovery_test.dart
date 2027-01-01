@@ -48,28 +48,27 @@ void main() {
     expect(c.startupNotices, isEmpty);
   });
 
-  test('unreadable saved focus data is left out and reported, not fatal', () async {
-    await store.saveSetting('focus_profiles', '{not json');
-    await store.saveSetting('active_session', '[]');
-    await store.saveSetting('paused_focus', 'null');
-    await store.saveSetting('budget_warning_rules', '{"a":1}');
-    await store.customStatement(
-      "INSERT INTO sessions(id,value) VALUES('bad','nonsense')",
-    );
-    await c.initialize(poll: false);
+  test(
+    'unreadable saved focus data is left out and reported, not fatal',
+    () async {
+      await store.saveSetting('active_session', '[]');
+      await store.saveSetting('paused_focus', 'null');
+      await store.customStatement(
+        "INSERT INTO sessions(id,value) VALUES('bad','nonsense')",
+      );
+      await c.initialize(poll: false);
 
-    expect(c.focusProfiles, isEmpty);
-    expect(c.session, isNull);
-    expect(c.pausedFocus, isNull);
-    expect(c.history, isEmpty);
-    expect(
-      c.startupNotices,
-      containsAll([
-        contains('Focus profiles'),
-        contains('running focus session'),
-        contains('paused focus session'),
-        contains('1 saved focus sessions'),
-      ]),
-    );
-  });
+      expect(c.session, isNull);
+      expect(c.pausedFocus, isNull);
+      expect(c.history, isEmpty);
+      expect(
+        c.startupNotices,
+        containsAll([
+          contains('running focus session'),
+          contains('paused focus session'),
+          contains('1 saved focus sessions'),
+        ]),
+      );
+    },
+  );
 }

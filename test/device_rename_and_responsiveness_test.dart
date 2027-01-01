@@ -216,9 +216,7 @@ void main() {
     expect(find.text('Pixel 9'), findsOneWidget);
   });
 
-  testWidgets('removing a device waits for strict mode and the unlock pause', (
-    tester,
-  ) async {
+  testWidgets('removing a device waits for strict mode', (tester) async {
     final removed = <Object?>[];
     final network = MockClient((request) async {
       if (request.url.path == '/auth/v1/token') {
@@ -300,9 +298,7 @@ void main() {
       await tester.tap(find.text('Remove from account'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Remove'));
-      // The pause counts down meanwhile, so this can't wait for it to settle.
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
     }
 
     await remove();
@@ -315,24 +311,8 @@ void main() {
     expect(removed, isEmpty);
 
     controller.strictMode = false;
-    await controller.setUnlockPause(30);
     await remove();
-    expect(find.text('Why do you need this?'), findsOneWidget);
-    await tester.tap(find.text('Never mind'));
-    await tester.pumpAndSettle();
-    expect(removed, isEmpty);
-    expect(find.text('Android device'), findsOneWidget);
-
-    await remove();
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-reason')),
-      'I sold that phone',
-    );
-    await tester.pump(const Duration(seconds: 30));
-    await tester.tap(find.byKey(const ValueKey('unlock-continue')));
-    await tester.pumpAndSettle();
     expect(removed, ['phone']);
     expect(find.text('Android device'), findsNothing);
-    expect(controller.unlocks.first.what, 'remove a device');
   });
 }

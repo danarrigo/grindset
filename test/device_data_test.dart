@@ -131,8 +131,6 @@ void main() {
       controller: controller,
       authStorage: DeviceAuthStorage(disk),
     ).reset();
-    await controller.setUnlockPause(30);
-    await expectLater(reset(), throwsA(isA<UnlockPauseNeeded>()));
     await controller.setStrictMode(true);
     await expectLater(reset(), throwsA(isA<StrictModeLocked>()));
     expect(await disk.hasAccessToken(), isTrue);

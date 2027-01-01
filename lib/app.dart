@@ -32,7 +32,6 @@ import 'ui/rule_starters.dart';
 import 'ui/updates_panel.dart';
 import 'ui/tracking_health_panel.dart';
 import 'ui/focus_hours_dialog.dart';
-import 'ui/focus_profiles_panel.dart';
 import 'ui/weekly_insights_panel.dart';
 import 'ui/unlock_pause_dialog.dart';
 
@@ -264,11 +263,7 @@ class _HomeState extends State<_Home> {
   Future<void> _run(Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
-      try {
-        await action();
-      } on UnlockPauseNeeded catch (pause) {
-        if (await _passUnlockPause(pause.what)) await action();
-      }
+      await action();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -277,27 +272,6 @@ class _HomeState extends State<_Home> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  /// Shows the unlock pause for [what]. Returns whether it was passed.
-  Future<bool> _passUnlockPause(
-    String what, {
-    bool takeBreak = false,
-    String action = 'Continue',
-  }) async {
-    final reason = await showDialog<String>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => UnlockPauseDialog(
-        what: what,
-        seconds: c.unlockPause,
-        because: c.unlockPauseBecause,
-        action: action,
-      ),
-    );
-    if (reason == null || !mounted) return false;
-    await c.recordUnlock(what, reason, takeBreak: takeBreak);
-    return true;
   }
 
   /// The open dialog of [_askForPass], and what it still asks for: null once
@@ -322,8 +296,6 @@ class _HomeState extends State<_Home> {
         data: Theme.of(from ?? context),
         child: UnlockPauseDialog(
           what: 'open $name',
-          // The AI is the check here; no wait on top of it.
-          seconds: 0,
           because: c.blockedBecause(source),
           judge: (reason) async {
             final verdict = await c.requestPass(
@@ -490,11 +462,6 @@ class _HomeState extends State<_Home> {
     if ((c.strictLock ?? c.earnedLock) != null) {
       return _run(() async => c.requireEarnedUnlocked('reset this device'));
     }
-    if (c.needsEarnedUnlockPause &&
-        !await _passUnlockPause('reset this device')) {
-      return;
-    }
-    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -731,16 +698,6 @@ class _HomeState extends State<_Home> {
   Future<void> _endSession(BuildContext dialogContext) async {
     if (c.strictLock != null && c.focusing) {
       return _run(c.endSession);
-    }
-    // The pause asks for a reason instead of a plain confirmation.
-    if (c.needsUnlockPause && c.focusing) {
-      if (await _passUnlockPause(
-        'end this focus session early',
-        action: 'End session',
-      )) {
-        await _run(c.endSession);
-      }
-      return;
     }
     final yes = await showDialog<bool>(
       context: dialogContext,
@@ -1158,25 +1115,8 @@ class _HomeState extends State<_Home> {
         : _phase;
     final setup = setupSteps(c);
     final setupDone = setup.where((s) => s.done).length;
-    final nearLimits = c.nearLimits;
     void open(int page) => setState(() => _page = page);
     final notices = [
-      if (c.onBreak && !c.strictMode)
-        FocusNotice(
-          'On a break until ${TimeOfDay.fromDateTime(tz.TZDateTime.from(c.breakUntil!, c.location)).format(context)}. ${c.earnedTimeEnabled ? 'Rule apps open only while earned time lasts. ' : ''}Tap to block again.',
-          onTap: () => _run(c.endBreak),
-          warning: false,
-        ),
-      for (final warning in nearLimits.take(2))
-        FocusNotice(
-          '${warning.name}: ${(warning.remaining.inSeconds / 60).ceil()} min left today',
-          onTap: () => open(2),
-        ),
-      if (nearLimits.length > 2)
-        FocusNotice(
-          '${nearLimits.length - 2} more rules are near their daily limits.',
-          onTap: () => open(2),
-        ),
       if (widget.startupWarning != null) FocusNotice(widget.startupWarning!),
       // Windows shows tracking problems as a notification instead.
       if (c.trackingError != null && !c.tracker.isWindows)
@@ -1204,8 +1144,6 @@ class _HomeState extends State<_Home> {
                 ? 'No rules lock during Lock hours yet'
                 : !c.trackingEnabled
                 ? 'Tracking is off, so nothing is locked'
-                : c.onBreak && !c.strictMode
-                ? 'On a break'
                 : lockedRules == 0
                 ? 'Nothing is locked on this device now'
                 : '$lockedRules ${lockedRules == 1 ? 'rule is' : 'rules are'} locked now',
@@ -1343,7 +1281,8 @@ class _HomeState extends State<_Home> {
           ? null
           : 'Finish setup · $setupDone of ${setup.length} done',
       onSetup: () => setState(() => _page = 4),
-      onMenu: _busy
+      // A phone has nothing to offer here while a session runs.
+      onMenu: _busy || (!_desktopLayout && (running || paused))
           ? null
           : () => _focusMenu(context, running: running || paused),
       onAction: _busy
@@ -1385,7 +1324,12 @@ class _HomeState extends State<_Home> {
         await c.answerTimerPermission(allow: allow == true);
       } catch (_) {}
     }
-    if (mounted) _beginBreathing();
+    if (!mounted) return;
+    if (c.breathingEnabled) {
+      _beginBreathing();
+    } else {
+      _startLockedIn();
+    }
   }
 
   /// Not run through [_run]: a busy flag would hide the chips mid-save and
@@ -1418,8 +1362,9 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  /// A focus session first gets a calm minute (see [BreathingScreen]). It
-  /// runs here, not in the screen, so it keeps going on other tabs.
+  /// With breathing on, a focus session first gets a calm minute (see
+  /// [BreathingScreen]). It runs here, not in the screen, so it keeps going on
+  /// other tabs.
   static const _calmMinute = Duration(seconds: 60);
 
   /// How long the phone stays awake after the calm minute, to save and sync
@@ -1455,11 +1400,15 @@ class _HomeState extends State<_Home> {
     final since = _breathingSince;
     if (since == null || !mounted) return;
     setState(() => _breathingSince = null);
-    // A session started meanwhile (e.g. on another device) is left alone.
+    _startLockedIn(since.add(_calmMinute));
+  }
+
+  /// A session started meanwhile (e.g. on another device) is left alone.
+  void _startLockedIn([DateTime? due]) {
     if (c.session?.running(c.now) ?? false) {
       _lockInMinutes = null;
     } else {
-      _start(since.add(_calmMinute));
+      _start(due);
     }
   }
 
@@ -1477,57 +1426,18 @@ class _HomeState extends State<_Home> {
     }
   });
 
-  Future<void> _showFocusProfiles([BuildContext? presentation]) =>
-      showDialog<void>(
-        context: presentation ?? context,
-        builder: (context) => Dialog(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 680),
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FocusProfilesPanel(controller: c),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () => Navigator.pop(context),
-                      child: const Text('Close profiles'),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-
   Future<void> _focusMenu(BuildContext context, {required bool running}) async {
     final theme = CupertinoTheme.of(context);
     const textStyle = TextStyle(fontFamily: 'Inter');
     // Nonnegative choices use the existing page indices.
     const duration = -1;
     const phase = -2;
-    const profiles = -3;
-    const takeBreak = -4;
-    final canBreak = c.breaksOffered && c.blockingNow != null && !c.onBreak;
-    final breakLabel =
-        'Take a ${AppController.breakLength.inMinutes}-minute break';
     final canSwitch = c.breaksBetweenSessions || _phase == SessionPhase.rest;
     final choice = _desktopLayout
         ? await showMenu<int>(
             context: context,
             position: _desktopMenuPosition(context),
             items: [
-              if (canBreak)
-                PopupMenuItem(value: takeBreak, child: Text(breakLabel)),
-              PopupMenuItem(
-                value: profiles,
-                child: Text(
-                  'Focus profile · ${c.selectedFocusProfile?.name ?? 'Custom'}',
-                ),
-              ),
               PopupMenuItem(
                 value: duration,
                 enabled: !running,
@@ -1551,15 +1461,6 @@ class _HomeState extends State<_Home> {
               data: theme,
               child: CupertinoActionSheet(
                 actions: [
-                  if (canBreak)
-                    CupertinoActionSheetAction(
-                      onPressed: () => Navigator.pop(sheetContext, takeBreak),
-                      child: Text(breakLabel, style: textStyle),
-                    ),
-                  CupertinoActionSheetAction(
-                    onPressed: () => Navigator.pop(sheetContext, profiles),
-                    child: const Text('Focus profiles', style: textStyle),
-                  ),
                   if (!running) ...[
                     CupertinoActionSheetAction(
                       onPressed: () => Navigator.pop(sheetContext, duration),
@@ -1585,15 +1486,7 @@ class _HomeState extends State<_Home> {
             ),
           );
     if (!mounted || !context.mounted || choice == null) return;
-    if (choice == takeBreak) {
-      await _passUnlockPause(
-        'take a ${AppController.breakLength.inMinutes}-minute break',
-        takeBreak: true,
-        action: 'Start break',
-      );
-    } else if (choice == profiles) {
-      await _showFocusProfiles(context);
-    } else if (choice == duration) {
+    if (choice == duration) {
       await _customDuration(context);
     } else if (choice == phase) {
       setState(() {

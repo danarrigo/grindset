@@ -5,7 +5,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
-import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/core/service_catalog.dart';
 import 'package:grindset/core/weekly_insights.dart';
@@ -254,10 +253,12 @@ void main() {
     );
     expect(SharedState.sharedRule(rule)['earned_block'], isTrue);
 
-    await c.saveFocusProfile(
-      FocusProfile(id: 'light', name: 'Light', ruleIds: const {'other'}),
+    await c.saveRule(
+      ActivityRule.fromJson({
+        ...c.rules.firstWhere((r) => r.id == 'games').toJson(),
+        'focus_block': false,
+      }),
     );
-    await c.applyFocusProfile('light');
     final games = c.rules.firstWhere((r) => r.id == 'games');
     expect(games.focusBlock, isFalse);
     expect(games.gatesEarnedTime, isTrue);

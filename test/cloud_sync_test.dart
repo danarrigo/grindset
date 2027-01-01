@@ -838,7 +838,6 @@ void main() {
       required because,
       required reason,
       required localTime,
-      required unlocksToday,
       required source,
       required forPass,
     }) async => (allow: true, message: 'Okay.', minutes: 10);
@@ -1070,16 +1069,14 @@ void main() {
       Future<({bool allow, String message, int? minutes})> ask({
         String source = 'web:youtube.com',
         bool forPass = true,
-      }) =>
-          sync.checkUnlock(
-            what: 'end this focus session early',
-            because: 'during your focus session',
-            reason: 'Teacher needs the YouTube link',
-            localTime: 'Tue 10:05 AM',
-            unlocksToday: 1,
-            source: source,
-            forPass: forPass,
-          );
+      }) => sync.checkUnlock(
+        what: 'end this focus session early',
+        because: 'during your focus session',
+        reason: 'Teacher needs the YouTube link',
+        localTime: 'Tue 10:05 AM',
+        source: source,
+        forPass: forPass,
+      );
       final allowed = await ask();
       expect(allowed.allow, isTrue);
       expect(allowed.minutes, isNull);
@@ -1088,7 +1085,6 @@ void main() {
         'because': 'during your focus session',
         'reason': 'Teacher needs the YouTube link',
         'localTime': 'Tue 10:05 AM',
-        'unlocksToday': 1,
         'source': 'web:youtube.com',
         'forPass': true,
       });
@@ -3550,7 +3546,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) async => (allow: true, message: 'Okay.', minutes: 10);
