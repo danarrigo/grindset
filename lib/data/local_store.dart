@@ -411,6 +411,8 @@ void _writeArchive(
       'paused_focus',
       'focus_hours',
       'focus_hours_saved',
+      'focus_hours_events',
+      'focus_hours_skips',
       'strict_mode',
       'earned_time',
       'unlock_pause',

@@ -629,7 +629,7 @@ class _OnboardingState extends State<Onboarding> {
   }
 
   Widget _extras(BuildContext context) {
-    final hours = c.focusHours.isNotEmpty;
+    final hours = c.lockHoursOn;
     final paired = setupSteps(c)
         .any((s) => s.title == 'Browser extension' && s.done);
     return Column(

@@ -24,6 +24,49 @@ String conflictTitle(SharedChange change) => change.kind == 'setting'
       }
     : change.value?['name'] as String? ?? 'Deleted rule';
 
+/// A shared value in words, to compare a saved edit with the confirmed one.
+String conflictDetails(String kind, Map<String, dynamic>? value) {
+  if (value == null) return 'Deleted';
+  String time(int minute) =>
+      '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
+  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  String windows(List<ScheduleWindow> list) => list
+      .map(
+        (s) =>
+            '${s.weekdays.map((d) => days[d - 1]).join(', ')} ${time(s.startMinute)}-${time(s.endMinute)}',
+      )
+      .join('\n');
+  if (kind == 'setting' && value['enabled'] is bool) {
+    return 'Strict mode: ${value['enabled'] == true ? 'On' : 'Off'}';
+  }
+  if (kind == 'setting' && value['schedules'] is List) {
+    final hours = decodeFocusHours(jsonEncode(value['schedules']));
+    final events = decodeLockEvents(jsonEncode(value['events'] ?? const []));
+    final skips = decodeScheduleSkips(jsonEncode(value['skips'] ?? const []));
+    if (hours.isEmpty && events.isEmpty) return 'Lock hours: Off';
+    String dated(DatedTimes times) {
+      final day = parseDateKey(times.date)!;
+      return '${days[day.weekday - 1]} ${times.date} ${time(times.startMinute)}-${time(times.endMinute)}';
+    }
+
+    return [
+      'Lock hours:',
+      if (hours.isNotEmpty) ...['Every week:', windows(hours)],
+      if (events.isNotEmpty) ...['One-off:', ...events.map(dated)],
+      if (skips.isNotEmpty) ...['Skipped:', ...skips.map(dated)],
+    ].join('\n');
+  }
+  if (kind == 'setting') return 'Timezone: ${value['timezone']}';
+  final rule = ActivityRule.fromJson({...value, 'focus_block': false});
+  final schedules = rule.schedules
+      .map(
+        (s) =>
+            '${s.weekdays.map((d) => days[d - 1]).join(', ')} ${time(s.startMinute)}-${time(s.endMinute)}',
+      )
+      .join('\n');
+  return '${rule.name}\nSources: ${rule.sources.join(', ')}\nDaily budget: ${rule.dailyMinutes == null ? 'None' : '${rule.dailyMinutes} min${rule.weekendMinutes == null ? '' : ' (${rule.weekendMinutes} min on weekends)'}'}\nSchedules: ${schedules.isEmpty ? 'None' : schedules}';
+}
+
 /// How far ahead this device's clock is, as "This device's clock is about
 /// 1 hour fast".
 String clockAheadLabel(Duration ahead) {
@@ -217,35 +260,6 @@ class _CloudPanelState extends State<CloudPanel> {
     }
   });
 
-  String _describe(String kind, Map<String, dynamic>? value) {
-    if (value == null) return 'Deleted';
-    String time(int minute) =>
-        '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-    String windows(List<ScheduleWindow> list) => list
-        .map(
-          (s) =>
-              '${s.weekdays.map((d) => days[d - 1]).join(', ')} ${time(s.startMinute)}-${time(s.endMinute)}',
-        )
-        .join('\n');
-    if (kind == 'setting' && value['enabled'] is bool) {
-      return 'Strict mode: ${value['enabled'] == true ? 'On' : 'Off'}';
-    }
-    if (kind == 'setting' && value['schedules'] is List) {
-      final hours = decodeFocusHours(jsonEncode(value['schedules']));
-      return 'Lock hours: ${hours.isEmpty ? 'Off' : '\n${windows(hours)}'}';
-    }
-    if (kind == 'setting') return 'Timezone: ${value['timezone']}';
-    final rule = ActivityRule.fromJson({...value, 'focus_block': false});
-    final schedules = rule.schedules
-        .map(
-          (s) =>
-              '${s.weekdays.map((d) => days[d - 1]).join(', ')} ${time(s.startMinute)}-${time(s.endMinute)}',
-        )
-        .join('\n');
-    return '${rule.name}\nSources: ${rule.sources.join(', ')}\nDaily budget: ${rule.dailyMinutes == null ? 'None' : '${rule.dailyMinutes} min${rule.weekendMinutes == null ? '' : ' (${rule.weekendMinutes} min on weekends)'}'}\nSchedules: ${schedules.isEmpty ? 'None' : schedules}';
-  }
-
   Future<void> _review(SharedConflict conflict) async {
     final retry = await showDialog<bool>(
       context: context,
@@ -262,7 +276,7 @@ class _CloudPanelState extends State<CloudPanel> {
               const SizedBox(height: 20),
               Text('Confirmed', style: Theme.of(context).textTheme.titleMedium),
               SelectableText(
-                _describe(conflict.change.kind, conflict.confirmedValue),
+                conflictDetails(conflict.change.kind, conflict.confirmedValue),
               ),
               const SizedBox(height: 20),
               Text(
@@ -270,7 +284,7 @@ class _CloudPanelState extends State<CloudPanel> {
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               SelectableText(
-                _describe(conflict.change.kind, conflict.change.value),
+                conflictDetails(conflict.change.kind, conflict.change.value),
               ),
             ],
           ),

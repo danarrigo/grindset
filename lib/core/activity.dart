@@ -437,6 +437,361 @@ class ScheduleWindow {
   );
 }
 
+final _calendarDate = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+/// The calendar date of [day], as in "2027-01-05".
+String dateKey(DateTime day) =>
+    '${day.year.toString().padLeft(4, '0')}-'
+    '${day.month.toString().padLeft(2, '0')}-'
+    '${day.day.toString().padLeft(2, '0')}';
+
+/// The calendar date [key] names, as UTC midnight, or null when there is none.
+DateTime? parseDateKey(String key) {
+  if (!_calendarDate.hasMatch(key)) return null;
+  final day = DateTime.parse('${key}T00:00:00Z');
+  return day.year > 0 && dateKey(day) == key ? day : null;
+}
+
+DateTime _localDate(DateTime instant, tz.Location location) {
+  final local = tz.TZDateTime.from(instant, location);
+  return DateTime.utc(local.year, local.month, local.day);
+}
+
+/// Times on one date of the account's timezone. An end before the start is on
+/// the next day.
+sealed class DatedTimes {
+  DatedTimes({
+    required this.date,
+    required this.startMinute,
+    required this.endMinute,
+  }) {
+    if (parseDateKey(date) == null ||
+        startMinute < 0 ||
+        startMinute >= 1440 ||
+        endMinute < 0 ||
+        endMinute >= 1440 ||
+        startMinute == endMinute) {
+      throw ArgumentError('Choose a date and different start/end times.');
+    }
+  }
+
+  /// As in "2027-01-05".
+  final String date;
+  final int startMinute;
+  final int endMinute;
+
+  Map<String, Object> toJson() => {
+    'date': date,
+    'start_minute': startMinute,
+    'end_minute': endMinute,
+  };
+}
+
+/// A Lock block on one date only.
+class LockEvent extends DatedTimes {
+  LockEvent({
+    required super.date,
+    required super.startMinute,
+    required super.endMinute,
+  });
+  factory LockEvent.fromJson(Map<String, dynamic> json) => LockEvent(
+    date: json['date'] as String,
+    startMinute: json['start_minute'] as int,
+    endMinute: json['end_minute'] as int,
+  );
+}
+
+/// A date on which the weekly block with these times does not start.
+class ScheduleSkip extends DatedTimes {
+  ScheduleSkip({
+    required super.date,
+    required super.startMinute,
+    required super.endMinute,
+  });
+  factory ScheduleSkip.fromJson(Map<String, dynamic> json) => ScheduleSkip(
+    date: json['date'] as String,
+    startMinute: json['start_minute'] as int,
+    endMinute: json['end_minute'] as int,
+  );
+}
+
+/// One block of a [LockSchedule] on the date it starts: of a weekly [window],
+/// or of a one-off [event].
+class LockOccurrence {
+  const LockOccurrence._(this.day, {this.window, this.event});
+
+  /// UTC midnight of the date it starts on.
+  final DateTime day;
+  final ScheduleWindow? window;
+  final LockEvent? event;
+
+  int get startMinute => window?.startMinute ?? event!.startMinute;
+  int get endMinute => window?.endMinute ?? event!.endMinute;
+  bool get overnight => startMinute > endMinute;
+
+  /// Minutes from midnight of [day] to the end.
+  int get untilMinute => endMinute + (overnight ? 1440 : 0);
+
+  (DateTime, DateTime) span(tz.Location location) => (
+    tz.TZDateTime(
+      location,
+      day.year,
+      day.month,
+      day.day,
+      0,
+      startMinute,
+    ).toUtc(),
+    tz.TZDateTime(
+      location,
+      day.year,
+      day.month,
+      day.day + (overnight ? 1 : 0),
+      0,
+      endMinute,
+    ).toUtc(),
+  );
+}
+
+/// All Lock hours: weekly blocks without the skipped dates, and one-off
+/// blocks. Older versions know only [schedules].
+class LockSchedule {
+  LockSchedule({
+    Iterable<ScheduleWindow> schedules = const [],
+    Iterable<LockEvent> events = const [],
+    Iterable<ScheduleSkip> skips = const [],
+  }) : schedules = List.unmodifiable(schedules),
+       events = List.unmodifiable(events),
+       skips = List.unmodifiable(skips);
+
+  static const maxSchedules = 64;
+  static const maxEvents = 128;
+  static const maxSkips = 128;
+
+  final List<ScheduleWindow> schedules;
+  final List<LockEvent> events;
+  final List<ScheduleSkip> skips;
+
+  bool get isEmpty => schedules.isEmpty && events.isEmpty;
+
+  /// Whether anything is locked at [now] or later.
+  bool isOn(DateTime now, tz.Location location) =>
+      schedules.isNotEmpty ||
+      events.any(
+        (event) => LockOccurrence._(
+          parseDateKey(event.date)!,
+          event: event,
+        ).span(location).$2.isAfter(now),
+      );
+
+  /// The blocks that start on the date of [day].
+  List<LockOccurrence> startingOn(DateTime day) {
+    final date = DateTime.utc(day.year, day.month, day.day);
+    final key = dateKey(date);
+    return [
+      for (final window in schedules)
+        if (window.weekdays.contains(date.weekday) &&
+            !skips.any((s) => s.date == key && _sameTimes(s, window)))
+          LockOccurrence._(date, window: window),
+      for (final event in events)
+        if (event.date == key) LockOccurrence._(date, event: event),
+    ];
+  }
+
+  static bool _sameTimes(ScheduleSkip skip, ScheduleWindow window) =>
+      skip.startMinute == window.startMinute &&
+      skip.endMinute == window.endMinute;
+
+  List<LockOccurrence> _at(DateTime instant, tz.Location location) {
+    final time = tz.TZDateTime.from(instant, location);
+    final minute = time.hour * 60 + time.minute;
+    final today = _localDate(instant, location);
+    return [
+      // After midnight belongs to the date on which the block started.
+      for (final block in startingOn(today.subtract(const Duration(days: 1))))
+        if (minute + 1440 < block.untilMinute) block,
+      for (final block in startingOn(today))
+        if (minute >= block.startMinute && minute < block.untilMinute) block,
+    ];
+  }
+
+  bool contains(DateTime instant, tz.Location location) =>
+      !isEmpty && _at(instant, location).isNotEmpty;
+
+  /// When the locked time around [instant] starts and ends, across blocks that
+  /// overlap or touch, or null outside them. It looks at most 8 days each way,
+  /// for a schedule that never opens.
+  (DateTime, DateTime)? span(DateTime instant, tz.Location location) {
+    if (isEmpty) return null;
+    final active = _at(instant, location);
+    if (active.isEmpty) return null;
+    var (start, end) = active.first.span(location);
+    final today = _localDate(instant, location);
+    final nearby = [
+      for (final block in active.skip(1)) block.span(location),
+      for (var day = -8; day <= 8; day++)
+        for (final block in startingOn(today.add(Duration(days: day))))
+          block.span(location),
+    ];
+    var grew = true;
+    while (grew) {
+      grew = false;
+      for (final (from, until) in nearby) {
+        if (from.isAfter(end) || until.isBefore(start)) continue;
+        if (from.isBefore(start)) {
+          start = from;
+          grew = true;
+        }
+        if (until.isAfter(end)) {
+          end = until;
+          grew = true;
+        }
+      }
+    }
+    return (start, end);
+  }
+
+  /// Minute of the day the next block starts today, or null if none does.
+  int? nextStartToday(DateTime now, tz.Location location) {
+    final local = tz.TZDateTime.from(now, location);
+    final minute = local.hour * 60 + local.minute;
+    int? next;
+    for (final block in startingOn(_localDate(now, location))) {
+      final start = block.startMinute;
+      if (start > minute && (next == null || start < next)) next = start;
+    }
+    return next;
+  }
+
+  /// Without one-off blocks and skipped dates more than 2 days old.
+  LockSchedule pruneExpired(DateTime now, tz.Location location) {
+    final oldest = dateKey(
+      _localDate(now, location).subtract(const Duration(days: 2)),
+    );
+    bool recent(DatedTimes times) => times.date.compareTo(oldest) >= 0;
+    return LockSchedule(
+      schedules: schedules,
+      events: events.where(recent),
+      skips: skips.where(recent),
+    );
+  }
+
+  /// With [next] in place of [block] on its date, or without it.
+  LockSchedule changeOnce(LockOccurrence block, [LockEvent? next]) =>
+      LockSchedule(
+        schedules: schedules,
+        events: [
+          for (final event in events)
+            if (!identical(event, block.event)) event,
+          ?next,
+        ],
+        skips: [
+          ...skips,
+          if (block.window case final window?)
+            ScheduleSkip(
+              date: dateKey(block.day),
+              startMinute: window.startMinute,
+              endMinute: window.endMinute,
+            ),
+        ],
+      );
+
+  /// With [next] in place of the weekly block [old], or without it. Dates that
+  /// were skipped stay skipped.
+  LockSchedule changeWeekly(ScheduleWindow old, [ScheduleWindow? next]) {
+    final kept = [
+      for (final window in schedules)
+        if (!identical(window, old)) window,
+    ];
+    bool skipOf(ScheduleSkip skip, ScheduleWindow window) =>
+        _sameTimes(skip, window) &&
+        window.weekdays.contains(parseDateKey(skip.date)!.weekday);
+    return LockSchedule(
+      schedules: [
+        for (final window in schedules)
+          if (!identical(window, old)) window else ?next,
+      ],
+      events: events,
+      skips: [
+        for (final skip in skips) ...[
+          if (!skipOf(skip, old) || kept.any((w) => skipOf(skip, w))) skip,
+          if (next != null &&
+              skipOf(skip, old) &&
+              next.weekdays.contains(parseDateKey(skip.date)!.weekday))
+            ScheduleSkip(
+              date: skip.date,
+              startMinute: next.startMinute,
+              endMinute: next.endMinute,
+            ),
+        ],
+      ],
+    );
+  }
+
+  LockSchedule withWindow(ScheduleWindow window) => LockSchedule(
+    schedules: [...schedules, window],
+    events: events,
+    skips: skips,
+  );
+
+  LockSchedule withEvent(LockEvent event) => LockSchedule(
+    schedules: schedules,
+    events: [...events, event],
+    skips: skips,
+  );
+
+  /// The locked minutes of the date [day], as merged ranges.
+  List<(int, int)> _lockedOn(DateTime day) => _merged([
+    for (final block in startingOn(day.subtract(const Duration(days: 1))))
+      if (block.untilMinute > 1440) (0, block.untilMinute - 1440),
+    for (final block in startingOn(day))
+      (block.startMinute, block.untilMinute.clamp(0, 1440)),
+  ]);
+}
+
+/// Whether [next] still locks every minute from [now] on that [old] did.
+bool coversLockSchedule(
+  LockSchedule next,
+  LockSchedule old,
+  DateTime now,
+  tz.Location location,
+) {
+  // Weeks without one-off blocks or skipped dates follow the weekly blocks.
+  if (!coversWindows(next.schedules, old.schedules)) return false;
+  final today = _localDate(now, location);
+  final days = {
+    for (var day = 0; day <= 7; day++) today.add(Duration(days: day)),
+    for (final times in <DatedTimes>[...old.events, ...old.skips, ...next.skips])
+      // An overnight block also locks the next day.
+      for (var day = 0; day <= 1; day++)
+        parseDateKey(times.date)!.add(Duration(days: day)),
+  };
+  final local = tz.TZDateTime.from(now, location);
+  final tonight = tz.TZDateTime(
+    location,
+    today.year,
+    today.month,
+    today.day,
+    23,
+    59,
+  );
+  // When clocks go back later today, some of its minutes come again.
+  final repeated = (local.timeZoneOffset - tonight.timeZoneOffset).inMinutes;
+  final minute = local.hour * 60 + local.minute - (repeated > 0 ? repeated : 0);
+  for (final day in days) {
+    if (day.isBefore(today)) continue;
+    final from = day == today ? minute : 0;
+    final covered = next._lockedOn(day);
+    for (final (start, end) in old._lockedOn(day)) {
+      if (end <= from) continue;
+      final needed = start < from ? from : start;
+      if (!covered.any((have) => have.$1 <= needed && have.$2 >= end)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 class ActivityRule {
   ActivityRule({
     required this.id,
@@ -720,6 +1075,18 @@ List<ScheduleWindow> decodeFocusHours(String json) => List.unmodifiable([
     ScheduleWindow.fromJson(Map<String, dynamic>.from(window as Map)),
 ]);
 
+/// One-off Lock blocks as stored: a JSON list.
+List<LockEvent> decodeLockEvents(String json) => List.unmodifiable([
+  for (final event in jsonDecode(json) as List)
+    LockEvent.fromJson(Map<String, dynamic>.from(event as Map)),
+]);
+
+/// Skipped dates of weekly Lock blocks as stored: a JSON list.
+List<ScheduleSkip> decodeScheduleSkips(String json) => List.unmodifiable([
+  for (final skip in jsonDecode(json) as List)
+    ScheduleSkip.fromJson(Map<String, dynamic>.from(skip as Map)),
+]);
+
 /// Whether [next] blocks at least everything [old] does: no app removed, no
 /// higher limit on weekdays or on weekends, focus blocking and every
 /// scheduled time kept.
@@ -751,8 +1118,13 @@ List<(int, int)> _weeklySegments(Iterable<ScheduleWindow> windows) {
       }
     }
   }
-  if (raw.isEmpty) return const [];
-  raw.sort(
+  return _merged(raw);
+}
+
+/// [ranges] in order, with those that overlap or touch as one.
+List<(int, int)> _merged(List<(int, int)> ranges) {
+  if (ranges.isEmpty) return const [];
+  final raw = [...ranges]..sort(
     (a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2),
   );
   final merged = <(int, int)>[raw.first];

@@ -32,6 +32,9 @@ void main() {
         'earned_time': '{"enabled":true}',
         'focus_hours': '[]',
         'focus_hours_saved': '[]',
+        'focus_hours_events':
+            '[{"date":"2026-11-10","start_minute":0,"end_minute":60}]',
+        'focus_hours_skips': '[]',
         'paused_focus': '{}',
         'strict_mode': 'true',
         'theme': 'dark',

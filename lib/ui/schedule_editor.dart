@@ -55,15 +55,10 @@ Widget choiceChip(
   );
 }
 
-/// Day chips and from/to times for each window, plus "Add more times".
-/// The parent owns [drafts]; [onChanged] asks it to rebuild.
-class ScheduleWindowsEditor extends StatelessWidget {
-  const ScheduleWindowsEditor({
-    super.key,
-    required this.drafts,
-    required this.onChanged,
-  });
-  final List<ScheduleDraft> drafts;
+/// A chip for each day of the week, Monday first. Changes [days] in place.
+class WeekdayChips extends StatelessWidget {
+  const WeekdayChips({super.key, required this.days, required this.onChanged});
+  final Set<int> days;
   final VoidCallback onChanged;
 
   static const _letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -77,11 +72,43 @@ class ScheduleWindowsEditor extends StatelessWidget {
     'Sunday',
   ];
 
-  Future<void> _pickTime(
-    BuildContext context,
-    ScheduleDraft draft,
-    bool start,
-  ) async {
+  @override
+  Widget build(BuildContext context) => Wrap(
+    spacing: 4,
+    runSpacing: 4,
+    children: [
+      for (var day = 1; day <= 7; day++)
+        choiceChip(
+          context,
+          label: _letters[day - 1],
+          semanticsLabel: _days[day - 1],
+          selected: days.contains(day),
+          onSelected: (value) {
+            if (value) {
+              days.add(day);
+            } else {
+              days.remove(day);
+            }
+            onChanged();
+          },
+        ),
+    ],
+  );
+}
+
+/// From and to times of [draft], each opening a time picker.
+class ScheduleTimes extends StatelessWidget {
+  const ScheduleTimes({
+    super.key,
+    required this.draft,
+    required this.onChanged,
+    this.onRemove,
+  });
+  final ScheduleDraft draft;
+  final VoidCallback onChanged;
+  final VoidCallback? onRemove;
+
+  Future<void> _pickTime(BuildContext context, bool start) async {
     final value = await showTimePicker(
       context: context,
       initialTime: start ? draft.from : draft.until,
@@ -99,6 +126,42 @@ class ScheduleWindowsEditor extends StatelessWidget {
   }
 
   @override
+  Widget build(BuildContext context) => Wrap(
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    runSpacing: 4,
+    children: [
+      OutlinedButton(
+        onPressed: () => _pickTime(context, true),
+        child: Text(draft.from.format(context)),
+      ),
+      const Text('to'),
+      OutlinedButton(
+        onPressed: () => _pickTime(context, false),
+        child: Text(draft.until.format(context)),
+      ),
+      if (onRemove != null)
+        IconButton(
+          tooltip: 'Remove these times',
+          icon: const Icon(Icons.close_rounded, size: 20),
+          onPressed: onRemove,
+        ),
+    ],
+  );
+}
+
+/// Day chips and from/to times for each window, plus "Add more times".
+/// The parent owns [drafts]; [onChanged] asks it to rebuild.
+class ScheduleWindowsEditor extends StatelessWidget {
+  const ScheduleWindowsEditor({
+    super.key,
+    required this.drafts,
+    required this.onChanged,
+  });
+  final List<ScheduleDraft> drafts;
+  final VoidCallback onChanged;
+
+  @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -108,52 +171,17 @@ class ScheduleWindowsEditor extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Wrap(
-                spacing: 4,
-                runSpacing: 4,
-                children: [
-                  for (var day = 1; day <= 7; day++)
-                    choiceChip(
-                      context,
-                      label: _letters[day - 1],
-                      semanticsLabel: _days[day - 1],
-                      selected: draft.days.contains(day),
-                      onSelected: (value) {
-                        if (value) {
-                          draft.days.add(day);
-                        } else {
-                          draft.days.remove(day);
-                        }
-                        onChanged();
-                      },
-                    ),
-                ],
-              ),
+              WeekdayChips(days: draft.days, onChanged: onChanged),
               const SizedBox(height: 4),
-              Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => _pickTime(context, draft, true),
-                    child: Text(draft.from.format(context)),
-                  ),
-                  const Text('to'),
-                  OutlinedButton(
-                    onPressed: () => _pickTime(context, draft, false),
-                    child: Text(draft.until.format(context)),
-                  ),
-                  if (drafts.length > 1)
-                    IconButton(
-                      tooltip: 'Remove these times',
-                      icon: const Icon(Icons.close_rounded, size: 20),
-                      onPressed: () {
+              ScheduleTimes(
+                draft: draft,
+                onChanged: onChanged,
+                onRemove: drafts.length > 1
+                    ? () {
                         drafts.remove(draft);
                         onChanged();
-                      },
-                    ),
-                ],
+                      }
+                    : null,
               ),
             ],
           ),

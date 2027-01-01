@@ -89,6 +89,8 @@ void main() {
       Duration used = Duration.zero,
       Duration? earnedLeft,
       List<ScheduleWindow> lock = const [],
+      List<LockEvent> events = const [],
+      List<ScheduleSkip> skips = const [],
       DateTime? passUntil,
       DateTime? breakUntil,
       DateTime? focusUntil,
@@ -98,7 +100,7 @@ void main() {
       location: tz.UTC,
       rules: rules ?? [daily],
       used: (_) => used,
-      lockHours: lock,
+      lockHours: LockSchedule(schedules: lock, events: events, skips: skips),
       earnedLeft: earnedLeft,
       passUntil: passUntil,
       breakUntil: breakUntil,
@@ -130,6 +132,30 @@ void main() {
       expect(block.ruleId, 'video');
       expect(block.body(tz.UTC), 'Its daily limit is almost reached.');
       expect(next(used: const Duration(minutes: 27)), isNull);
+    });
+
+    test('one-off blocks warn, and skipped dates do not', () {
+      final once = LockEvent(
+        date: '2026-12-16',
+        startMinute: 9 * 60,
+        endMinute: 10 * 60,
+      );
+      final skip = ScheduleSkip(
+        date: '2026-12-16',
+        startMinute: 9 * 60,
+        endMinute: 10 * 60,
+      );
+      expect(next(events: [once])!.cause, BlockCause.lockHours);
+      expect(next(events: [once])!.at, nine);
+      expect(next(lock: lockHours, skips: [skip]), isNull);
+      expect(
+        next(lock: lockHours, skips: [skip], events: [once])!.cause,
+        BlockCause.lockHours,
+      );
+      // A pass ends while the one-off block is on.
+      final pass = now.add(const Duration(minutes: 2));
+      expect(next(events: [once], passUntil: pass)!.cause, BlockCause.pass);
+      expect(next(lock: lockHours, skips: [skip], passUntil: pass), isNull);
     });
 
     test('Lock hours and set times start on the minute', () {
@@ -601,13 +627,15 @@ void main() {
           ActivityRule(id: 'player', name: 'Player', sources: [_player]),
         );
         await controller.setEarnedTime(enabled: false, focusMinutes: 5);
-        controller.focusHours = [
-          ScheduleWindow(
-            weekdays: const [1, 2, 3, 4, 5, 6, 7],
-            startMinute: 9 * 60,
-            endMinute: 10 * 60,
-          ),
-        ];
+        controller.lockSchedule = LockSchedule(
+          schedules: [
+            ScheduleWindow(
+              weekdays: const [1, 2, 3, 4, 5, 6, 7],
+              startMinute: 9 * 60,
+              endMinute: 10 * 60,
+            ),
+          ],
+        );
       });
 
       test('warn 2 minutes before', () async {
