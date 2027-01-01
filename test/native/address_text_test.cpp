@@ -92,6 +92,9 @@ int main() {
       {"no bar, as in full screen", unknown, unknown, {L"https://www.youtube.com/watch?v=1"}, L"www.youtube.com"},
       {"no bar, on a page that is no website", unknown, youtube, {L"chrome://settings/"}, none},
       {"no bar, and a page that says nothing", unknown, youtube, {}, unknown},
+      {"Firefox's reader view of a site", youtube, youtube, {L"about:reader?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D1"}, youtube},
+      {"the same, without a bar", unknown, none, {L"about:reader?url=https%3A%2F%2Fexample.com%2Fa"}, example},
+      {"Firefox's reader view of a file", none, none, {L"about:reader?url=file%3A%2F%2F%2FC%3A%2Fa.html"}, none},
       {"MSN itself", L"msn.com", none, {L"https://www.msn.com/en-us"}, L"msn.com"},
       {"a site that opened", youtube, example, {L"https://www.youtube.com/watch?v=1"}, youtube},
       {"a site still loading", youtube, example, {on_example}, example},
@@ -158,6 +161,7 @@ int main() {
   failed += misread;
 
   const std::wstring chat = L"https://chat.example/";
+  const std::wstring devtools = L"devtools://devtools/bundled/devtools_app.html";
   const struct {
     const char* what;
     std::vector<PageView> views;
@@ -167,6 +171,8 @@ int main() {
       {"a side panel, named first", {{chat, 90, true}, {on_youtube, 100}}, {on_youtube}},
       {"a sidebar no one names", {{on_youtube, 1000}, {chat, 250}}, {on_youtube}},
       {"a split view", {{on_example, 700}, {on_youtube, 300}}, {on_example, on_youtube}},
+      {"a site beside large developer tools", {{on_youtube, 200}, {devtools, 1000}}, {on_youtube, devtools}},
+      {"a site beside Firefox's large developer tools", {{on_youtube, 200}, {L"about:devtools-toolbox", 1000}}, {on_youtube, L"about:devtools-toolbox"}},
       {"pages without a size", {{on_example}, {on_youtube}}, {on_example, on_youtube}},
       {"only a side panel", {{chat, 100, true}}, {chat}},
       {"none", {}, {}},

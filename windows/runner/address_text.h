@@ -87,13 +87,30 @@ struct PageView {
   bool panel = false;
 };
 
+// Whether [address] is the developer tools, docked beside the page they inspect.
+inline bool IsDevTools(const std::wstring& address) {
+  return address.rfind(L"devtools://", 0) == 0 || address.rfind(L"chrome://devtools/", 0) == 0 ||
+         address.rfind(L"about:devtools", 0) == 0;
+}
+
+// The address of the page that Firefox's reader view shows, or [page] itself.
+inline std::wstring ReadPage(const std::wstring& page) {
+  const std::wstring reader = L"about:reader?url=";
+  if (page.rfind(reader, 0) != 0) return page;
+  auto address = page.substr(reader.size());
+  for (const auto& [code, text] : {std::pair{L"%3A", L":"}, std::pair{L"%2F", L"/"}}) {
+    for (auto at = address.find(code); at != std::wstring::npos; at = address.find(code)) address.replace(at, 3, text);
+  }
+  return address;
+}
+
 // The addresses of [views] without the pages beside the tab, such as an AI
 // chat: the bar is never about them, so text that names one must not hide the
 // tab. A page a quarter as large as the largest one counts as beside it.
 inline std::vector<std::wstring> TabPages(const std::vector<PageView>& views) {
   long long largest = 0;
   for (const auto& view : views) {
-    if (!view.panel) largest = std::max(largest, view.area);
+    if (!view.panel && !IsDevTools(view.address)) largest = std::max(largest, view.area);
   }
   std::vector<std::wstring> tab;
   std::vector<std::wstring> all;
@@ -111,7 +128,7 @@ inline std::vector<std::wstring> PageHosts(const std::vector<std::wstring>& page
   for (const auto& page : pages) {
     // Chrome's list of suggestions is a page of its own.
     if (page.rfind(L"chrome://omnibox-popup", 0) == 0) continue;
-    auto host = HostOf(page).value_or(L"");
+    auto host = HostOf(ReadPage(page)).value_or(L"");
     // Edge's new tab is a website of its own.
     if (host == L"ntp.msn.com" || IsSearchNewTab(page, host)) host.clear();
     hosts.push_back(std::move(host));
