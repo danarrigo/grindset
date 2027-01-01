@@ -293,7 +293,7 @@ class CloudSync extends ChangeNotifier {
       final latestStart = serverNow?.add(_allowedAhead);
       await _synchronizeShared(user.id, deviceId, serverNow, latestStart);
       _pendingReload = true;
-      await _synchronizeEarnedTime(user.id);
+      await _synchronizeEarnedTime(user.id, deviceId);
       _pendingReload = true;
       final zone = tz.getLocation(await store.setting('timezone') ?? 'UTC');
       final canonicalDay = accountDay(_now, zone).$1;
@@ -564,9 +564,38 @@ class CloudSync extends ChangeNotifier {
     _changed();
   }
 
+  /// What [_synchronizeEarnedTime] saw when the account had no row yet: a time
+  /// before any row's.
+  static const _noEarnedTime = '-infinity';
+
+  /// Whether another device ever joined the account. A device that leaves keeps
+  /// its row, so this also finds the one that set up the account.
+  Future<bool> _joinedElsewhere(String owner, String deviceId) async {
+    final others = await client
+        .from('devices')
+        .select('id')
+        .eq('user_id', owner)
+        .neq('id', deviceId)
+        .limit(1)
+        .timeout(_requestTimeout);
+    _checkActive(owner);
+    return others.isNotEmpty;
+  }
+
+  static bool _sameMoment(Object? a, Object? b) =>
+      a is String &&
+      b is String &&
+      (a == b ||
+          (DateTime.tryParse(a)?.isAtSameMomentAs(
+                DateTime.tryParse(b) ?? DateTime(0),
+              ) ??
+              false));
+
   /// Sends a change made here, then takes the account's setting. Before
-  /// this device first syncs it, a choice made here loses to the account's.
-  Future<void> _synchronizeEarnedTime(String owner) async {
+  /// this device first syncs it, a choice made here loses to the account's,
+  /// also to the default of an account that never saved one. Later, it loses
+  /// when the account's changed since this device last saw it.
+  Future<void> _synchronizeEarnedTime(String owner, String deviceId) async {
     _checkActive(owner);
     final rows = await client
         .from('earned_time')
@@ -577,8 +606,23 @@ class CloudSync extends ChangeNotifier {
     final joined = await store.setting('earned_time_synced') == 'true';
     final pending = await store.setting('earned_time_pending') == 'true';
     final local = await store.setting('earned_time');
-    final upload = pending && local != null && (joined || rows.isEmpty);
+    final edited = pending && local != null;
     Map<String, dynamic>? confirmed = rows.firstOrNull;
+    final takesDefault =
+        edited &&
+        !joined &&
+        confirmed == null &&
+        await _joinedElsewhere(owner, deviceId);
+    final upload =
+        edited &&
+        !takesDefault &&
+        (confirmed == null ||
+            (joined &&
+                _sameMoment(
+                  confirmed['updated_at'],
+                  await store.setting('earned_time_seen'),
+                )));
+    var accepted = false;
     if (upload) {
       final value = decodeEarnedTime(local);
       // The server starts a new row that is on now. Without a row the whole
@@ -592,16 +636,25 @@ class CloudSync extends ChangeNotifier {
               'p_enabled': value.enabled,
               'p_focus_minutes': value.focusMinutes,
               'p_keep_day': keepsDay,
+              'p_expected_updated_at':
+                  confirmed?['updated_at'] ?? _noEarnedTime,
             },
           )
           .timeout(_requestTimeout);
       _checkActive(owner);
       confirmed = Map<String, dynamic>.from(saved as Map);
+      // Another device's change that came first is returned instead.
+      accepted =
+          confirmed['enabled'] == value.enabled &&
+          confirmed['focus_minutes'] == value.focusMinutes;
     }
+    final updatedAt = confirmed?['updated_at'];
+    final seen = updatedAt is String ? updatedAt : _noEarnedTime;
     // A change made here meanwhile stays pending for the next sync.
     await store.transaction(() async {
       if (await store.setting('earned_time') != local) {
-        if (upload || joined || rows.isEmpty) {
+        if (accepted) {
+          await store.saveSetting('earned_time_seen', seen);
           await store.saveSetting('earned_time_synced', 'true');
         }
         return;
@@ -630,7 +683,13 @@ class CloudSync extends ChangeNotifier {
                 : null,
           )),
         );
+      } else if (takesDefault) {
+        await store.saveSetting(
+          'earned_time',
+          encodeEarnedTime(defaultEarnedTime),
+        );
       }
+      await store.saveSetting('earned_time_seen', seen);
       await store.saveSetting('earned_time_pending', 'false');
       await store.saveSetting('earned_time_synced', 'true');
     });
@@ -952,6 +1011,8 @@ class CloudSync extends ChangeNotifier {
     required String reason,
     required String localTime,
     required int unlocksToday,
+    required String source,
+    required bool forPass,
   }) async {
     if (!signedIn) {
       throw const UnlockCheckFailed('Sign in to use the AI check.');
@@ -967,6 +1028,9 @@ class CloudSync extends ChangeNotifier {
               'reason': reason,
               'localTime': localTime,
               'unlocksToday': unlocksToday,
+              // The server refuses other sources, whose passes never sync.
+              if (syncableSource(source)) 'source': source,
+              'forPass': forPass && syncableSource(source),
             },
           )
           .timeout(const Duration(seconds: 30));

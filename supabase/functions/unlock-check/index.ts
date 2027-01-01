@@ -50,6 +50,25 @@ const text = (value: unknown, max: number) =>
     ? value.trim()
     : null;
 
+// The same rules as public.valid_source in the database, which refuses others.
+const validSource = (source: unknown): source is string => {
+  if (typeof source !== "string" || [...source].length > 512) return false;
+  if (source.startsWith("android:")) {
+    return /^android:[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$/.test(source);
+  }
+  if (source.startsWith("windows:")) {
+    // deno-lint-ignore no-control-regex
+    return /^windows:[^/\\:\x00-\x1f]+\.exe$/.test(source);
+  }
+  if (!source.startsWith("web:")) return false;
+  const host = source.slice(4);
+  const name = host.toLowerCase().replace(/\.+$/, "");
+  return host.length <= 253 && name !== "" &&
+    name.split(".").every((label) =>
+      /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(label)
+    );
+};
+
 Deno.serve(async (request) => {
   if (request.method !== "POST") return json(405, { error: "method" });
   const key = Deno.env.get("DEEPSEEK_API_KEY");
@@ -89,6 +108,14 @@ Deno.serve(async (request) => {
   const reason = text(body.reason, 300);
   const localTime = text(body.localTime, 40);
   if (!what || !because || !reason || !localTime) {
+    return json(400, { error: "body" });
+  }
+  // Version 1.23.0 sends neither: its checks are for a pass in any source.
+  const source = body.source ?? null;
+  const forPass = body.forPass ?? true;
+  if (
+    (source !== null && !validSource(source)) || typeof forPass !== "boolean"
+  ) {
     return json(400, { error: "body" });
   }
 
@@ -173,10 +200,15 @@ Deno.serve(async (request) => {
   }
 
   if (verdict.allow) {
-    // The app's pass upload is refused unless this allow is recorded.
+    // The app's pass upload is refused unless this allow is recorded, with
+    // minutes: a check that was not for a pass covers none.
     const { error: allowError } = await admin
       .from("unlock_checks")
-      .update({ allowed: true, pass_minutes: verdict.minutes ?? 5 })
+      .update({
+        allowed: true,
+        pass_minutes: forPass ? verdict.minutes ?? 5 : null,
+        ...(source === null ? {} : { pass_source: forPass ? source : null }),
+      })
       .eq("id", reservedId);
     if (allowError) {
       console.error("unlock-check", allowError);

@@ -173,6 +173,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/usage_updated_at.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/delete_old_usage.sql
       - run: psql -v ON_ERROR_STOP=1 -f test/sql/audit_fixes.sql
+      - run: psql -v ON_ERROR_STOP=1 -f test/sql/audit_high_fixes.sql
 
   android:
     if: github.event_name != 'workflow_dispatch'

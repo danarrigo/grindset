@@ -24,6 +24,19 @@ select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-1
 insert into public.devices(user_id,id,label,platform) values
  ('11111111-1111-4111-8111-111111111111','phone','Phone','Android');
 select set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111a"}',false);
+-- A device sends changes with its own sign-in only.
+create function pg_temp.phone_changes(changes jsonb, owner uuid default auth.uid()) returns jsonb
+language plpgsql as $$
+declare
+  before text := current_setting('request.jwt.claims');
+  result jsonb;
+begin
+  perform set_config('request.jwt.claims','{"session_id":"11111111-1111-4111-8111-11111111111b"}',false);
+  result := public.apply_shared_changes('phone', changes, owner);
+  perform set_config('request.jwt.claims',before,false);
+  return result;
+end;
+$$;
 
 do $$
 declare
@@ -51,7 +64,7 @@ begin
 
   change := '{"kind":"rule","id":"video","mutation_id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3","base_revision":0,"value":{"id":"video","name":"Confirmed","sources":["web:example.com"],"daily_minutes":30,"schedules":[]}}';
   perform public.apply_shared_changes('desktop',jsonb_build_array(change));
-  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_set(jsonb_set(change,'{mutation_id}','"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4"'),'{value,name}','"Offline edit"')));
+  result := pg_temp.phone_changes(jsonb_build_array(jsonb_set(jsonb_set(change,'{mutation_id}','"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4"'),'{value,name}','"Offline edit"')));
   if result->0->'applied'<>'false'::jsonb or result->0->'record'->'value'->>'name'<>'Confirmed' then raise exception 'A stale edit overwrote confirmed policy'; end if;
   denied := false;
   begin
@@ -61,11 +74,11 @@ begin
 
   result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5','base_revision',0,'value',session)));
   version := (result->0->'record'->>'revision')::bigint;
-  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6','base_revision',version,'value',session || '{"id":"competing"}'::jsonb)));
+  result := pg_temp.phone_changes(jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6','base_revision',version,'value',session || '{"id":"competing"}'::jsonb)));
   if result->0->'applied'<>'false'::jsonb or result->0->'record'->'value'->>'id'<>'focus-a' then raise exception 'A running shared focus was replaced'; end if;
   result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','session','id','focus-a','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7','base_revision',0,'value',session)));
   version := (result->0->'record'->>'revision')::bigint;
-  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','session','id','focus-a','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8','base_revision',0,'value',session || jsonb_build_object('ended_at',now()))));
+  result := pg_temp.phone_changes(jsonb_build_array(jsonb_build_object('kind','session','id','focus-a','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8','base_revision',0,'value',session || jsonb_build_object('ended_at',now()))));
   if result->0->'applied'<>'true'::jsonb or (result->0->'record'->'value'->>'ended_at')::timestamptz>now() then raise exception 'Confirmed session history did not shorten safely'; end if;
   if (select (value->>'ended_at')::timestamptz from public.shared_state where kind='focus')>now() then raise exception 'Shortened history left the shared focus slot running'; end if;
   result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','session','id','focus-a','mutation_id','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9','base_revision',version,'value',session)));
@@ -100,12 +113,12 @@ begin
   result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(select revision from public.shared_state where kind='focus' and id='active'),'value',jsonb_build_object('id','paused-1','phase','focus','started_at',now()-interval '10 minutes','ended_at',now()-interval '1 second','label','Deep work','paused_left_ms',900000))));
   if result->0->'applied'<>'true'::jsonb then raise exception 'Paused focus state was rejected'; end if;
   -- Competing session with a different rootId cannot overwrite a paused focus.
-  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
+  result := pg_temp.phone_changes(jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
   if result->0->'applied'<>'false'::jsonb then raise exception 'Competing session overwrote a paused focus'; end if;
   -- Once the pause is ended, the competing session goes through.
   result := public.apply_shared_changes('desktop',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',(result->0->'record'->'value') - 'paused_left_ms')));
   if result->0->'applied'<>'true'::jsonb then raise exception 'The end of a pause was rejected'; end if;
-  result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
+  result := pg_temp.phone_changes(jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',(result->0->'record'->>'revision')::bigint,'value',jsonb_build_object('id','other-session','phase','focus','started_at',now()-interval '1 second','ended_at',now()+interval '20 minutes','label','Other'))));
   if result->0->'applied'<>'true'::jsonb or result->0->'record'->'value'->>'id'<>'other-session' then raise exception 'A session after an ended pause was rejected'; end if;
   -- An optional weekend_minutes next to daily_minutes, 1 to 1440 whole minutes.
   for malformed in select value from jsonb_array_elements(jsonb_build_array(
@@ -217,7 +230,7 @@ begin
     if result->0->'applied'<>'true'::jsonb then raise exception 'Could not prepare: %', c.name; end if;
     version := (result->0->'record'->>'revision')::bigint;
     incoming := jsonb_build_object('id',c.id,'phase','focus','started_at',clock_timestamp()+c.started,'ended_at',clock_timestamp()+c.ended,'label','Next');
-    result := public.apply_shared_changes('phone',jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',case when c.current then version else version-1 end,'value',incoming)),owner);
+    result := pg_temp.phone_changes(jsonb_build_array(jsonb_build_object('kind','focus','id','active','mutation_id',gen_random_uuid(),'base_revision',case when c.current then version else version-1 end,'value',incoming)),owner);
     if (result->0->>'applied')::boolean<>c.applied
        or (select value from public.shared_state where kind='focus' and id='active')<>(case when c.applied then incoming else stored end) then
       raise exception 'Wrong answer for a next session: %', c.name;

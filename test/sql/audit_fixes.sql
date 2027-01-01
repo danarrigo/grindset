@@ -4,11 +4,11 @@ do $$ begin
   if has_function_privilege('authenticated','public.guard_usage_time()','EXECUTE')
      or has_function_privilege('anon','public.guard_usage_time()','EXECUTE')
      or has_function_privilege('authenticated','public.guard_device()','EXECUTE')
-     or has_function_privilege('anon','public.save_earned_time(boolean,integer,boolean)','EXECUTE')
+     or has_function_privilege('anon','public.save_earned_time(boolean,integer,boolean,timestamptz)','EXECUTE')
      or has_function_privilege('anon','public.apply_shared_changes(text,jsonb,uuid)','EXECUTE') then
     raise exception 'A function is callable by the wrong role';
   end if;
-  if not has_function_privilege('authenticated','public.save_earned_time(boolean,integer,boolean)','EXECUTE')
+  if not has_function_privilege('authenticated','public.save_earned_time(boolean,integer,boolean,timestamptz)','EXECUTE')
      or not has_function_privilege('authenticated','public.apply_shared_changes(text,jsonb,uuid)','EXECUTE') then
     raise exception 'Signed-in clients cannot call their functions';
   end if;
