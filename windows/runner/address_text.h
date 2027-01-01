@@ -99,8 +99,8 @@ inline std::vector<std::wstring> TabPages(const std::vector<PageView>& views) {
   std::vector<std::wstring> all;
   for (const auto& view : views) {
     all.push_back(view.address);
-    const bool small = view.area > 0 && view.area * 4 <= largest;
-    if (!view.panel && !small) tab.push_back(view.address);
+    const bool beside = view.area > 0 && view.area * 4 <= largest;
+    if (!view.panel && !beside) tab.push_back(view.address);
   }
   return tab.empty() ? all : tab;
 }
