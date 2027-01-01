@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.22.0",
-  "notes": "New: give your devices your own names in Devices, and they show on all of them. Weekly insights now has short cards and a chart instead of long texts, and buttons on Windows should respond sooner. Update Grindset on all your devices together: an older version can't rename devices."
+  "version": "1.23.0",
+  "notes": "Fixed strict mode and unlock pauses when earned time runs out, Android PiP/split-screen blocking, Windows address-bar and extension subdomain blocking, focus profile exclusions, and several sync and responsiveness issues. Privacy policy updated. Update Grindset on all your devices together."
 }
