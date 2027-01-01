@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/block_warning.dart';
-import 'package:grindset/core/budget_warning.dart';
 import 'package:grindset/core/weekly_insights.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
@@ -245,31 +244,10 @@ void main() {
   });
 
   group('warnings', () {
-    test('near the budget of the day', () {
-      List<BudgetWarning> near(DateTime now, Duration used) =>
-          nearBudgetWarnings(
-            rules: [rule()],
-            intervals: [use('u', now.subtract(used), used)],
-            now: now,
-            location: jakarta,
-          );
-      expect(
-        near(noon(18), const Duration(minutes: 25)).single.limit,
-        const Duration(minutes: 30),
-      );
-      expect(near(noon(19), const Duration(minutes: 25)), isEmpty);
-      final saturday = near(noon(19), const Duration(minutes: 100)).single;
-      expect(saturday.limit, const Duration(minutes: 120));
-      expect(saturday.remaining, const Duration(minutes: 20));
-      expect(near(noon(20), const Duration(minutes: 100)), hasLength(1));
-      expect(near(noon(21), const Duration(minutes: 100)), isEmpty);
-    });
-
     UpcomingBlock? next(
       DateTime now,
       Duration used, {
       ActivityRule? limits,
-      DateTime? breakUntil,
       DateTime? passUntil,
       tz.Location? location,
     }) => upcomingBlock(
@@ -277,7 +255,6 @@ void main() {
       location: location ?? jakarta,
       rules: [limits ?? rule()],
       used: (_) => used,
-      breakUntil: breakUntil,
       passUntil: passUntil,
     );
 
@@ -323,7 +300,7 @@ void main() {
       );
     });
 
-    test('a break or AI pass ending after midnight meets the limit of the '
+    test('an AI pass ending after midnight meets the limit of the '
         'new day', () {
       // 1 minute on weekdays, 2 hours on weekends: 1 minute into the new day
       // reaches Monday's limit but not Saturday's.
@@ -332,24 +309,6 @@ void main() {
       final saturdayEarly = DateTime.utc(2026, 12, 18, 17, 1);
       final sundayLate = DateTime.utc(2026, 12, 20, 16, 59);
       final mondayEarly = DateTime.utc(2026, 12, 20, 17, 1);
-      expect(
-        next(
-          fridayLate,
-          Duration.zero,
-          limits: limits,
-          breakUntil: saturdayEarly,
-        ),
-        isNull,
-      );
-      expect(
-        next(
-          sundayLate,
-          Duration.zero,
-          limits: limits,
-          breakUntil: mondayEarly,
-        )?.cause,
-        BlockCause.breakEnd,
-      );
       expect(
         next(
           fridayLate,

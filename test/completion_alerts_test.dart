@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/focus_session.dart';
-import 'package:grindset/core/budget_warning.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/app_updates.dart';
 import 'package:grindset/platform/completion_alerts.dart';
@@ -116,53 +115,6 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('budget opt-in never requests exact-alarm permission or enables completion alerts', () async {
-    await controller.setCompletionAlertsEnabled(false);
-    calls.clear();
-    await controller.setBudgetWarningsEnabled(true);
-    expect(
-      calls.any((c) => c.method == 'requestNotificationsPermission'),
-      isTrue,
-    );
-    expect(
-      calls.any(
-        (c) =>
-            c.method == 'requestExactAlarmsPermission' ||
-            c.method == 'canScheduleExactNotifications',
-      ),
-      isFalse,
-    );
-    expect(controller.completionAlertsEnabled, isFalse);
-  });
-  test(
-    'budget notifications use a separate ID and do not cancel the timer alarm',
-    () async {
-      await controller.startSession(
-        const Duration(minutes: 25),
-        SessionPhase.focus,
-      );
-      await controller.setCompletionAlertsEnabled(true);
-      final alarm = scheduled;
-      calls.clear();
-      await controller.completionAlerts!.showBudgetWarnings([
-        const BudgetWarning(
-          ruleId: 'a',
-          name: 'A',
-          used: Duration(minutes: 40),
-          limit: Duration(minutes: 50),
-        ),
-      ]);
-      expect(
-        (calls.singleWhere((c) => c.method == 'show').arguments as Map)['id'],
-        4303,
-      );
-      expect(
-        calls.any((c) => c.method == 'cancel' || c.method == 'zonedSchedule'),
-        isFalse,
-      );
-      expect(scheduled, alarm);
-    },
-  );
   // Source: the approved plan's update notice: one system notification with
   // Download update.
   test('the update notification offers the download and hears its press', () async {
@@ -214,20 +166,6 @@ void main() {
       ),
       isFalse,
     );
-    expect(calls.any((c) => c.method == 'show'), isFalse);
-  });
-
-  test('denied budget notifications report an on-screen fallback', () async {
-    permission = false;
-    final notice = await controller.completionAlerts!.showBudgetWarnings([
-      const BudgetWarning(
-        ruleId: 'a',
-        name: 'A',
-        used: Duration(minutes: 40),
-        limit: Duration(minutes: 50),
-      ),
-    ]);
-    expect(notice, contains('remain visible'));
     expect(calls.any((c) => c.method == 'show'), isFalse);
   });
 
@@ -518,6 +456,7 @@ void main() {
 
   test('focus done says the whole session, with the part before a pause, '
       'and offers a break or more focus', () async {
+    await controller.setBreaksBetweenSessions(true);
     await controller.startSession(
       const Duration(minutes: 25),
       SessionPhase.focus,
@@ -566,8 +505,8 @@ void main() {
     expect(scheduled!['body'], '25 min focused.');
   });
 
-  test('a break offers Lock in, and with breaks off focus offers only more '
-      'focus, updated while the timer runs', () async {
+  test('a break offers Lock in, and focus offers a break only once breaks '
+      'are turned on, updated while the timer runs', () async {
     await controller.startSession(
       const Duration(minutes: 5),
       SessionPhase.rest,
@@ -581,14 +520,16 @@ void main() {
       const Duration(minutes: 25),
       SessionPhase.focus,
     );
-    expect(buttons(), ['Start break', 'Focus again']);
-    await controller.setBreaksBetweenSessions(false);
-    expect(await store.setting('session_breaks_enabled'), 'false');
+    expect(controller.breaksBetweenSessions, isFalse);
     expect(buttons(), ['Focus again']);
     final cancels = calls.where((c) => c.method == 'cancel').length;
     await controller.setBreaksBetweenSessions(true);
+    expect(await store.setting('session_breaks_enabled'), 'true');
     expect(buttons(), ['Start break', 'Focus again']);
     expect(calls.where((c) => c.method == 'cancel').length, cancels + 1);
+    await controller.setBreaksBetweenSessions(false);
+    expect(await store.setting('session_breaks_enabled'), 'false');
+    expect(buttons(), ['Focus again']);
   });
 
   test('a button starts its timer at once with the usual length; the notice '

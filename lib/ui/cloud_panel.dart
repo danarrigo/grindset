@@ -10,7 +10,6 @@ import '../core/activity.dart';
 import '../data/cloud_sync.dart';
 import '../data/shared_state.dart';
 import '../platform/app_links.dart';
-import 'unlock_pause_dialog.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -104,7 +103,7 @@ const _addressTaken =
 /// or, as [CloudSync.lastError] keeps it, its text.
 String cloudProblem(Object error) {
   final text = '$error';
-  if (error is StrictModeLocked || error is UnlockPauseNeeded) return text;
+  if (error is StrictModeLocked) return text;
   final own = RegExp(
     r'^(?:Bad state|Invalid argument\(s\)): ([A-Z].*\.)$',
   ).firstMatch(text);
@@ -302,29 +301,11 @@ class _CloudPanelState extends State<CloudPanel> {
       ),
     );
     if (retry == null || !mounted) return;
-    if (retry) {
-      if (widget.controller.strictLock != null) {
-        return _run(
-          () async =>
-              widget.controller.requireEarnedUnlocked('apply an offline edit'),
-        );
-      }
-      if (widget.controller.needsEarnedUnlockPause) {
-        final reason = await showDialog<String>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => UnlockPauseDialog(
-            what: 'apply an offline edit',
-            seconds: widget.controller.unlockPause,
-            because: widget.controller.unlockPauseBecause,
-          ),
-        );
-        if (reason == null || !mounted) return;
-        await _run(
-          () => widget.controller.recordUnlock('apply an offline edit', reason),
-        );
-        if (!mounted || widget.controller.needsEarnedUnlockPause) return;
-      }
+    if (retry && widget.controller.strictLock != null) {
+      return _run(
+        () async =>
+            widget.controller.requireEarnedUnlocked('apply an offline edit'),
+      );
     }
     await _run(() async {
       if (retry) {
@@ -341,26 +322,12 @@ class _CloudPanelState extends State<CloudPanel> {
     });
   }
 
-  /// Whether strict mode allows [what] now, after the unlock pause if it is on.
+  /// Whether strict mode allows [what] now.
   Future<bool> _passLocks(String what) async {
     if ((widget.controller.strictLock ?? widget.controller.earnedLock) !=
         null) {
       await _run(() async => widget.controller.requireEarnedUnlocked(what));
       return false;
-    }
-    if (widget.controller.needsEarnedUnlockPause) {
-      final reason = await showDialog<String>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => UnlockPauseDialog(
-          what: what,
-          seconds: widget.controller.unlockPause,
-          because: widget.controller.unlockPauseBecause,
-        ),
-      );
-      if (reason == null || !mounted) return false;
-      await _run(() => widget.controller.recordUnlock(what, reason));
-      if (!mounted || widget.controller.needsEarnedUnlockPause) return false;
     }
     return true;
   }

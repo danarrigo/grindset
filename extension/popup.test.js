@@ -115,7 +115,6 @@ test("saving and refusals are put in words", () => {
   assert.equal(savedMessage("YouTube", 60), "YouTube is limited to 1 hr a day.");
   assert.equal(savedMessage("example.com", 15), "example.com is limited to 15 min a day.");
   assert.equal(refusalMessage({ok: false, error: "Strict mode: you can't loosen a rule during your focus session."}), "Strict mode: you can't loosen a rule during your focus session.");
-  assert.equal(refusalMessage({ok: false, error: "x", unlockPause: true}), "Change this in Grindset. It asks for a reason first.");
 });
 
 function fakeBrowser(respond) {
@@ -187,8 +186,6 @@ test("a saved limit applies at once, and a refusal keeps the app's words", async
   limit = reply(409, {error: "Strict mode: you can't loosen a rule during your focus session."});
   const strict = await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"});
   assert.equal(refusalMessage(strict), "Strict mode: you can't loosen a rule during your focus session.");
-  limit = reply(409, {error: "Change this in Grindset. It asks for a reason first.", unlockPause: true});
-  assert.equal((await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"})).unlockPause, true);
 
   globalThis.fetch = async () => { throw new TypeError("Failed to fetch"); };
   assert.equal(refusalMessage(await browser.send({type: "limit", domain: "youtube.com", minutes: 60, rule: "r"})), "Grindset isn't running on this PC. Open it and try again.");

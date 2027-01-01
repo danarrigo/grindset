@@ -5,10 +5,9 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../core/focus_session.dart';
-import '../core/budget_warning.dart';
 
-/// Shared notification identity for the replaceable timer alarm and optional
-/// immediate budget warnings. Budget warnings never modify the timer alarm.
+/// Notification identity for the replaceable timer alarm. Other notices use
+/// their own IDs and never modify it.
 class CompletionAlerts {
   CompletionAlerts({required this.android, DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
@@ -209,44 +208,6 @@ class CompletionAlerts {
         await implementation.canScheduleExactNotifications() != true) {
       await implementation.requestExactAlarmsPermission();
     }
-  }
-
-  Future<String?> showBudgetWarnings(
-    List<BudgetWarning> warnings, {
-    bool Function()? enabled,
-  }) async {
-    if (warnings.isEmpty) return null;
-    await _initialize();
-    if (enabled?.call() == false) return null;
-    if (android &&
-        await _plugin
-                .resolvePlatformSpecificImplementation<
-                  AndroidFlutterLocalNotificationsPlugin
-                >()!
-                .areNotificationsEnabled() !=
-            true) {
-      return 'System notifications are blocked. Budget warnings remain visible in Grindset.';
-    }
-    if (enabled?.call() == false) return null;
-    await _plugin.show(
-      id: 4303,
-      title: 'Daily budget running low',
-      body: warnings.length == 1
-          ? warnings.single.message
-          : '${warnings.length} activities have used at least 80% of their daily budgets. Open Grindset Rules for remaining time.',
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          'grindset_budget',
-          'Budget warnings',
-          channelDescription:
-              'Optional warnings before a daily activity limit.',
-          importance: Importance.high,
-          priority: Priority.high,
-        ),
-        windows: WindowsNotificationDetails(),
-      ),
-    );
-    return null;
   }
 
   /// The app or site in front is about to be blocked. Returns false when

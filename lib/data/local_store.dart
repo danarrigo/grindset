@@ -426,6 +426,7 @@ void _writeArchive(
       'budget_warnings_enabled',
       'block_warnings_enabled',
       'session_breaks_enabled',
+      'breathing_enabled',
       'android_imported_until',
       'tracking_interruption',
     };

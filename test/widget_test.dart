@@ -221,8 +221,6 @@ void main() {
         endMinute: 23 * 60 + 59,
       ),
     ]);
-    // The pause guards settings; the block screen's ask doesn't wait.
-    await controller.setUnlockPause(300);
     String? asked;
     controller.askAi =
         ({
@@ -230,7 +228,6 @@ void main() {
           required because,
           required reason,
           required localTime,
-          required unlocksToday,
           required source,
           required forPass,
         }) async {
@@ -300,7 +297,6 @@ void main() {
       required because,
       required reason,
       required localTime,
-      required unlocksToday,
       required source,
       required forPass,
     }) async => (allow: false, message: 'No', minutes: null);
@@ -450,9 +446,16 @@ void main() {
       findsNothing,
     );
     expect(find.byKey(const ValueKey('nav-2')), findsOneWidget);
+    expect(controller.breathingEnabled, isFalse);
     await tester.tap(find.text('Lock in'));
+    await tester.pump();
+    expect(find.byType(BreathingScreen), findsNothing);
     await tester.pumpAndSettle();
     expect(controller.session?.focusing(controller.now), isTrue);
+    expect(
+      controller.session?.start,
+      controller.session?.end.subtract(const Duration(minutes: 25)),
+    );
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('End session'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
@@ -463,6 +466,7 @@ void main() {
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.tap(find.text('Lock in'));
@@ -607,12 +611,17 @@ void main() {
     final sessionId = controller.session!.id;
     now = now.add(const Duration(minutes: 7));
     await controller.refresh();
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Duration ·'), findsNothing);
-    expect(find.text('Switch to break · 5 min'), findsNothing);
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CupertinoButton>(
+            find.descendant(
+              of: find.byTooltip('More options'),
+              matching: find.byType(CupertinoButton),
+            ),
+          )
+          .onPressed,
+      isNull,
+    );
     await navigate(tester, 1);
     expect(find.text('Focused'), findsOneWidget);
     expect(find.text('7 min'), findsOneWidget);
@@ -626,6 +635,7 @@ void main() {
     tester,
   ) async {
     final (controller, store) = await open();
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
@@ -678,6 +688,7 @@ void main() {
   ) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await customDuration(tester, '37');
@@ -872,17 +883,15 @@ void main() {
 
     expect(await explained(), (breaks: false, ai: false));
 
-    await controller.setUnlockPause(30);
     controller.askAi = ({
       required what,
       required because,
       required reason,
       required localTime,
-      required unlocksToday,
       required source,
       required forPass,
     }) async => (allow: false, message: 'No', minutes: null);
-    expect(await explained(), (breaks: true, ai: true));
+    expect(await explained(), (breaks: false, ai: true));
 
     await controller.setStrictMode(true);
     expect(await explained(), (breaks: false, ai: true));
@@ -913,6 +922,7 @@ void main() {
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(
         RepaintBoundary(
@@ -959,6 +969,7 @@ void main() {
   ) async {
     var now = DateTime.utc(2026, 11, 10, 22);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreaksBetweenSessions(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     void offersFocus() {
@@ -1483,6 +1494,7 @@ void main() {
     'approved Focus layout stays minimal and follows the appearance',
     (tester) async {
       final (controller, _) = await open();
+      await controller.setBreathingEnabled(true);
       for (final (name, size, mode) in [
         ('desktop', const Size(400, 560), ThemeMode.light),
         ('mobile', const Size(390, 844), ThemeMode.light),
@@ -1661,6 +1673,7 @@ void main() {
     (tester) async {
       var now = DateTime.utc(2026, 11, 10, 10);
       final (controller, _) = await open(clock: () => now);
+      await controller.setBreathingEnabled(true);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(GrindsetApp(controller: controller));
       await tester.tap(find.text('Lock in'));
@@ -1689,11 +1702,47 @@ void main() {
     },
   );
 
+  testWidgets('Settings turns the calm minute on, and it is remembered', (
+    tester,
+  ) async {
+    final (controller, store) = await open();
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await navigate(tester, 4);
+    final toggle = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Breathing before focus'),
+            matching: find.byType(Row),
+          )
+          .first,
+      matching: find.byType(Switch),
+    );
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final reopened = AppController(store: store, tracker: NativeTracker());
+    addTearDown(reopened.dispose);
+    await reopened.initialize(poll: false);
+    expect(reopened.breathingEnabled, isTrue);
+
+    await navigate(tester, 0);
+    await tester.tap(find.text('Lock in'));
+    await tester.pump();
+    expect(find.byType(BreathingScreen), findsOneWidget);
+    expect(controller.session, isNull);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('pressing Lock in twice at once starts one calm minute', (
     tester,
   ) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreathingEnabled(true);
     Future<void> pass(int seconds) async {
       for (var i = 0; i < seconds; i++) {
         now = now.add(const Duration(seconds: 1));
@@ -1730,6 +1779,8 @@ void main() {
     Future<void> lockIn(WidgetTester tester) async {
       now = DateTime.utc(2026, 11, 10, 10);
       (controller, _) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
+      await controller.setBreathingEnabled(true);
       await controller.setPreferredMinutes(SessionPhase.focus, 50);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(
@@ -1827,6 +1878,8 @@ void main() {
     Future<void> lockIn(WidgetTester tester, {int minutes = 25}) async {
       now = pressed;
       (controller, store) = await open(clock: () => now);
+      await controller.setBreaksBetweenSessions(true);
+      await controller.setBreathingEnabled(true);
       await controller.setPreferredMinutes(SessionPhase.focus, minutes);
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(GrindsetApp(controller: controller));
@@ -1980,6 +2033,7 @@ void main() {
         await store.close();
       });
       controller.onboarded = true;
+      controller.breathingEnabled = true;
       viewport(tester, const Size(390, 844));
       await tester.pumpWidget(GrindsetApp(controller: controller));
     }
@@ -2049,6 +2103,7 @@ void main() {
   ) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, _) = await open(clock: () => now);
+    await controller.setBreathingEnabled(true);
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     Future<void> wait(int seconds) async {
@@ -2078,65 +2133,50 @@ void main() {
     expect(find.text('End session'), findsOneWidget);
   });
 
-  testWidgets(
-    'the Focus page shows Lock hours and warnings that lead to fixes',
-    (tester) async {
-      var now = DateTime.utc(2026, 11, 10, 7);
-      final (controller, store) = await open(clock: () => now);
-      controller.trackingEnabled = true;
-      await controller.saveRule(
-        ActivityRule(
-          id: 'v',
-          name: 'YouTube',
-          sources: ['web:youtube.com'],
-          dailyMinutes: 30,
-        ),
-      );
-      await store.putUsage(
-        UsageInterval(
-          id: 'u',
-          deviceId: controller.deviceId,
-          source: 'web:youtube.com',
-          start: DateTime.utc(2026, 11, 10, 6),
-          end: DateTime.utc(2026, 11, 10, 6, 26),
-        ),
-      );
-      await controller.reloadUsage();
-      await controller.setFocusHours([
-        ScheduleWindow(
-          weekdays: [1, 2, 3, 4, 5],
-          startMinute: 9 * 60,
-          endMinute: 17 * 60,
-        ),
-      ]);
-      viewport(tester, const Size(390, 844));
-      await tester.pumpWidget(GrindsetApp(controller: controller));
-      await tester.pumpAndSettle();
-      expect(find.text('Lock hours start at 9:00 AM'), findsOneWidget);
-      expect(find.text('YouTube: 4 min left today'), findsOneWidget);
+  testWidgets('the Focus page shows Lock hours', (tester) async {
+    var now = DateTime.utc(2026, 11, 10, 7);
+    final (controller, store) = await open(clock: () => now);
+    controller.trackingEnabled = true;
+    await controller.saveRule(
+      ActivityRule(
+        id: 'v',
+        name: 'YouTube',
+        sources: ['web:youtube.com'],
+        dailyMinutes: 30,
+      ),
+    );
+    await store.putUsage(
+      UsageInterval(
+        id: 'u',
+        deviceId: controller.deviceId,
+        source: 'web:youtube.com',
+        start: DateTime.utc(2026, 11, 10, 6),
+        end: DateTime.utc(2026, 11, 10, 6, 26),
+      ),
+    );
+    await controller.reloadUsage();
+    await controller.setFocusHours([
+      ScheduleWindow(
+        weekdays: [1, 2, 3, 4, 5],
+        startMinute: 9 * 60,
+        endMinute: 17 * 60,
+      ),
+    ]);
+    viewport(tester, const Size(390, 844));
+    await tester.pumpWidget(GrindsetApp(controller: controller));
+    await tester.pumpAndSettle();
+    expect(find.text('Lock hours start at 9:00 AM'), findsOneWidget);
+    expect(find.textContaining('min left today'), findsNothing);
 
-      now = DateTime.utc(2026, 11, 10, 10);
-      await controller.refresh();
-      await tester.pumpAndSettle();
-      // Lock hours lock apps, but focus is still a timer you start.
-      expect(find.text('Lock hours until 5:00 PM'), findsOneWidget);
-      expect(find.text('1 rule is locked now'), findsOneWidget);
-      expect(find.text('1 app or site shut'), findsOneWidget);
-      expect(find.text('Lock in'), findsOneWidget);
-
-      // A break stops blocking here, so the status says so instead.
-      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-      await tester.pumpAndSettle();
-      expect(find.text('On a break'), findsOneWidget);
-      await controller.endBreak();
-      await tester.pumpAndSettle();
-      expect(find.text('1 rule is locked now'), findsOneWidget);
-
-      await tester.tap(find.text('YouTube: 4 min left today'));
-      await tester.pumpAndSettle();
-      expect(find.text('Lock hours: on'), findsOneWidget);
-    },
-  );
+    now = DateTime.utc(2026, 11, 10, 10);
+    await controller.refresh();
+    await tester.pumpAndSettle();
+    // Lock hours lock apps, but focus is still a timer you start.
+    expect(find.text('Lock hours until 5:00 PM'), findsOneWidget);
+    expect(find.text('1 rule is locked now'), findsOneWidget);
+    expect(find.text('1 app or site shut'), findsOneWidget);
+    expect(find.text('Lock in'), findsOneWidget);
+  });
 
   group('the Focus page says shut only when it is', () {
     late AppController controller;
@@ -2193,25 +2233,6 @@ void main() {
     final lockLine = find.textContaining(RegExp(r'(app or|apps and) sites? '));
     void listed() => expect(find.byType(SourceIcon), findsNWidgets(2));
 
-    testWidgets('during a break', (tester) async {
-      await lockHours(tester);
-      expect(find.text('2 apps and sites shut'), findsOneWidget);
-      expect(find.text('1 rule is locked now'), findsOneWidget);
-      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-      await rebuild(tester);
-      expect(find.text('On a break'), findsOneWidget);
-      expect(lockLine, findsNothing);
-      listed();
-      await controller.endBreak();
-      await rebuild(tester);
-      expect(find.text('2 apps and sites shut'), findsOneWidget);
-      // Without earned minutes a break opens nothing.
-      controller.history = [];
-      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-      await rebuild(tester);
-      expect(find.text('2 apps and sites shut'), findsOneWidget);
-    });
-
     testWidgets('with tracking off', (tester) async {
       await lockHours(tester);
       controller.trackingEnabled = false;
@@ -2242,9 +2263,6 @@ void main() {
       expect(find.text('apps stay shut'), findsNothing);
       expect(lockLine, findsNothing);
       controller.trackingEnabled = true;
-      await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-      await rebuild(tester);
-      expect(find.text('apps stay shut'), findsNothing);
       listed();
     });
 
@@ -2414,52 +2432,6 @@ void main() {
       }
       expect(tester.getRect(button('Limit Instagram')).left, edit.left);
     });
-  });
-
-  testWidgets('with no earned minutes left, Settings asks before turning '
-      'earned time or the pause off', (tester) async {
-    final (controller, _) = await open();
-    await controller.saveRule(
-      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-    );
-    await controller.setUnlockPause(30);
-    viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(GrindsetApp(controller: controller));
-    await tester.pumpAndSettle();
-    await navigate(tester, 4);
-    final off = find.descendant(
-      of: find.byKey(const ValueKey('unlock-pause')),
-      matching: find.text('Off'),
-    );
-    await tester.ensureVisible(off);
-    await tester.pumpAndSettle();
-    await tester.tap(off);
-    await tester.pumpAndSettle();
-    expect(
-      find.textContaining('Blocking is on while no earned time is left.'),
-      findsOneWidget,
-    );
-    await tester.tap(find.text('Never mind'));
-    await tester.pumpAndSettle();
-    expect(controller.unlockPause, 30);
-
-    final earned = find.descendant(
-      of: find.byKey(const ValueKey('earned-time')),
-      matching: find.byType(Switch),
-    );
-    await tester.ensureVisible(earned);
-    await tester.pumpAndSettle();
-    await tester.tap(earned);
-    await tester.pumpAndSettle();
-    expect(find.text('Why do you need this?'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-reason')),
-      'Holiday',
-    );
-    await tester.pump(const Duration(seconds: 30));
-    await tester.tap(find.byKey(const ValueKey('unlock-continue')));
-    await tester.pumpAndSettle();
-    expect(controller.earnedTimeEnabled, isFalse);
   });
 
   testWidgets('first launch walks through onboarding once', (tester) async {
@@ -2962,86 +2934,6 @@ void main() {
     expect(controller.focusHours.single.toJson(), saturday.toJson());
   });
 
-  testWidgets('the unlock pause asks why and waits before ending early', (
-    tester,
-  ) async {
-    var now = DateTime.utc(2026, 11, 10, 10);
-    final (controller, _) = await open(clock: () => now);
-    await controller.saveRule(
-      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
-    );
-    await controller.setUnlockPause(30);
-    viewport(tester, const Size(390, 844));
-    await tester.pumpWidget(GrindsetApp(controller: controller));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Lock in'));
-    await tester.pumpAndSettle();
-    now = now.add(const Duration(minutes: 5, seconds: 20));
-
-    await tester.tap(find.text('End session'));
-    await tester.pump();
-    expect(find.text('Why do you need this?'), findsOneWidget);
-    expect(find.text('End this session?'), findsNothing);
-    FilledButton go() => tester.widget<FilledButton>(
-      find.byKey(const ValueKey('unlock-continue')),
-    );
-    expect(find.text('Wait 0:30'), findsOneWidget);
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-reason')),
-      'Tutorial',
-    );
-    await tester.pump(const Duration(seconds: 10));
-    expect(go().onPressed, isNull);
-    // Leaving the app starts the wait again.
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    await tester.pump(const Duration(seconds: 60));
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    await tester.pump();
-    expect(find.text('Wait 0:30'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 30));
-    expect(go().onPressed, isNotNull);
-    await tester.tap(find.byKey(const ValueKey('unlock-continue')));
-    await tester.pumpAndSettle();
-    expect(controller.session?.focusing(controller.now), isFalse);
-
-    // A break, from the Focus menu while a session blocks.
-    await tester.tap(find.text('Lock in'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('More options'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Take a 15-minute break'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.byKey(const ValueKey('unlock-reason')),
-      'Lunch',
-    );
-    await tester.pump(const Duration(seconds: 30));
-    await tester.tap(find.text('Start break'));
-    await tester.pumpAndSettle();
-    // The 5 minutes focused above earned the minute the break opens it on.
-    expect(controller.restrictionForSource('web:game.test'), isNull);
-    const notice =
-        'On a break until 10:20 AM. Rule apps open only while earned time '
-        'lasts. Tap to block again.';
-    expect(find.text(notice), findsOneWidget);
-    await tester.tap(find.text(notice));
-    await tester.pumpAndSettle();
-    expect(
-      controller.restrictionForSource('web:game.test'),
-      'Focus session in progress',
-    );
-
-    await navigate(tester, 1);
-    expect(
-      find.text('Unlocked 2 times today: Tutorial, Lunch'),
-      findsOneWidget,
-    );
-  });
-
   testWidgets(
     'Windows blocking during onboarding keeps the current onboarding step',
     (tester) async {
@@ -3115,7 +3007,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) async => (allow: false, message: 'No', minutes: null);
@@ -3372,7 +3263,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) => decision.future;
@@ -3404,7 +3294,6 @@ void main() {
       expect(controller.blockedSource, 'windows:discord.exe');
       expect(find.text('Not now,\nDiscord.'), findsOneWidget);
       expect(controller.passes, isEmpty);
-      expect(controller.unlocksToday, isEmpty);
       expect(await store.aiPasses(), isEmpty);
       expect(synced, 0);
       await tester.tap(find.text('Back to work'));
@@ -3459,7 +3348,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) => decision.future;
@@ -3493,7 +3381,6 @@ void main() {
       decision.complete((allow: true, message: 'Okay', minutes: 5));
       await tester.pumpAndSettle();
       expect(controller.passes, isEmpty);
-      expect(controller.unlocksToday, isEmpty);
       expect(await store.aiPasses(), isEmpty);
       expect(alerts.shown, isEmpty);
       expect(synced, 0);
@@ -3833,20 +3720,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('with breaks off, a finished focus offers more focus and the '
-      'menu no break; a running break still shows', (tester) async {
+  testWidgets('breaks are off by default: a finished focus offers more focus '
+      'and the menu no break until Settings turns them on', (tester) async {
     var now = DateTime.utc(2026, 11, 10, 10);
     final (controller, store) = await open(clock: () => now);
     viewport(tester, const Size(390, 844));
-    await controller.setBreaksBetweenSessions(false);
+    expect(controller.breaksBetweenSessions, isFalse);
     await tester.pumpWidget(GrindsetApp(controller: controller));
-    await controller.startSession(
-      const Duration(minutes: 25),
-      SessionPhase.focus,
-    );
-    now = now.add(const Duration(minutes: 26));
-    await controller.refresh();
-    await tester.pumpAndSettle();
+    Future<void> finishFocus() async {
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      now = now.add(const Duration(minutes: 26));
+      await controller.refresh();
+      await tester.pumpAndSettle();
+    }
+
+    await finishFocus();
     expect(find.text('Focus done'), findsOneWidget);
     expect(find.text('25:00'), findsOneWidget);
     expect(find.text('Lock in'), findsOneWidget);
@@ -3870,35 +3761,52 @@ void main() {
     await tester.tap(find.text('End session'));
     await tester.pumpAndSettle();
     expect(controller.session!.running(now), isFalse);
-    // Breaks back on: the menu offers one again.
-    await controller.setBreaksBetweenSessions(true);
+    // Breaks on in Settings: the menu and a finished focus offer one.
+    await navigate(tester, 4);
+    await tester.ensureVisible(find.text('Breaks between sessions'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Breaks between sessions'));
+    await tester.pumpAndSettle();
+    expect(await store.setting('session_breaks_enabled'), 'true');
+    await navigate(tester, 0);
     await tester.tap(find.byTooltip('More options'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Switch to break'), findsOneWidget);
-    expect(await store.setting('session_breaks_enabled'), 'true');
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await finishFocus();
+    expect(find.text('Start break'), findsOneWidget);
+    // Still on after a restart.
+    final restarted = AppController(
+      store: store,
+      tracker: NativeTracker(),
+      clock: () => now,
+    );
+    addTearDown(restarted.dispose);
+    await restarted.initialize(poll: false);
+    expect(restarted.breaksBetweenSessions, isTrue);
   });
 
-  testWidgets('Settings switches warnings before a block and breaks, on by '
-      'default, on this device', (tester) async {
+  testWidgets('Settings switches warnings before a block, on by default, and '
+      'breaks, off by default, on this device', (tester) async {
     final (controller, store) = await open();
     viewport(tester, const Size(1280, 900));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await navigate(tester, 4);
     expect(controller.blockWarningsEnabled, isTrue);
-    expect(controller.breaksBetweenSessions, isTrue);
-    for (final (title, key) in [
-      ('Before an app is blocked', 'block_warnings_enabled'),
-      ('Breaks between sessions', 'session_breaks_enabled'),
+    expect(controller.breaksBetweenSessions, isFalse);
+    for (final (title, key, value) in [
+      ('Before an app is blocked', 'block_warnings_enabled', 'false'),
+      ('Breaks between sessions', 'session_breaks_enabled', 'true'),
     ]) {
       await tester.ensureVisible(find.text(title));
       await tester.pumpAndSettle();
       await tester.tap(find.text(title));
       await tester.pumpAndSettle();
-      expect(await store.setting(key), 'false');
+      expect(await store.setting(key), value);
     }
     expect(controller.blockWarningsEnabled, isFalse);
-    expect(controller.breaksBetweenSessions, isFalse);
+    expect(controller.breaksBetweenSessions, isTrue);
     expect(
       find.text(
         "A notice 2 minutes before the app or site you're using gets blocked. On this device.",
@@ -3961,6 +3869,7 @@ void main() {
     viewport(tester, const Size(390, 844));
     await tester.pumpWidget(GrindsetApp(controller: controller));
     await tester.pumpAndSettle();
+    await controller.setBreathingEnabled(true);
     await tester.tap(find.text('Lock in'));
     await settle();
     expect(find.text('Get told when the timer ends?'), findsOneWidget);
@@ -4169,20 +4078,6 @@ void main() {
       );
       expect(find.text('Reset and close'), findsNothing);
       expect(await store.setting('browser_pair_token'), 'paired-token');
-
-      controller.strictMode = false;
-      await controller.setUnlockPause(30);
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text(button));
-      await tester.tap(find.text(button));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Why do you need this?'), findsOneWidget);
-      await tester.tap(find.text('Never mind'));
-      await tester.pumpAndSettle();
-      expect(find.text('Reset and close'), findsNothing);
-      expect(await store.setting('browser_pair_token'), 'paired-token');
-      expect(resets, 0);
     });
   }
 }

@@ -10,9 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'core/activity.dart';
 import 'core/earned_balance.dart';
 import 'core/focus_session.dart';
-import 'core/focus_profile.dart';
 import 'core/block_warning.dart';
-import 'core/budget_warning.dart';
 import 'core/service_catalog.dart';
 import 'core/site_limit.dart';
 import 'data/local_store.dart';
@@ -30,20 +28,6 @@ class StrictModeLocked implements Exception {
   @override
   String toString() => message;
 }
-
-/// A loosening change that waits for the unlock pause: a reason and a
-/// countdown, shown by the app before it tries again.
-class UnlockPauseNeeded implements Exception {
-  UnlockPauseNeeded(this.what);
-
-  /// What is being unlocked, as in "you can't [what] right now".
-  final String what;
-  @override
-  String toString() => 'Give a reason to $what.';
-}
-
-/// One time the unlock pause was passed on this device.
-typedef UnlockRecord = ({DateTime at, String what, String reason});
 
 /// A stretch of use today on this device in one app or site, pieces less
 /// than a minute apart joined. [studied] when study time covers all its use;
@@ -70,7 +54,6 @@ typedef UnlockJudge = Future<UnlockVerdict> Function({
   required String because,
   required String reason,
   required String localTime,
-  required int unlocksToday,
   required String source,
   required bool forPass,
 });
@@ -89,13 +72,15 @@ class AppController extends ChangeNotifier {
   final NativeTracker tracker;
   final CompletionAlerts? completionAlerts;
   bool completionAlertsEnabled = true;
-  bool budgetWarningsEnabled = false;
 
   /// A notice before the app or site in front gets blocked. This device only.
   bool blockWarningsEnabled = true;
 
   /// After a focus session, offer a break. This device only.
-  bool breaksBetweenSessions = true;
+  bool breaksBetweenSessions = false;
+
+  /// A calm minute before a focus session starts. This device only.
+  bool breathingEnabled = false;
 
   /// When every "while I'm focusing" rule blocks without a timer. Shared by
   /// all of the account's devices; empty when Lock hours are off.
@@ -157,19 +142,17 @@ class AppController extends ChangeNotifier {
   String? get earnedLock =>
       strictMode && outOfEarnedTime ? 'while no earned time is left' : null;
 
-  /// Like [requireUnlocked], and also refuses while [earnedLock] holds or,
-  /// without strict mode, asks for the unlock pause with no earned time left.
+  /// Like [requireUnlocked], and also refuses while [earnedLock] holds.
   void requireEarnedUnlocked(String what) {
     requireUnlocked(what);
     final lock = earnedLock;
     if (lock != null) {
       throw StrictModeLocked('Strict mode: you can\'t $what $lock.');
     }
-    if (needsEarnedUnlockPause) throw UnlockPauseNeeded(what);
   }
 
   /// Why blocking is in force right now, as in "locked during Focus hours",
-  /// or null when nothing blocks. A break does not count.
+  /// or null when nothing blocks.
   String? get blockingNow {
     if (focusing) return 'during your focus session';
     if (inFocusHours) return 'during Lock hours';
@@ -267,16 +250,7 @@ class AppController extends ChangeNotifier {
     if (lock != null) {
       throw StrictModeLocked('Strict mode: you can\'t $what $lock.');
     }
-    if (needsUnlockPause) throw UnlockPauseNeeded(what);
   }
-
-  /// Seconds to wait, with a reason, before loosening anything while
-  /// blocking is in force. 0 turns the pause off. This device only.
-  int unlockPause = 0;
-  static const unlockPauses = [0, 30, 60, 300];
-
-  /// After the pause is passed, the change it was for may go ahead.
-  DateTime? _unlockedForChange;
 
   /// The AI that judges reasons, when this device can reach one.
   UnlockJudge? askAi;
@@ -434,7 +408,6 @@ class AppController extends ChangeNotifier {
       localTime:
           '${const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][local.weekday - 1]} '
           '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}',
-      unlocksToday: unlocksToday.length,
       source: passTarget(source),
       forPass: true,
     );
@@ -443,13 +416,7 @@ class AppController extends ChangeNotifier {
       return (allow: false, message: '', minutes: null);
     }
     final minutes = (verdict.minutes ?? 5).clamp(1, maxPass.inMinutes);
-    await _logUnlock(now, 'open $name for $minutes min', trimmed);
-    await _grantPass(
-      passTarget(source),
-      name,
-      minutes,
-      dialogOpen: dialogOpen,
-    );
+    await _grantPass(passTarget(source), name, minutes, dialogOpen: dialogOpen);
     return (allow: true, message: verdict.message, minutes: minutes);
   }
 
@@ -1186,128 +1153,7 @@ class AppController extends ChangeNotifier {
     );
   }
 
-  /// A break: until then rules are off on this device, though their apps and
-  /// sites still open only while earned minutes last.
-  DateTime? breakUntil;
-  static const breakLength = Duration(minutes: 15);
-
-  bool get onBreak => breakUntil != null && now.isBefore(breakUntil!);
-
-  bool get breaksOffered => unlockPause > 0 && !strictMode;
-
-  bool get _pauseHolds =>
-      unlockPause > 0 &&
-      !strictMode &&
-      !(_unlockedForChange != null && now.isBefore(_unlockedForChange!));
-
-  /// Whether loosening something now first needs the unlock pause.
-  bool get needsUnlockPause => _pauseHolds && blockingNow != null && !onBreak;
-
-  /// Like [needsUnlockPause], for what [requireEarnedUnlocked] guards: also
-  /// while no earned time is left, which a break does not change.
-  bool get needsEarnedUnlockPause =>
-      needsUnlockPause || (_pauseHolds && outOfEarnedTime);
-
-  /// Why the unlock pause asks, as in "blocking is on during Lock hours".
-  String get unlockPauseBecause =>
-      (onBreak ? null : blockingNow) ??
-      (outOfEarnedTime ? 'while no earned time is left' : 'right now');
-
-  /// The last week of passed unlock pauses, newest first.
-  List<UnlockRecord> unlocks = const [];
-
-  /// Unlocks since the start of today.
-  List<UnlockRecord> get unlocksToday {
-    final today = accountDay(now, location).$1;
-    return [
-      for (final u in unlocks)
-        if (!u.at.isBefore(today)) u,
-    ];
-  }
-
-  Future<void> setUnlockPause(int seconds) async {
-    if (!unlockPauses.contains(seconds)) {
-      throw ArgumentError('Choose one of $unlockPauses seconds.');
-    }
-    if (seconds < unlockPause) {
-      requireEarnedUnlocked('shorten the unlock pause');
-    }
-    await store.saveSetting('unlock_pause', '$seconds');
-    unlockPause = seconds;
-    _changed();
-  }
-
-  /// Records a passed unlock pause. Lets the change it was for go ahead, or
-  /// with [takeBreak] turns blocking off on this device for [breakLength].
-  Future<void> recordUnlock(
-    String what,
-    String reason, {
-    bool takeBreak = false,
-  }) async {
-    final trimmed = reason.trim();
-    if (trimmed.isEmpty) throw ArgumentError('Give a reason.');
-    final at = now;
-    await _logUnlock(at, what, trimmed);
-    if (takeBreak) {
-      breakUntil = at.add(breakLength);
-      await store.saveSetting('break_until', breakUntil!.toIso8601String());
-    } else {
-      _unlockedForChange = at.add(const Duration(minutes: 2));
-    }
-    _changed();
-    if (takeBreak) requestForegroundCheck();
-  }
-
-  Future<void> _logUnlock(DateTime at, String what, String reason) async {
-    await _saveUnlocks([
-      (at: at, what: what, reason: reason),
-      ..._recentUnlocks(at),
-    ]);
-  }
-
-  List<UnlockRecord> _recentUnlocks(DateTime at) => [
-    for (final u in unlocks)
-      if (at.difference(u.at) < unlocksKept) u,
-  ];
-
-  Future<void> _saveUnlocks(List<UnlockRecord> kept) async {
-    await store.saveSetting(
-      'unlock_log',
-      jsonEncode([
-        for (final u in kept)
-          {'at': u.at.toIso8601String(), 'what': u.what, 'reason': u.reason},
-      ]),
-    );
-    unlocks = List.unmodifiable(kept);
-  }
-
-  /// Ends a break early: blocking is back on now.
-  Future<void> endBreak() async {
-    breakUntil = null;
-    await store.saveSetting('break_until', '');
-    _changed();
-    requestForegroundCheck();
-  }
-
-  Future<void> _loadUnlocks() async {
-    unlockPause = int.tryParse(await store.setting('unlock_pause') ?? '') ?? 0;
-    if (!unlockPauses.contains(unlockPause)) unlockPause = 0;
-    breakUntil = DateTime.tryParse(await store.setting('break_until') ?? '');
-    try {
-      unlocks = List.unmodifiable([
-        for (final u
-            in jsonDecode(await store.setting('unlock_log') ?? '[]') as List)
-          (
-            at: DateTime.parse(u['at'] as String),
-            what: u['what'] as String,
-            reason: u['reason'] as String,
-          ),
-      ]);
-    } on Object {
-      unlocks = const [];
-    }
-    final recent = _recentUnlocks(now);
-    if (recent.length < unlocks.length) await _saveUnlocks(recent);
+  Future<void> _loadPasses() async {
     try {
       final saved =
           jsonDecode(await store.setting('unlock_passes') ?? '{}') as Map;
@@ -1337,25 +1183,6 @@ class AppController extends ChangeNotifier {
 
   /// Light, dark or following the system, on this device only.
   ThemeMode themeMode = ThemeMode.system;
-  String? budgetWarningsNotice;
-  String _budgetWarningDay = '';
-  final Set<String> _budgetWarnedRules = {};
-
-  /// Notifications for these are optional ([budgetWarningsEnabled]).
-  List<BudgetWarning> get budgetWarnings =>
-      budgetWarningsEnabled ? nearLimits : const [];
-
-  /// Rules at 80% of their daily limit, shown in the app whether or not
-  /// notifications are on.
-  List<BudgetWarning> get nearLimits => !trackingEnabled
-      ? const []
-      : nearBudgetWarnings(
-          rules: rules,
-          intervals: usage,
-          now: now,
-          location: location,
-          study: _studyTime,
-        );
   String? completionAlertsNotice;
   String? _alertKey;
   int _alertGeneration = 0;
@@ -1433,28 +1260,10 @@ class AppController extends ChangeNotifier {
 
   /// Whether a focus session runs or is paused: either way it blocks.
   bool get focusing => (session?.focusing(now) ?? false) || pausedFocus != null;
-  List<FocusProfile> focusProfiles = [];
-  String _appliedProfileId = '';
   bool windowsForegroundEventsActive = false;
   DateTime? runtimeCheckedAt;
   DateTime? lastVerifiedWindowsBlockAt;
   String? lastVerifiedWindowsBlockSource;
-
-  FocusProfile? get selectedFocusProfile {
-    final profile = focusProfiles
-        .where((p) => p.id == _appliedProfileId)
-        .firstOrNull;
-    if (profile == null ||
-        !profile.ruleIds.every((id) => rules.any((r) => r.id == id))) {
-      return null;
-    }
-    return setEquals(
-          profile.ruleIds,
-          rules.where((r) => r.focusBlock).map((r) => r.id).toSet(),
-        )
-        ? profile
-        : null;
-  }
 
   int _focusMinutes = 25;
   int _breakMinutes = 5;
@@ -1576,21 +1385,6 @@ class AppController extends ChangeNotifier {
     await _repairFocusFlags();
     await _repairEarnedFlags();
     rules = await store.rules();
-    final profiles = await store.setting('focus_profiles');
-    focusProfiles = profiles == null
-        ? []
-        : _readSaved(
-                'Focus profiles',
-                () => (jsonDecode(profiles) as List)
-                    .map(
-                      (p) => FocusProfile.fromJson(
-                        Map<String, dynamic>.from(p as Map),
-                      ),
-                    )
-                    .toList(),
-              ) ??
-              [];
-    _appliedProfileId = await store.setting('active_focus_profile') ?? '';
     final active = await store.setting('active_session');
     if (active != null) {
       session = _readSaved(
@@ -1632,7 +1426,7 @@ class AppController extends ChangeNotifier {
     focusHoursSaved = await _loadFocusHoursSaved();
     strictMode = await store.setting('strict_mode') == 'true';
     await _loadEarnedTime();
-    await _loadUnlocks();
+    await _loadPasses();
     await _loadStudy();
     _lastAndroidImport = DateTime.tryParse(
       await store.setting('android_imported_until') ?? '',
@@ -1678,23 +1472,13 @@ class AppController extends ChangeNotifier {
         }
       };
     }
-    budgetWarningsEnabled =
-        await store.setting('budget_warnings_enabled') == 'true';
-    _budgetWarningDay = await store.setting('budget_warning_day') ?? '';
-    final warned = await store.setting('budget_warning_rules');
-    if (warned != null) {
-      try {
-        _budgetWarnedRules.addAll((jsonDecode(warned) as List).cast<String>());
-      } on Object {
-        _budgetWarnedRules.clear();
-      }
-    }
     completionAlertsEnabled =
         await store.setting('completion_alerts_enabled') != 'false';
     blockWarningsEnabled =
         await store.setting('block_warnings_enabled') != 'false';
     breaksBetweenSessions =
-        await store.setting('session_breaks_enabled') != 'false';
+        await store.setting('session_breaks_enabled') == 'true';
+    breathingEnabled = await store.setting('breathing_enabled') == 'true';
     await _updateCompletionAlerts();
     await _loadSharedRevisions();
     await reloadUsage();
@@ -1859,62 +1643,10 @@ class AppController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> setBudgetWarningsEnabled(bool enabled) async {
-    await store.saveSetting('budget_warnings_enabled', '$enabled');
-    budgetWarningsEnabled = enabled;
-    budgetWarningsNotice = null;
+  Future<void> setBreathingEnabled(bool enabled) async {
+    await store.saveSetting('breathing_enabled', '$enabled');
+    breathingEnabled = enabled;
     _changed();
-    if (enabled && completionAlerts != null) {
-      try {
-        await completionAlerts!.requestPermission(exactAlarm: false);
-      } catch (error) {
-        budgetWarningsNotice =
-            'System warnings unavailable; on-screen warnings remain: $error';
-      }
-    }
-    if (tracker.isWindows) {
-      requestForegroundCheck();
-    } else {
-      await refresh();
-    }
-    _changed();
-  }
-
-  Future<void> _checkBudgetWarnings() async {
-    if (!budgetWarningsEnabled || !trackingEnabled || _resetting || _disposed) {
-      return;
-    }
-    try {
-      final day = accountDay(now, location).$1.toIso8601String();
-      if (_budgetWarningDay != day) {
-        _budgetWarningDay = day;
-        _budgetWarnedRules.clear();
-      }
-      final warnings = budgetWarnings
-          .where((w) => !_budgetWarnedRules.contains(w.ruleId))
-          .toList();
-      if (warnings.isEmpty) return;
-      _budgetWarnedRules.addAll(warnings.map((w) => w.ruleId));
-      await store.transaction(() async {
-        await store.saveSetting('budget_warning_day', day);
-        await store.saveSetting(
-          'budget_warning_rules',
-          jsonEncode(_budgetWarnedRules.toList()),
-        );
-      });
-      if (!budgetWarningsEnabled || !trackingEnabled || _disposed) return;
-      budgetWarningsNotice = await completionAlerts?.showBudgetWarnings(
-        warnings,
-        enabled: () =>
-            budgetWarningsEnabled &&
-            trackingEnabled &&
-            !_disposed &&
-            !_resetting,
-      );
-    } catch (error) {
-      budgetWarningsNotice =
-          'System warnings unavailable; on-screen warnings remain: $error';
-    }
   }
 
   Future<void> setBlockWarningsEnabled(bool enabled) async {
@@ -1958,8 +1690,8 @@ class AppController extends ChangeNotifier {
     return _dailyUsed[rule.id] ??= ruleUsage(rule);
   }
 
-  /// Whether a focus session shuts [rule]'s apps. A rule a focus profile left
-  /// out stays open, whatever its limits and times.
+  /// Whether a focus session shuts [rule]'s apps. A rule left out of focus
+  /// stays open, whatever its limits and times.
   bool shutsDuringFocus(ActivityRule rule) => rule.focusBlock;
 
   /// When [source], open now, gets blocked within [blockWarningLead] if it
@@ -1992,7 +1724,6 @@ class AppController extends ChangeNotifier {
           ? null
           : Duration(minutes: earned.earned) - earned.used,
       passUntil: passUntil(source),
-      breakUntil: onBreak && !strictMode ? breakUntil : null,
       focusUntil: focusUntil,
       studying: active != null && matchesSource(active.source, source),
       horizon: blockWarningLead,
@@ -2273,9 +2004,7 @@ class AppController extends ChangeNotifier {
       phase: phase,
       start: started,
       end: started.add(duration),
-      label: phase == SessionPhase.focus
-          ? selectedFocusProfile?.name ?? 'Deep work'
-          : 'Take a breath',
+      label: phase == SessionPhase.focus ? 'Deep work' : 'Take a breath',
     );
     await _saveSession(next, presetMinutes: duration.inMinutes.clamp(1, 1440));
   }
@@ -2287,9 +2016,6 @@ class AppController extends ChangeNotifier {
       throw StrictModeLocked(
         'Strict mode: this focus session runs to the end.',
       );
-    }
-    if (focusing && needsUnlockPause) {
-      throw UnlockPauseNeeded('end this focus session early');
     }
     if (active == null || !active.running(now)) return _endPaused(active);
     // An immediate stop must still produce a positive, valid interval.
@@ -2324,7 +2050,7 @@ class AppController extends ChangeNotifier {
   }
 
   /// Stops the running focus session's clock. What it blocks stays shut, so
-  /// strict mode and the unlock pause allow it. It ends after [pauseLimit].
+  /// strict mode allows it. It ends after [pauseLimit].
   Future<void> pauseSession() async {
     final at = now;
     final active = session;
@@ -2405,84 +2131,6 @@ class AppController extends ChangeNotifier {
     _changed();
     onSharedChange?.call();
     await _updateCompletionAlerts();
-  }
-
-  Future<void> saveFocusProfile(FocusProfile profile) async {
-    if (_resetting) throw StateError('Device reset is in progress.');
-    if (!profile.ruleIds.every((id) => rules.any((r) => r.id == id))) {
-      throw StateError('A rule was removed. Review this profile.');
-    }
-    if (focusProfiles.any(
-      (p) =>
-          p.id != profile.id &&
-          p.name.toLowerCase() == profile.name.toLowerCase(),
-    )) {
-      throw StateError('A profile with this name already exists.');
-    }
-    final next = [...focusProfiles.where((p) => p.id != profile.id), profile];
-    await store.saveSetting(
-      'focus_profiles',
-      jsonEncode(next.map((p) => p.toJson()).toList()),
-    );
-    focusProfiles = next;
-    _changed();
-  }
-
-  Future<void> deleteFocusProfile(String id) async {
-    if (_resetting) throw StateError('Device reset is in progress.');
-    final next = focusProfiles.where((p) => p.id != id).toList();
-    await store.transaction(() async {
-      await store.saveSetting(
-        'focus_profiles',
-        jsonEncode(next.map((p) => p.toJson()).toList()),
-      );
-      if (_appliedProfileId == id) {
-        await store.saveSetting('active_focus_profile', '');
-      }
-    });
-    focusProfiles = next;
-    if (_appliedProfileId == id) _appliedProfileId = '';
-    _changed();
-  }
-
-  Future<void> applyFocusProfile(String id) async {
-    if (_resetting) throw StateError('Device reset is in progress.');
-    requireUnlocked('switch focus profiles');
-    final profile = focusProfiles.where((p) => p.id == id).firstOrNull;
-    if (profile == null) throw StateError('Profile no longer exists.');
-    await store.transaction(() async {
-      final current = await store.rules();
-      if (!profile.ruleIds.every((id) => current.any((r) => r.id == id))) {
-        throw StateError(
-          'A rule was removed. Edit this profile before using it.',
-        );
-      }
-      final next = [
-        for (final rule in current)
-          ActivityRule.fromJson({
-            ...rule.toJson(),
-            'focus_block': profile.ruleIds.contains(rule.id),
-            // Shared by every device, so not a profile's to change.
-            'earned_block': rule.gatesEarnedTime,
-          }),
-      ];
-      await store.saveRules(next);
-      for (final rule in next) {
-        await sharedState.rememberFocusFlag(rule);
-      }
-      await store.saveSetting('active_focus_profile', id);
-    });
-    rules = await store.rules();
-    _appliedProfileId = id;
-    if (blockedSource != null && restrictionForSource(blockedSource!) == null) {
-      dismissBlock();
-    }
-    _changed();
-    if (tracker.isWindows) {
-      requestForegroundCheck();
-    } else {
-      await refresh();
-    }
   }
 
   /// Up to 1.6.20, rules that came from the account arrived not blocking
@@ -3125,7 +2773,6 @@ class AppController extends ChangeNotifier {
       }
       if (_disposed || _resetting) return;
       if (tick % 5 == 0) await _reloadUsage();
-      await _checkBudgetWarnings();
       if (tracker.isWindows && trackingEnabled) runtimeCheckedAt = now;
       trackingError = android?.error;
     } catch (error) {
@@ -3340,11 +2987,6 @@ class AppController extends ChangeNotifier {
       );
     } on StrictModeLocked catch (error) {
       throw SiteLimitRefused(error.message);
-    } on UnlockPauseNeeded {
-      throw const SiteLimitRefused(
-        'Change this in Grindset. It asks for a reason first.',
-        unlockPause: true,
-      );
     }
     return siteStatus(host);
   }
@@ -3381,14 +3023,9 @@ class AppController extends ChangeNotifier {
     }
     // Time an AI allowed for this one app or site, even in strict mode.
     if (passUntil(source) != null) return null;
-    // A break turns rules off here, but not the earned minutes they need;
-    // strict mode never allows one.
-    final breaking = onBreak && !strictMode;
     String? reason;
     for (final rule in rules.where(
-      (r) =>
-          !breaking &&
-          r.sources.any((candidate) => matchesSource(candidate, source)),
+      (r) => r.sources.any((candidate) => matchesSource(candidate, source)),
     )) {
       String? decide() => blockingReason(
         rule: rule,
@@ -3460,7 +3097,6 @@ class AppController extends ChangeNotifier {
       blocked: blockedSource,
       blockMsg: blockMessage,
       focusHours: inFocusHours,
-      onBreak: onBreak,
       study: studySwitch,
       minute: at.millisecondsSinceEpoch ~/ 60000,
       passes: passes.values.where(at.isBefore).length,

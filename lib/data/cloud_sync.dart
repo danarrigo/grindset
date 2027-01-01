@@ -1010,7 +1010,6 @@ class CloudSync extends ChangeNotifier {
     required String because,
     required String reason,
     required String localTime,
-    required int unlocksToday,
     required String source,
     required bool forPass,
   }) async {
@@ -1027,7 +1026,6 @@ class CloudSync extends ChangeNotifier {
               'because': because,
               'reason': reason,
               'localTime': localTime,
-              'unlocksToday': unlocksToday,
               // The server refuses other sources, whose passes never sync.
               if (syncableSource(source)) 'source': source,
               'forPass': forPass && syncableSource(source),

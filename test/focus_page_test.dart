@@ -110,6 +110,7 @@ void main() {
     testWidgets('on another device counts as done, whatever length is set '
         'here', (tester) async {
       await show(tester);
+      await controller.setBreaksBetweenSessions(true);
       await controller.setPreferredMinutes(SessionPhase.focus, 50);
       await elsewhere(tester, const Duration(minutes: 25));
       expect(find.text('Focus done'), findsOneWidget);
@@ -128,6 +129,7 @@ void main() {
     testWidgets('still counts as done after a length was picked and not '
         'started', (tester) async {
       await show(tester);
+      await controller.setBreaksBetweenSessions(true);
       await tester.tap(find.text('50 min'));
       await tester.pumpAndSettle();
       await elsewhere(tester, const Duration(minutes: 25));
@@ -173,33 +175,17 @@ void main() {
     semantics.dispose();
   });
 
-  testWidgets('with several notices on a phone held sideways, Lock in can '
-      'still be reached', (tester) async {
+  testWidgets('with a notice and Lock hours on a phone held sideways, Lock in '
+      'can still be reached', (tester) async {
     await show(
       tester,
       size: const Size(640, 340),
       startupWarning: 'Cloud setup failed. Local mode remains available.',
     );
     controller.trackingEnabled = true;
-    for (final (id, site) in [('a', 'youtube.com'), ('b', 'reddit.com')]) {
-      await controller.saveRule(
-        ActivityRule(
-          id: id,
-          name: site,
-          sources: ['web:$site'],
-          dailyMinutes: 5,
-        ),
-      );
-      await controller.store.putUsage(
-        UsageInterval(
-          id: id,
-          deviceId: controller.deviceId,
-          source: 'web:$site',
-          start: DateTime.utc(2026, 11, 10, 8),
-          end: DateTime.utc(2026, 11, 10, 8, 4),
-        ),
-      );
-    }
+    await controller.saveRule(
+      ActivityRule(id: 'a', name: 'YouTube', sources: ['web:youtube.com']),
+    );
     await controller.setFocusHours([
       ScheduleWindow(
         weekdays: [1, 2, 3, 4, 5, 6, 7],
@@ -208,7 +194,7 @@ void main() {
       ),
     ]);
     await rebuild(tester);
-    expect(find.textContaining('min left today'), findsNWidgets(2));
+    expect(find.textContaining('Cloud setup failed'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.ensureVisible(find.text('Lock in'));
     await tester.pumpAndSettle();
@@ -216,21 +202,6 @@ void main() {
     await tester.tap(find.text('Lock in'));
     await tester.pumpAndSettle();
     expect(controller.focusing, isTrue);
-  });
-
-  testWidgets('strict mode takes the break notice away with the break', (
-    tester,
-  ) async {
-    await show(tester);
-    await controller.saveRule(
-      ActivityRule(id: 'v', name: 'Video', sources: ['web:youtube.com']),
-    );
-    await controller.recordUnlock('take a break', 'Lunch', takeBreak: true);
-    await rebuild(tester);
-    expect(find.textContaining('On a break until'), findsOneWidget);
-    await controller.setStrictMode(true);
-    await rebuild(tester);
-    expect(find.textContaining('On a break until'), findsNothing);
   });
 
   group('asking the AI again from the phone\'s block screen', () {
@@ -256,7 +227,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) => (answer = Completer()).future;

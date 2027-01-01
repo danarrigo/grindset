@@ -151,7 +151,7 @@ Future<void> main(List<String> args) async {
         await quit();
       } catch (error) {
         // A block that began behind the question: nothing was changed yet.
-        if (error is StrictModeLocked || error is UnlockPauseNeeded) rethrow;
+        if (error is StrictModeLocked) rethrow;
         // A partial reset must not return to a runtime with disposed sync or
         // sealed credentials. Keep only a safe, closable recovery surface.
         runApp(

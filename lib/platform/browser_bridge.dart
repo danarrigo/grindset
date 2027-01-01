@@ -20,11 +20,8 @@ class BrowserObservation {
 
 /// Why a limit set from the browser was not saved. Its message is for people.
 class SiteLimitRefused implements Exception {
-  const SiteLimitRefused(this.message, {this.unlockPause = false});
+  const SiteLimitRefused(this.message);
   final String message;
-
-  /// The app asks for a reason first, which only the app itself can do.
-  final bool unlockPause;
   @override
   String toString() => message;
 }
@@ -467,10 +464,7 @@ class BrowserBridge {
             ),
           );
         } on SiteLimitRefused catch (refused) {
-          _reply(request, 409, {
-            'error': refused.message,
-            if (refused.unlockPause) 'unlockPause': true,
-          });
+          _reply(request, 409, {'error': refused.message});
         }
       } else {
         _reply(request, 404, {'error': 'Unknown browser request.'});

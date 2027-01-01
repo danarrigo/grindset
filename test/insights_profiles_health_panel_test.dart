@@ -6,11 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/app.dart';
 import 'package:grindset/core/activity.dart';
-import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
-import 'package:grindset/ui/focus_profiles_panel.dart';
 import 'package:grindset/ui/tracking_health_panel.dart';
 import 'package:grindset/ui/weekly_insights_panel.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -72,41 +70,6 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
-
-  testWidgets(
-    'Focus shows a near limit whether or not budget notifications are on',
-    (tester) async {
-      await c.saveRule(
-        ActivityRule(
-          id: 'budget',
-          name: 'Social',
-          sources: ['windows:discord.exe'],
-          dailyMinutes: 50,
-        ),
-      );
-      await store.putUsage(
-        UsageInterval(
-          id: 'near-budget',
-          deviceId: c.deviceId,
-          source: 'windows:discord.exe',
-          start: now.subtract(const Duration(minutes: 40)),
-          end: now,
-        ),
-      );
-      await c.reloadUsage();
-      c.trackingEnabled = true;
-      await tester.pumpWidget(GrindsetApp(controller: c));
-      await tester.pumpAndSettle();
-      expect(find.text('Social: 10 min left today'), findsOneWidget);
-      expect(c.budgetWarnings, isEmpty);
-      await c.setBudgetWarningsEnabled(true);
-      await tester.pumpAndSettle();
-      expect(find.text('Social: 10 min left today'), findsOneWidget);
-      expect(c.budgetWarnings.single.name, 'Social');
-      expect(c.rules.single.dailyMinutes, 50);
-      expect(await c.store.setting('completion_alerts_enabled'), isNull);
-    },
-  );
 
   testWidgets('a finished checklist folds to one line until opened', (
     tester,
@@ -227,36 +190,6 @@ void main() {
     );
   });
   testWidgets(
-    'Work creation is inert until the user explicitly confirms Use profile',
-    (tester) async {
-      await c.saveRule(
-        ActivityRule(
-          id: 'social',
-          name: 'Social',
-          sources: ['windows:discord.exe'],
-          focusBlock: false,
-          dailyMinutes: 47,
-        ),
-      );
-      await show(tester, FocusProfilesPanel(controller: c));
-      await tester.tap(find.text('Create Work'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CheckboxListTile, 'Social'));
-      await tester.tap(find.text('Save profile'));
-      await tester.pumpAndSettle();
-      expect(c.focusProfiles.single.name, 'Work');
-      expect(c.rules.single.focusBlock, isFalse);
-      await tester.tap(find.text('Use Work'));
-      await tester.pumpAndSettle();
-      expect(c.rules.single.focusBlock, isFalse);
-      await tester.tap(find.text('Use profile'));
-      await tester.pumpAndSettle();
-      expect(c.rules.single.focusBlock, isTrue);
-      expect(c.rules.single.dailyMinutes, 47);
-      expect(c.session, isNull);
-    },
-  );
-  testWidgets(
     'new panels remain usable on a narrow screen with enlarged text',
     (tester) async {
       await store.putUsage(
@@ -276,7 +209,6 @@ void main() {
       });
       for (final panel in <Widget>[
         TrackingHealthPanel(controller: c),
-        FocusProfilesPanel(controller: c),
         WeeklyInsightsPanel(controller: c),
       ]) {
         await tester.pumpWidget(
@@ -406,19 +338,21 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('a rule a focus profile leaves out says what still opens it', (
+  testWidgets('a rule left out of focus says what still opens it', (
     tester,
   ) async {
     await c.saveRule(
-      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      ActivityRule(
+        id: 'games',
+        name: 'Games',
+        sources: ['web:game.test'],
+        focusBlock: false,
+        earnedBlock: true,
+      ),
     );
     await c.saveRule(
       ActivityRule(id: 'video', name: 'Video', sources: ['web:youtube.com']),
     );
-    await c.saveFocusProfile(
-      FocusProfile(id: 'work', name: 'Work', ruleIds: ['video']),
-    );
-    await c.applyFocusProfile('work');
     await tester.pumpWidget(GrindsetApp(controller: c));
     await tester.tap(find.byKey(const ValueKey('nav-2')));
     await tester.pumpAndSettle();
@@ -429,50 +363,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Tracked only, never blocked'), findsOneWidget);
   });
-
-  testWidgets(
-    'applying a focus profile during blocking opens the unlock pause dialog',
-    (tester) async {
-      await c.saveRule(
-        ActivityRule(
-          id: 'social',
-          name: 'Social',
-          sources: ['windows:discord.exe'],
-          focusBlock: false,
-        ),
-      );
-      await c.saveRule(
-        ActivityRule(
-          id: 'video',
-          name: 'Video',
-          sources: ['web:youtube.com'],
-          focusBlock: true,
-        ),
-      );
-      await c.saveFocusProfile(
-        FocusProfile(id: 'work', name: 'Work', ruleIds: ['social']),
-      );
-      await c.startSession(const Duration(minutes: 25), SessionPhase.focus);
-      await c.setUnlockPause(30);
-
-      await show(tester, FocusProfilesPanel(controller: c));
-      await tester.tap(find.text('Use Work'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Use profile'));
-      await tester.pump();
-      expect(find.text('Why do you need this?'), findsOneWidget);
-
-      await tester.enterText(
-        find.byKey(const ValueKey('unlock-reason')),
-        'Switching task',
-      );
-      await tester.pump(const Duration(seconds: 30));
-      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
-      await tester.pumpAndSettle();
-      expect(c.selectedFocusProfile?.id, 'work');
-      expect(find.textContaining('Give a reason'), findsNothing);
-    },
-  );
 
   testWidgets('weekly view shows the account focus, total and by day', (
     tester,

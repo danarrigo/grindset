@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app_controller.dart';
 import 'package:grindset/core/activity.dart';
 import 'package:grindset/core/earned_balance.dart';
-import 'package:grindset/core/focus_profile.dart';
 import 'package:grindset/core/focus_session.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
@@ -185,7 +184,6 @@ void main() {
         required because,
         required reason,
         required localTime,
-        required unlocksToday,
         required source,
         required forPass,
       }) async {
@@ -370,64 +368,6 @@ void main() {
       expect(c.restrictionForSource('web:youtube.com'), 'Daily budget reached');
     },
   );
-
-  // Source: "using app more than earned in break shouldnt be possible".
-  test('a break opens a rule app only while earned minutes last', () async {
-    await c.recordUnlock('take a break', 'Rest', takeBreak: true);
-    expect(c.onBreak, isTrue);
-    expect(
-      c.restrictionForSource('web:youtube.com'),
-      AppController.noEarnedTime,
-    );
-    focused(5);
-    expect(c.restrictionForSource('web:youtube.com'), isNull);
-    await use('web:youtube.com', 9 * 60, 1);
-    expect(
-      c.restrictionForSource('web:youtube.com'),
-      AppController.noEarnedTime,
-    );
-  });
-
-  test('with earned minutes a break still lifts limits, schedules and Lock '
-      'hours', () async {
-    final allDay = ScheduleWindow(
-      weekdays: [1, 2, 3, 4, 5, 6, 7],
-      startMinute: 0,
-      endMinute: 1439,
-    );
-    await c.saveRule(
-      ActivityRule(
-        id: 'feed',
-        name: 'Feed',
-        sources: ['web:feed.test'],
-        focusBlock: false,
-        schedules: [allDay],
-      ),
-    );
-    await c.saveRule(
-      ActivityRule(
-        id: 'chat',
-        name: 'Chat',
-        sources: ['web:chat.test'],
-        focusBlock: true,
-      ),
-    );
-    await c.setFocusHours([allDay]);
-    focused(500);
-    await use('web:youtube.com', 8 * 60, 60);
-    const shut = {
-      'web:youtube.com': 'Daily budget reached',
-      'web:feed.test': 'Scheduled restriction',
-      'web:chat.test': 'Lock hours',
-    };
-    for (final entry in shut.entries) {
-      expect(c.restrictionForSource(entry.key), entry.value);
-    }
-    await c.recordUnlock('take a break', 'Rest', takeBreak: true);
-    for (final source in shut.keys) {
-      expect(c.restrictionForSource(source), isNull, reason: source);
-    }
-  });
 
   // Source: "there should be like something showing how much earned minutes
   // already".
@@ -1173,7 +1113,7 @@ void main() {
       expect(c.earnedBalance!.nextIn, 20);
     });
 
-    test('new names, limits, times and focus profiles keep it, and it is '
+    test('new names, limits and times keep it, and it is '
         'dropped after two days', () async {
       await c.saveRule(rule('game', ['web:game.test']));
       final moment = {'web:game.test': now};
@@ -1189,11 +1129,6 @@ void main() {
           ],
         ),
       );
-      expect(saved('game').countedFrom, moment);
-      await c.saveFocusProfile(
-        FocusProfile(id: 'p', name: 'P', ruleIds: ['video']),
-      );
-      await c.applyFocusProfile('p');
       expect(saved('game').countedFrom, moment);
       now = now.add(const Duration(days: 2));
       await c.saveRule(rule('game', ['web:game.test']));

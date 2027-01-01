@@ -165,18 +165,6 @@ extension _ActivityPage on _HomeState {
           ),
         ),
         const SizedBox(height: 12),
-        // Unlock reasons are kept on the device they were given on.
-        if (c.unlocksToday.isNotEmpty &&
-            (device == null || device == c.deviceId))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Text(
-              key: const ValueKey('unlocks-today'),
-              'Unlocked ${c.unlocksToday.length == 1 ? 'once' : '${c.unlocksToday.length} times'} today: '
-              '${c.unlocksToday.reversed.map((u) => u.reason).join(', ')}',
-              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-            ),
-          ),
         if (totals.isEmpty)
           _empty(
             'No activity yet',
