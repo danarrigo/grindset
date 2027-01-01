@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.24.0",
-  "notes": "Signing out now leaves your other devices signed in, and strict mode holds signing out and removing a device. Blocked sites stay blocked in full screen, installed web apps and Firefox's reader view, and sync and AI passes are checked more strictly. Privacy policy updated. Update Grindset on all your devices together."
+  "version": "1.25.0",
+  "notes": "Calls and other sound in Chrome-based browsers and apps now keep counting on Windows while you leave the mouse and keyboard alone. A limit on www.com no longer blocks every .com site, and exports on Android no longer break when they replace a longer file. Update Grindset on all your devices together."
 }
