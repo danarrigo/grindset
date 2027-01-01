@@ -1221,9 +1221,7 @@ class AppController extends ChangeNotifier {
       throw ArgumentError('Choose one of $unlockPauses seconds.');
     }
     if (seconds < unlockPause) {
-      const what = 'shorten the unlock pause';
-      requireUnlocked(what);
-      if (needsEarnedUnlockPause) throw UnlockPauseNeeded(what);
+      requireEarnedUnlocked('shorten the unlock pause');
     }
     await store.saveSetting('unlock_pause', '$seconds');
     unlockPause = seconds;

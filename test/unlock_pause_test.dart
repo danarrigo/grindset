@@ -440,8 +440,20 @@ void main() {
         controller.deleteRule('social'),
         throwsA(isA<StrictModeLocked>()),
       );
-      await controller.setUnlockPause(30);
-      expect(controller.unlockPause, 30);
+      await expectLater(
+        controller.setUnlockPause(30),
+        throwsA(
+          isA<StrictModeLocked>().having(
+            (e) => e.toString(),
+            'message',
+            contains('shorten the unlock pause while no earned time is left'),
+          ),
+        ),
+      );
+      expect(controller.unlockPause, 60);
+      // A longer pause only tightens.
+      await controller.setUnlockPause(300);
+      expect(controller.unlockPause, 300);
     });
   });
 
