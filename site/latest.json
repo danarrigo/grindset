@@ -1,5 +1,5 @@
 {
   "schema": 1,
-  "version": "1.25.0",
-  "notes": "Calls and other sound in Chrome-based browsers and apps now keep counting on Windows while you leave the mouse and keyboard alone. A limit on www.com no longer blocks every .com site, and exports on Android no longer break when they replace a longer file. Update Grindset on all your devices together."
+  "version": "1.26.0",
+  "notes": "Lock hours now have a full-screen calendar with weekly blocks, one-off dates and skipped dates. Focus profiles, Pause before unlocking and 80% budget warnings were removed, and breathing and breaks between sessions are now off by default. Update Grindset on all your devices together."
 }
