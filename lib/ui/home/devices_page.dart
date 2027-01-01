@@ -171,6 +171,7 @@ extension _DevicesPage on _HomeState {
     );
     if (confirmed != true || !mounted) return;
     await _run(() async {
+      c.requireEarnedUnlocked('remove a device');
       try {
         await cloud.revokeDevice(device['id'] as String);
       } catch (error) {

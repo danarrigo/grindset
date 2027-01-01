@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:grindset/app.dart';
 import 'package:grindset/app_controller.dart';
+import 'package:grindset/core/activity.dart';
 import 'package:grindset/data/cloud_sync.dart';
 import 'package:grindset/data/local_store.dart';
 import 'package:grindset/platform/native_tracker.dart';
@@ -213,5 +214,125 @@ void main() {
 
     expect(renamed.single, {'p_device_id': 'phone', 'p_label': 'Pixel 9'});
     expect(find.text('Pixel 9'), findsOneWidget);
+  });
+
+  testWidgets('removing a device waits for strict mode and the unlock pause', (
+    tester,
+  ) async {
+    final removed = <Object?>[];
+    final network = MockClient((request) async {
+      if (request.url.path == '/auth/v1/token') {
+        return http.Response(
+          jsonEncode({
+            'access_token': 'fixture-access',
+            'token_type': 'bearer',
+            'expires_in': 3600,
+            'refresh_token': 'ref',
+            'user': {
+              'id': '11111111-1111-4111-8111-111111111111',
+              'email': 'u@example.test',
+              'aud': 'authenticated',
+              'role': 'authenticated',
+              'created_at': '2026-11-10T00:00:00Z',
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }
+      if (request.url.path == '/rest/v1/rpc/revoke_device') {
+        removed.add((jsonDecode(request.body) as Map)['p_device_id']);
+        return http.Response('', 204, request: request);
+      }
+      return http.Response(
+        '[]',
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    final store = LocalStore.memory();
+    final controller = AppController(
+      store: store,
+      tracker: _FakeWindows(),
+      clock: () => DateTime.utc(2026, 11, 16, 12),
+    );
+    await controller.initialize(poll: false);
+    controller.onboarded = true;
+    await controller.saveRule(
+      ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+    );
+    await controller.setStrictMode(true);
+    expect(controller.earnedLock, isNotNull);
+    final client = SupabaseClient(
+      'https://fixture.supabase.co',
+      'test-key',
+      httpClient: network,
+      authOptions: const AuthClientOptions(autoRefreshToken: false),
+    );
+    await client.auth.signInWithPassword(
+      email: 'u@example.test',
+      password: 'password123',
+    );
+    final cloud = CloudSync(client: client, store: store)
+      ..devices = [
+        {
+          'id': 'phone',
+          'label': 'Android device',
+          'last_seen_at': '2026-11-16T11:00:00Z',
+        },
+      ];
+    addTearDown(() async {
+      controller.dispose();
+      await cloud.close();
+      await store.close();
+      client.dispose();
+    });
+    tester.view.physicalSize = const Size(1120, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(GrindsetApp(controller: controller, cloud: cloud));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('nav-3')));
+    await tester.pumpAndSettle();
+    Future<void> remove() async {
+      await tester.tap(find.byKey(const ValueKey('device-menu-phone')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove from account'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove'));
+      // The pause counts down meanwhile, so this can't wait for it to settle.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await remove();
+    expect(
+      find.text(
+        "Strict mode: you can't remove a device while no earned time is left.",
+      ),
+      findsOneWidget,
+    );
+    expect(removed, isEmpty);
+
+    controller.strictMode = false;
+    await controller.setUnlockPause(30);
+    await remove();
+    expect(find.text('Why do you need this?'), findsOneWidget);
+    await tester.tap(find.text('Never mind'));
+    await tester.pumpAndSettle();
+    expect(removed, isEmpty);
+    expect(find.text('Android device'), findsOneWidget);
+
+    await remove();
+    await tester.enterText(
+      find.byKey(const ValueKey('unlock-reason')),
+      'I sold that phone',
+    );
+    await tester.pump(const Duration(seconds: 30));
+    await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+    await tester.pumpAndSettle();
+    expect(removed, ['phone']);
+    expect(find.text('Android device'), findsNothing);
+    expect(controller.unlocks.first.what, 'remove a device');
   });
 }

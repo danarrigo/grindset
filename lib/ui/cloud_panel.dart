@@ -327,30 +327,41 @@ class _CloudPanelState extends State<CloudPanel> {
     });
   }
 
-  Future<void> _deleteAccount() async {
+  /// Whether strict mode allows [what] now, after the unlock pause if it is on.
+  Future<bool> _passLocks(String what) async {
     if ((widget.controller.strictLock ?? widget.controller.earnedLock) !=
         null) {
-      return _run(
-        () async =>
-            widget.controller.requireEarnedUnlocked('delete your account'),
-      );
+      await _run(() async => widget.controller.requireEarnedUnlocked(what));
+      return false;
     }
     if (widget.controller.needsEarnedUnlockPause) {
       final reason = await showDialog<String>(
         context: context,
         barrierDismissible: false,
         builder: (_) => UnlockPauseDialog(
-          what: 'delete your account',
+          what: what,
           seconds: widget.controller.unlockPause,
           because: widget.controller.unlockPauseBecause,
         ),
       );
-      if (reason == null || !mounted) return;
-      await _run(
-        () => widget.controller.recordUnlock('delete your account', reason),
-      );
-      if (!mounted || widget.controller.needsEarnedUnlockPause) return;
+      if (reason == null || !mounted) return false;
+      await _run(() => widget.controller.recordUnlock(what, reason));
+      if (!mounted || widget.controller.needsEarnedUnlockPause) return false;
     }
+    return true;
+  }
+
+  Future<void> _signOut() async {
+    if (!await _passLocks('sign out')) return;
+    await _run(() async {
+      widget.controller.requireEarnedUnlocked('sign out');
+      await widget.cloud!.client.auth.signOut(scope: SignOutScope.local);
+    });
+  }
+
+  Future<void> _deleteAccount() async {
+    if (!await _passLocks('delete your account')) return;
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -484,7 +495,7 @@ class _CloudPanelState extends State<CloudPanel> {
                 label: const Text('Sync now'),
               ),
               TextButton(
-                onPressed: _busy ? null : () => _run(cloud.client.auth.signOut),
+                onPressed: _busy ? null : _signOut,
                 child: const Text('Sign out'),
               ),
               if (widget.resetDevice != null)

@@ -545,6 +545,140 @@ void main() {
   );
 
   testWidgets(
+    'signing out checks strict mode and the unlock pause, and ends only the '
+    'sign-in here',
+    (tester) async {
+      tzdata.initializeTimeZones();
+      final scopes = <String?>[];
+      final network = MockClient((request) async {
+        if (request.url.path.endsWith('/token')) {
+          return http.Response(
+            jsonEncode({
+              'access_token': 'fixture-access',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'fixture-refresh',
+              'user': {
+                'id': '11111111-1111-4111-8111-111111111111',
+                'aud': 'authenticated',
+                'email': 'fixture@example.test',
+                'created_at': '2026-11-14T00:00:00Z',
+                'app_metadata': <String, Object>{},
+                'user_metadata': <String, Object>{},
+              },
+            }),
+            200,
+          );
+        }
+        if (request.url.path.endsWith('/logout')) {
+          scopes.add(request.url.queryParameters['scope']);
+          return http.Response('', 204, request: request);
+        }
+        return http.Response('{}', 200);
+      });
+      late final SupabaseClient client;
+      await tester.runAsync(() async {
+        client = SupabaseClient(
+          'https://fixture.supabase.co',
+          'public-test-key',
+          httpClient: network,
+          authOptions: AuthClientOptions(
+            autoRefreshToken: false,
+            pkceAsyncStorage: _PkceStorage(),
+          ),
+        );
+        await client.auth.signInWithPassword(
+          email: 'fixture@example.test',
+          password: 'fixture-password',
+        );
+      });
+      final store = LocalStore.memory();
+      final controller = AppController(
+        store: store,
+        tracker: NativeTracker(),
+        clock: () => DateTime.utc(2026, 11, 10, 10),
+      );
+      await controller.initialize(poll: false);
+      await controller.saveRule(
+        ActivityRule(id: 'games', name: 'Games', sources: ['web:game.test']),
+      );
+      await controller.startSession(
+        const Duration(minutes: 25),
+        SessionPhase.focus,
+      );
+      await controller.setStrictMode(true);
+      final cloud = CloudSync(client: client, store: store);
+      addTearDown(() async {
+        await cloud.close();
+        controller.dispose();
+        await tester.runAsync(client.dispose);
+        await store.close();
+        network.close();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CloudPanel(
+                controller: controller,
+                cloud: cloud,
+                onChanged: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> signOut() async {
+        await tester.tap(find.text('Sign out'));
+        await tester.pump();
+      }
+
+      await signOut();
+      await tester.pumpAndSettle();
+      expect(
+        find.text("Strict mode: you can't sign out during your focus session."),
+        findsOneWidget,
+      );
+      final session = controller.session;
+      controller.session = null;
+      await signOut();
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          "Strict mode: you can't sign out while no earned time is left.",
+        ),
+        findsOneWidget,
+      );
+      controller
+        ..session = session
+        ..strictMode = false;
+      await controller.setUnlockPause(30);
+      await signOut();
+      expect(find.text('Why do you need this?'), findsOneWidget);
+      await tester.tap(find.text('Never mind'));
+      await tester.pumpAndSettle();
+      expect(client.auth.currentUser, isNotNull);
+      expect(scopes, isEmpty);
+
+      await signOut();
+      await tester.enterText(
+        find.byKey(const ValueKey('unlock-reason')),
+        'Switching accounts',
+      );
+      await tester.pump(const Duration(seconds: 30));
+      await tester.tap(find.byKey(const ValueKey('unlock-continue')));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 200)),
+      );
+      await tester.pumpAndSettle();
+      expect(scopes, ['local']);
+      expect(client.auth.currentUser, isNull);
+      expect(controller.unlocks.first.what, 'sign out');
+      expect(find.text('Sign in'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'deleting an account checks strict mode and unlock pause before calling the server',
     (tester) async {
       tzdata.initializeTimeZones();
