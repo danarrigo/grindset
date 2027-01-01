@@ -54,11 +54,11 @@ test("malformed or empty access_token fails cleanly without calling delete RPC",
   expect(calls).toHaveLength(1);
 });
 
-test("server and network failures on delete log out best-effort and say what may have happened", async () => {
+test("server and network failures on delete end only this sign-in and say what may have happened", async () => {
   const first = server([{ status: 200, body: { access_token: "t1" } }, { status: 500 }, { status: 204 }]);
   expect((await deleteAccount(first.fetch, "a", "b")).message).toMatch(/Nothing was deleted/);
   expect(first.calls).toHaveLength(3);
-  expect(first.calls[2].url).toBe(`${project}/auth/v1/logout`);
+  expect(first.calls[2].url).toBe(`${project}/auth/v1/logout?scope=local`);
   expect(first.calls[2].options.headers.Authorization).toBe("Bearer t1");
 
   const second = server([{ status: 200, body: { access_token: "t2" } }, new TypeError("offline"), new TypeError("still offline")]);
@@ -68,7 +68,7 @@ test("server and network failures on delete log out best-effort and say what may
   expect(dropped.message).toMatch(/may already be deleted/);
   expect(dropped.message).not.toMatch(/Nothing was deleted/);
   expect(second.calls).toHaveLength(3);
-  expect(second.calls[2].url).toBe(`${project}/auth/v1/logout`);
+  expect(second.calls[2].url).toBe(`${project}/auth/v1/logout?scope=local`);
 
   const third = server([new TypeError("offline")]);
   expect((await deleteAccount(third.fetch, "a", "b")).ok).toBe(false);
